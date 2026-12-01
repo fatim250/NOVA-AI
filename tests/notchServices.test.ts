@@ -289,28 +289,34 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.4.0 release metadata: WindowsNotch v3.4.0 workflow, icon.ico, and release notes parity", () => {
+test("v3.4.1 release metadata: WindowsNotch v3.4.1 workflow, icon.ico, transparent layered window, and release notes parity", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.4.0");
+  assert.equal(pkg.version, "3.4.1");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.4.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.4.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.4.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.4.1</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.4.1.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.4.1.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.4.0.0"'));
+  assert.ok(manifest.includes('version="3.4.1.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.4.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.4.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.4.0.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.4.1-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.4.1"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.4.1.md"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
+
+  // Regression guard: never apply DWMWA_SYSTEMBACKDROP_TYPE to an AllowsTransparency=True layered WPF window
+  const mainCs = fs.readFileSync(path.join(winRoot, "MainWindow.xaml.cs"), "utf8");
+  assert.equal(mainCs.includes("Win32Native.EnableSmokedGlassBlur"), false);
+  assert.equal(mainCs.includes("Win32Native.EnableRoundedCorners"), false);
+  assert.ok(mainCs.includes("SyncWindowBounds()"));
 
   const icoPath = path.join(winRoot, "icon.ico");
   assert.equal(fs.existsSync(icoPath), true, "WindowsNotch/icon.ico must exist");
@@ -331,9 +337,9 @@ test("v3.4.0 release metadata: WindowsNotch v3.4.0 workflow, icon.ico, and relea
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.4.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.4.1.md")),
     true,
-    "RELEASE_NOTES_v3.4.0.md must exist at repository root"
+    "RELEASE_NOTES_v3.4.1.md must exist at repository root"
   );
 });
 

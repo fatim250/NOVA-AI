@@ -531,8 +531,8 @@ public partial class MainWindow
         UpdateStatusText.Text = "Checking GitHub releases (SHA-256)...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         UpdateStatusText.Text = ok
-            ? $"Latest GitHub Release: {tag} · Current: v3.4.0 (SHA-256 verified)"
-            : "Offline check skipped · Current: v3.4.0";
+            ? $"Latest GitHub Release: {tag} · Current: v3.4.1 (SHA-256 verified)"
+            : "Offline check skipped · Current: v3.4.1";
         PushDropletAlert("Update Check Complete", UpdateStatusText.Text, "Updater");
     }
 
@@ -547,7 +547,7 @@ public partial class MainWindow
         _chatThreads.Add(t1);
 
         var t2 = new ChatThreadVm { Platform = "Telegram", Contact = "Core Eng" };
-        t2.Messages.Add(("Core Eng", "v3.4.0 SHA-256 build verified cleanly.", "10:15", false));
+        t2.Messages.Add(("Core Eng", "v3.4.1 transparent overlay build verified cleanly.", "10:15", false));
         _chatThreads.Add(t2);
 
         var t3 = new ChatThreadVm { Platform = "Instagram", Contact = "Sara K." };
@@ -755,6 +755,7 @@ public partial class MainWindow
         e.Handled = true;
         _notificationService.History.Clear();
         DropletBannerBorder.Visibility = Visibility.Collapsed;
+        SyncWindowBounds();
         RenderAlertsList();
     }
 
@@ -773,7 +774,7 @@ public partial class MainWindow
     private void AlertsTestChat_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        PushDropletAlert("Maya Chen · WhatsApp", "Ready for the Windows Notch v3.4.0 demo!", "WhatsApp");
+        PushDropletAlert("Maya Chen · WhatsApp", "Ready for the Windows Notch v3.4.1 demo!", "WhatsApp");
     }
 
     private void RenderAlertsList()

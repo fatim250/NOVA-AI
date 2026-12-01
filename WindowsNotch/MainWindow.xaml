@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Windows Notch"
-        Width="780"
-        Height="580"
+        Width="500"
+        Height="110"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -12,7 +12,7 @@
         ResizeMode="NoResize"
         AllowDrop="True">
 
-  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
+  <StackPanel Background="{x:Null}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
     <!-- ================================================================ -->
     <!-- SMOKED-GLASS DYNAMIC ISLAND SHELL                                -->
     <!-- ================================================================ -->
@@ -304,7 +304,7 @@
                       <Button x:Name="TestClap2Btn" Content="Test 2-Clap" Click="TestDoubleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,6,0"/>
                       <Button x:Name="TestClap3Btn" Content="Test 3-Clap" Click="TestTripleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3"/>
                     </StackPanel>
-                    <TextBlock x:Name="UpdateStatusText" Text="Windows Notch v3.4.0 · GPU Jango 1.20.1 · SHA-256 ready" Foreground="{StaticResource MutedInkBrush}" FontSize="11" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="UpdateStatusText" Text="Windows Notch v3.4.1 · GPU Jango 1.20.1 · SHA-256 ready" Foreground="{StaticResource MutedInkBrush}" FontSize="11" VerticalAlignment="Center"/>
                   </DockPanel>
                 </StackPanel>
               </ScrollViewer>

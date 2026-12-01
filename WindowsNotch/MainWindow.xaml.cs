@@ -74,6 +74,7 @@ public partial class MainWindow : Window
         {
             _bubbleHideTimer.Stop();
             SpeechBubbleBorder.Visibility = Visibility.Collapsed;
+            SyncWindowBounds();
         };
 
         _dropletHideTimer.Interval = TimeSpan.FromSeconds(7);
@@ -81,6 +82,7 @@ public partial class MainWindow : Window
         {
             _dropletHideTimer.Stop();
             DropletBannerBorder.Visibility = Visibility.Collapsed;
+            SyncWindowBounds();
         };
 
         Loaded += OnLoaded;
@@ -90,8 +92,9 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
-        Win32Native.EnableRoundedCorners(_hwnd);
-        Win32Native.EnableSmokedGlassBlur(_hwnd);
+        // NOTE: Do NOT apply DWMWA_SYSTEMBACKDROP_TYPE or DWMWA_WINDOW_CORNER_PREFERENCE to an
+        // AllowsTransparency=True layered WPF window — Windows 11 DWM fills the entire HWND
+        // rectangle with an opaque/gray acrylic backdrop behind the floating pill.
         Win32Native.RegisterPrivacyHotkey(_hwnd);
 
         var source = HwndSource.FromHwnd(_hwnd);
@@ -99,7 +102,7 @@ public partial class MainWindow : Window
 
         SystemEvents.SessionSwitch += OnSessionSwitch;
 
-        AnchorTopCenter(Width);
+        SyncWindowBounds();
         InitializeControlTabBindings();
         InitializeChatsSeed();
         RenderShelfList();
@@ -176,6 +179,8 @@ public partial class MainWindow : Window
         ExpandedPanel.Visibility = next == NotchViewState.Expanded ? Visibility.Visible : Visibility.Collapsed;
         CollapseBtn.Visibility = next == NotchViewState.Expanded ? Visibility.Visible : Visibility.Collapsed;
 
+        SyncWindowBounds();
+
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         var dur = TimeSpan.FromMilliseconds(220);
 
@@ -188,11 +193,40 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SyncWindowBounds()
+    {
+        double baseW = _state switch
+        {
+            NotchViewState.Expanded => ExpandedWidth + 56,
+            NotchViewState.Peek => PeekWidth + 56,
+            _ => CollapsedWidth + 56,
+        };
+        double baseH = _state switch
+        {
+            NotchViewState.Expanded => ExpandedHeight + 52,
+            NotchViewState.Peek => PeekHeight + 52,
+            _ => CollapsedHeight + 52,
+        };
+
+        if (SpeechBubbleBorder.Visibility == Visibility.Visible)
+        {
+            baseH += 76;
+        }
+        if (DropletBannerBorder.Visibility == Visibility.Visible)
+        {
+            baseH += 136;
+        }
+
+        Width = baseW;
+        Height = baseH;
+        AnchorTopCenter(baseW);
+    }
+
     private void AnchorTopCenter(double width)
     {
         var area = SystemParameters.WorkArea;
         Left = area.Left + (area.Width - width) / 2.0;
-        Top = area.Top + 6;
+        Top = area.Top + 4;
     }
 
     private void UpdateCompactTelemetry()
@@ -212,6 +246,7 @@ public partial class MainWindow : Window
         if (mood.HasValue) SetJangoMood(mood.Value);
         SpeechBubbleText.Text = message;
         SpeechBubbleBorder.Visibility = Visibility.Visible;
+        SyncWindowBounds();
         _bubbleHideTimer.Stop();
         _bubbleHideTimer.Start();
 
@@ -230,6 +265,7 @@ public partial class MainWindow : Window
         DropletTitleText.Text = entry.Title;
         DropletBodyText.Text = entry.Body;
         DropletBannerBorder.Visibility = Visibility.Visible;
+        SyncWindowBounds();
         _dropletHideTimer.Stop();
         _dropletHideTimer.Start();
         RenderAlertsList();
@@ -270,6 +306,7 @@ public partial class MainWindow : Window
         e.Handled = true;
         _bubbleHideTimer.Stop();
         SpeechBubbleBorder.Visibility = Visibility.Collapsed;
+        SyncWindowBounds();
     }
 
     private void DropletDismiss_Click(object sender, RoutedEventArgs e)
@@ -277,6 +314,7 @@ public partial class MainWindow : Window
         e.Handled = true;
         _dropletHideTimer.Stop();
         DropletBannerBorder.Visibility = Visibility.Collapsed;
+        SyncWindowBounds();
     }
 
     private void DropletDone_Click(object sender, RoutedEventArgs e)
@@ -298,6 +336,7 @@ public partial class MainWindow : Window
         }
         _dropletHideTimer.Stop();
         DropletBannerBorder.Visibility = Visibility.Collapsed;
+        SyncWindowBounds();
         RenderAlertsList();
     }
 
@@ -318,6 +357,7 @@ public partial class MainWindow : Window
         }
         _dropletHideTimer.Stop();
         DropletBannerBorder.Visibility = Visibility.Collapsed;
+        SyncWindowBounds();
         ShowSpeechBubble("Snoozed reminder for 10 minutes.", JangoMood.Neutral, speak: false);
     }
 
