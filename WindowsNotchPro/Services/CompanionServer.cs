@@ -16,6 +16,9 @@ public sealed class CompanionServer : IDisposable
 
     private readonly CommandParser _parser;
     private readonly SecurityVault _vault;
+    private readonly SettingsStore _settingsStore;
+    private readonly NotificationService _notifications;
+    private readonly MediaController _media;
     private readonly AuditLogger _audit;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _cts = new();
@@ -24,15 +27,25 @@ public sealed class CompanionServer : IDisposable
     public string ListenUrl { get; }
     public string PairingToken { get; }
     public event Action<string>? OnCommandExecuted;
+    public event Action<NotchSettings>? OnSettingsUpdated;
 
-    public CompanionServer(CommandParser parser, SecurityVault vault, AuditLogger audit, int port = 17420)
+    public CompanionServer(
+        CommandParser parser,
+        SecurityVault vault,
+        SettingsStore settingsStore,
+        NotificationService notifications,
+        MediaController media,
+        AuditLogger audit,
+        int port = 17420)
     {
         _parser = parser;
         _vault = vault;
+        _settingsStore = settingsStore;
+        _notifications = notifications;
+        _media = media;
         _audit = audit;
         ListenUrl = $"http://127.0.0.1:{port}/";
 
-        // Generate a cryptographically strong 256-bit runtime pairing token (or read NOTCH_COMPANION_TOKEN)
         var envToken = Environment.GetEnvironmentVariable("NOTCH_COMPANION_TOKEN");
         PairingToken = !string.IsNullOrWhiteSpace(envToken) && envToken.Length >= 24
             ? envToken.Trim()
@@ -120,22 +133,90 @@ public sealed class CompanionServer : IDisposable
                 ok = true,
                 assistantName = _parser.AssistantName,
                 vaultEnrolled = _vault.IsEnrolled,
-                lockoutSeconds = _vault.LockoutSecondsRemaining
+                lockoutSeconds = _vault.LockoutSecondsRemaining,
+                media = _media.Current
             });
+            return;
+        }
+
+        if (ctx.Request.HttpMethod == "GET" && path == "/api/settings")
+        {
+            await WriteJsonAsync(ctx.Response, new { ok = true, settings = _settingsStore.Load() });
+            return;
+        }
+
+        if (ctx.Request.HttpMethod == "POST" && path == "/api/settings")
+        {
+            var body = await ReadBoundedBodyAsync(ctx, ct);
+            if (body is null) return;
+            try
+            {
+                var incoming = JsonSerializer.Deserialize<NotchSettings>(body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var normalized = SettingsStore.Normalize(incoming);
+                _settingsStore.Save(normalized);
+                OnSettingsUpdated?.Invoke(normalized);
+                await WriteJsonAsync(ctx.Response, new { ok = true, settings = normalized });
+            }
+            catch (Exception ex)
+            {
+                ctx.Response.StatusCode = 400;
+                await WriteJsonAsync(ctx.Response, new { ok = false, error = ex.Message });
+            }
+            return;
+        }
+
+        if (ctx.Request.HttpMethod == "POST" && path == "/api/notify")
+        {
+            var body = await ReadBoundedBodyAsync(ctx, ct);
+            if (body is null) return;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                var title = root.TryGetProperty("title", out var t) ? t.GetString() ?? "Notification" : "Notification";
+                var message = root.TryGetProperty("body", out var b) ? b.GetString() ?? string.Empty : string.Empty;
+                var source = root.TryGetProperty("source", out var s) ? s.GetString() ?? "Companion" : "Companion";
+                _notifications.Enqueue(title, message, source);
+                await WriteJsonAsync(ctx.Response, new { ok = true });
+            }
+            catch (Exception ex)
+            {
+                ctx.Response.StatusCode = 400;
+                await WriteJsonAsync(ctx.Response, new { ok = false, error = ex.Message });
+            }
+            return;
+        }
+
+        if (ctx.Request.HttpMethod == "POST" && path == "/api/media")
+        {
+            var body = await ReadBoundedBodyAsync(ctx, ct);
+            if (body is null) return;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var action = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
+                bool ok = action.ToLowerInvariant() switch
+                {
+                    "play_pause" => await _media.PlayPauseAsync(),
+                    "next" => await _media.NextAsync(),
+                    "prev" => await _media.PreviousAsync(),
+                    "stop" => await _media.StopAsync(),
+                    _ => false,
+                };
+                await WriteJsonAsync(ctx.Response, new { ok, media = _media.Current });
+            }
+            catch (Exception ex)
+            {
+                ctx.Response.StatusCode = 400;
+                await WriteJsonAsync(ctx.Response, new { ok = false, error = ex.Message });
+            }
             return;
         }
 
         if (ctx.Request.HttpMethod == "POST" && path == "/api/command")
         {
-            using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
-            var body = await reader.ReadToEndAsync(ct);
-            if (body.Length > MaxPayloadBytes)
-            {
-                ctx.Response.StatusCode = 413;
-                await WriteJsonAsync(ctx.Response, new { ok = false, error = "Payload exceeds 16 KB limit" });
-                return;
-            }
-
+            var body = await ReadBoundedBodyAsync(ctx, ct);
+            if (body is null) return;
             var responseJson = await DispatchJsonPayloadAsync(body);
             await WriteRawJsonAsync(ctx.Response, responseJson);
             return;
@@ -143,6 +224,19 @@ public sealed class CompanionServer : IDisposable
 
         ctx.Response.StatusCode = 404;
         await WriteJsonAsync(ctx.Response, new { ok = false, error = "Unknown companion endpoint" });
+    }
+
+    private async Task<string?> ReadBoundedBodyAsync(HttpListenerContext ctx, CancellationToken ct)
+    {
+        using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+        var body = await reader.ReadToEndAsync(ct);
+        if (body.Length > MaxPayloadBytes)
+        {
+            ctx.Response.StatusCode = 413;
+            await WriteJsonAsync(ctx.Response, new { ok = false, error = "Payload exceeds 16 KB limit" });
+            return null;
+        }
+        return body;
     }
 
     private async Task HandleWebSocketAsync(WebSocket ws, CancellationToken ct)
@@ -201,6 +295,14 @@ public sealed class CompanionServer : IDisposable
             var prompt = root.TryGetProperty("prompt", out var pr) ? pr.GetString() ?? string.Empty : string.Empty;
             var res = await _parser.ExecuteAsync(prompt);
             OnCommandExecuted?.Invoke(res.Reply);
+
+            if (res.RequestedFinish.HasValue)
+            {
+                var current = _settingsStore.Load();
+                current.GlassFinish = res.RequestedFinish.Value;
+                _settingsStore.Save(current);
+                OnSettingsUpdated?.Invoke(current);
+            }
 
             if (res.TriggerLockWorkstation)
             {

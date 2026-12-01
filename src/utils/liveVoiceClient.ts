@@ -1,7 +1,9 @@
 /**
  * Browser client for Gemini 3.8 Live API over server-side WebSocket (/ws/live).
- * Uses 16kHz Int16 PCM mic capture and a separate 24kHz AudioContext with
- * gapless nextStartTime scheduling for model audio playback.
+ * Uses 16kHz Int16 PCM mic capture (with automatic resampling when hardware locks
+ * AudioContext to 44.1kHz/48kHz), silent GainNode sink + half-duplex playback echo
+ * gating to prevent AI-to-mic feedback loops, and a 24kHz AudioContext with gapless
+ * nextStartTime scheduling for model audio playback.
  */
 
 export interface LiveVoiceCallbacks {
@@ -10,6 +12,81 @@ export interface LiveVoiceCallbacks {
   onOutputTranscript: (delta: string) => void;
   onTurnComplete: () => void;
   onError: (message: string, retryable: boolean) => void;
+}
+
+const TARGET_INPUT_SAMPLE_RATE = 16000;
+const ECHO_COOLDOWN_MS = 550;
+
+/**
+ * Downsamples mono Float32 PCM from any browser hardware sample rate (e.g. 48kHz / 44.1kHz)
+ * to 16kHz using box-averaging so Windows audio drivers never send pitch-shifted/slowed PCM.
+ */
+export function downsampleTo16k(
+  samples: Float32Array,
+  sourceSampleRate: number
+): Float32Array {
+  if (!Number.isFinite(sourceSampleRate) || sourceSampleRate <= 0) {
+    return samples;
+  }
+  if (Math.abs(sourceSampleRate - TARGET_INPUT_SAMPLE_RATE) < 50) {
+    return samples;
+  }
+  const ratio = sourceSampleRate / TARGET_INPUT_SAMPLE_RATE;
+  const outputLength = Math.max(1, Math.round(samples.length / ratio));
+  const result = new Float32Array(outputLength);
+
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+  while (offsetResult < result.length) {
+    const nextOffsetBuffer = Math.min(
+      samples.length,
+      Math.round((offsetResult + 1) * ratio)
+    );
+    let sum = 0;
+    let count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer; i++) {
+      sum += samples[i];
+      count++;
+    }
+    result[offsetResult] = count > 0 ? sum / count : 0;
+    offsetResult++;
+    offsetBuffer = nextOffsetBuffer;
+  }
+  return result;
+}
+
+/**
+ * Safely merges streaming transcription chunks from Gemini Live without duplicating
+ * cumulative prefixes or echoing identical consecutive fragments.
+ */
+export function mergeTranscriptSegment(accumulated: string, incoming: string): string {
+  const nextRaw = incoming ?? "";
+  if (!nextRaw) return accumulated;
+
+  const prevTrim = accumulated.trim();
+  const nextTrim = nextRaw.trim();
+  if (!prevTrim) return nextRaw.trimStart();
+  if (!nextTrim) return accumulated;
+
+  // Ignore exact repeated segment (e.g. duplicate echo packet)
+  if (prevTrim.toLowerCase() === nextTrim.toLowerCase()) {
+    return prevTrim;
+  }
+
+  // If the server sent a cumulative snapshot that already starts with accumulated text, replace cleanly
+  if (nextTrim.toLowerCase().startsWith(prevTrim.toLowerCase())) {
+    return nextTrim;
+  }
+
+  // Avoid repeating the immediately preceding word/phrase if it arrives twice back-to-back
+  if (
+    nextTrim.length >= 3 &&
+    prevTrim.toLowerCase().endsWith(nextTrim.toLowerCase())
+  ) {
+    return prevTrim;
+  }
+
+  return `${accumulated}${nextRaw}`.trimStart();
 }
 
 function float32ToPcm16Base64(float32: Float32Array): string {
@@ -50,9 +127,14 @@ export class LiveVoiceSession {
   private mediaStream: MediaStream | null = null;
   private processor: ScriptProcessorNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private silentGain: GainNode | null = null;
   private activeSources = new Set<AudioBufferSourceNode>();
   private nextStartTime = 0;
   private disposed = false;
+  private micStarted = false;
+  private modelTurnActive = false;
+  private echoCooldownUntil = 0;
+  private silentFrameBase64 = "";
   private callbacks: LiveVoiceCallbacks;
 
   constructor(callbacks: LiveVoiceCallbacks) {
@@ -61,6 +143,9 @@ export class LiveVoiceSession {
 
   async start(memoryContextNote?: string): Promise<void> {
     this.disposed = false;
+    this.micStarted = false;
+    this.modelTurnActive = false;
+    this.echoCooldownUntil = 0;
     this.callbacks.onStatusChange("connecting");
 
     try {
@@ -85,7 +170,7 @@ export class LiveVoiceSession {
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live`);
     this.ws = ws;
 
-    this.inputCtx = new AudioContext({ sampleRate: 16000 });
+    this.inputCtx = new AudioContext({ sampleRate: TARGET_INPUT_SAMPLE_RATE });
     this.outputCtx = new AudioContext({ sampleRate: 24000 });
     this.nextStartTime = this.outputCtx.currentTime;
 
@@ -97,7 +182,6 @@ export class LiveVoiceSession {
       if (memoryContextNote) {
         ws.send(JSON.stringify({ text: memoryContextNote }));
       }
-      this.startMicStreaming();
     };
 
     ws.onmessage = (event) => {
@@ -117,6 +201,9 @@ export class LiveVoiceSession {
 
         if (msg.ready) {
           this.callbacks.onStatusChange("live");
+          if (!this.micStarted) {
+            void this.startMicStreaming();
+          }
         }
         if (msg.inputTranscript) {
           this.callbacks.onInputTranscript(msg.inputTranscript);
@@ -125,16 +212,24 @@ export class LiveVoiceSession {
           this.callbacks.onOutputTranscript(msg.outputTranscript);
         }
         if (msg.audio) {
+          this.modelTurnActive = true;
           this.callbacks.onStatusChange("speaking");
           this.schedulePcm24kChunk(msg.audio);
         }
         if (msg.interrupted) {
+          this.modelTurnActive = false;
           this.flushPlaybackQueue();
+          this.echoCooldownUntil = performance.now() + 250;
           this.callbacks.onStatusChange("live");
         }
         if (msg.turnComplete) {
+          this.modelTurnActive = false;
           this.callbacks.onTurnComplete();
           if (this.activeSources.size === 0) {
+            this.echoCooldownUntil = Math.max(
+              this.echoCooldownUntil,
+              performance.now() + ECHO_COOLDOWN_MS
+            );
             this.callbacks.onStatusChange("live");
           }
         }
@@ -168,20 +263,59 @@ export class LiveVoiceSession {
     };
   }
 
-  private startMicStreaming(): void {
-    if (!this.inputCtx || !this.mediaStream || !this.ws) return;
+  private isEchoGated(): boolean {
+    return (
+      this.modelTurnActive ||
+      this.activeSources.size > 0 ||
+      performance.now() < this.echoCooldownUntil
+    );
+  }
+
+  private async startMicStreaming(): Promise<void> {
+    if (this.micStarted || this.disposed || !this.inputCtx || !this.mediaStream || !this.ws) {
+      return;
+    }
+    this.micStarted = true;
+
+    if (this.inputCtx.state === "suspended") {
+      await this.inputCtx.resume().catch(() => {});
+    }
+    if (this.disposed || !this.inputCtx || !this.mediaStream) return;
+
     this.sourceNode = this.inputCtx.createMediaStreamSource(this.mediaStream);
     this.processor = this.inputCtx.createScriptProcessor(4096, 1, 1);
 
+    // Zero-gain sink keeps ScriptProcessorNode active while guaranteeing zero mic-to-speaker loopback
+    this.silentGain = this.inputCtx.createGain();
+    this.silentGain.gain.value = 0;
+
+    const actualRate = this.inputCtx.sampleRate;
+    const expected16kLen = Math.max(1, Math.round((4096 * TARGET_INPUT_SAMPLE_RATE) / actualRate));
+    this.silentFrameBase64 = float32ToPcm16Base64(new Float32Array(expected16kLen));
+
     this.processor.onaudioprocess = (e) => {
+      // Explicitly zero output buffer to guarantee no local mic monitoring bleed
+      const outBuf = e.outputBuffer.getChannelData(0);
+      outBuf.fill(0);
+
       if (this.disposed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-      const samples = e.inputBuffer.getChannelData(0);
-      const base64 = float32ToPcm16Base64(samples);
+
+      // Half-duplex echo gate: send pure silence while the AI is speaking (+ acoustic tail)
+      // so speaker output can never loop back into the mic and re-trigger "hello" endlessly.
+      if (this.isEchoGated()) {
+        this.ws.send(JSON.stringify({ audio: this.silentFrameBase64 }));
+        return;
+      }
+
+      const rawSamples = e.inputBuffer.getChannelData(0);
+      const pcm16k = downsampleTo16k(rawSamples, actualRate);
+      const base64 = float32ToPcm16Base64(pcm16k);
       this.ws.send(JSON.stringify({ audio: base64 }));
     };
 
     this.sourceNode.connect(this.processor);
-    this.processor.connect(this.inputCtx.destination);
+    this.processor.connect(this.silentGain);
+    this.silentGain.connect(this.inputCtx.destination);
   }
 
   private schedulePcm24kChunk(base64Audio: string): void {
@@ -211,7 +345,11 @@ export class LiveVoiceSession {
     src.onended = () => {
       this.activeSources.delete(src);
       if (this.activeSources.size === 0 && !this.disposed) {
-        this.callbacks.onStatusChange("live");
+        // Hold echo gate briefly after speaker audio finishes so room reverb cannot trigger another turn
+        this.echoCooldownUntil = performance.now() + ECHO_COOLDOWN_MS;
+        if (!this.modelTurnActive) {
+          this.callbacks.onStatusChange("live");
+        }
       }
     };
     src.start(startAt);
@@ -231,19 +369,32 @@ export class LiveVoiceSession {
     }
   }
 
+  /** Allows the user to manually cut off AI playback and speak immediately. */
+  interruptPlayback(): void {
+    if (this.disposed) return;
+    this.modelTurnActive = false;
+    this.flushPlaybackQueue();
+    this.echoCooldownUntil = performance.now() + 180;
+    this.callbacks.onStatusChange("live");
+  }
+
   stop(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.micStarted = false;
+    this.modelTurnActive = false;
     this.flushPlaybackQueue();
 
     try {
       this.processor?.disconnect();
       this.sourceNode?.disconnect();
+      this.silentGain?.disconnect();
     } catch {
       // Ignore disconnect errors
     }
     this.processor = null;
     this.sourceNode = null;
+    this.silentGain = null;
 
     if (this.mediaStream) {
       this.mediaStream.getTracks().forEach((t) => t.stop());
@@ -257,7 +408,10 @@ export class LiveVoiceSession {
       this.outputCtx.close().catch(() => {});
       this.outputCtx = null;
     }
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
       this.ws.close();
     }
     this.ws = null;

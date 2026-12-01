@@ -180,6 +180,8 @@ export const SOURCE_CORE_FILES: SourceFileEntry[] = [
     content: String.raw`using System;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using WindowsNotchPro.Services;
 
 namespace WindowsNotchPro;
@@ -190,6 +192,9 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Enable GPU hardware-accelerated rendering with automatic software fallback on unsupported/RDP sessions
+        RenderOptions.ProcessRenderMode = RenderMode.Default;
+
         bool createdNew;
         _singleInstanceMutex = new Mutex(true, @"Local\WindowsNotchPro_SingleInstance", out createdNew);
 
@@ -255,8 +260,15 @@ public partial class App : Application
                 Background="{StaticResource GlassSurfaceBrush}"
                 BorderBrush="{StaticResource GlassBorderBrush}"
                 BorderThickness="1"
+                RenderTransformOrigin="0.5,0"
                 SnapsToDevicePixels="True"
                 ClipToBounds="True">
+            <Border.CacheMode>
+                <BitmapCache EnableClearType="True" RenderAtScale="1" SnapsToDevicePixels="True" />
+            </Border.CacheMode>
+            <Border.RenderTransform>
+                <ScaleTransform x:Name="NotchScaleTransform" ScaleX="1" ScaleY="1" />
+            </Border.RenderTransform>
             <Border.Effect>
                 <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.58" Color="#000000" />
             </Border.Effect>
@@ -273,250 +285,337 @@ public partial class App : Application
                     </Border.Background>
                 </Border>
 
-                <!-- 1. COLLAPSED IDLE PILL (248x48) -->
-                <Grid x:Name="CollapsedPillView"
-                      Height="36"
-                      Margin="10,0"
-                      VerticalAlignment="Center"
-                      Cursor="Hand"
-                      MouseLeftButtonUp="CollapsedPill_Click">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                <DockPanel LastChildFill="True">
+                    <!-- NON-DISRUPTIVE QUEUED DESKTOP NOTIFICATION BANNER -->
+                    <Border x:Name="NotificationBanner"
+                            DockPanel.Dock="Top"
+                            Visibility="Collapsed"
+                            Margin="10,8,10,2"
+                            Padding="10,7"
+                            CornerRadius="12"
+                            Background="#CC0F172A"
+                            BorderBrush="#5538BDF8"
+                            BorderThickness="1"
+                            RenderTransformOrigin="0.5,0">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="NotificationScaleTransform" ScaleX="1" ScaleY="1" />
+                        </Border.RenderTransform>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                <TextBlock x:Name="NotificationTitleText"
+                                           Text="Notification"
+                                           Foreground="#FFFFFF"
+                                           FontFamily="Segoe UI Variable Text, Segoe UI"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="NotificationBodyText"
+                                           Text=""
+                                           Foreground="#CBD5E1"
+                                           FontFamily="Segoe UI Variable Text, Segoe UI"
+                                           FontSize="10.5"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource NotchIconButtonStyle}"
+                                    Content="Dismiss"
+                                    Padding="8,3"
+                                    FontSize="10"
+                                    VerticalAlignment="Center"
+                                    Click="DismissNotification_Click" />
+                        </Grid>
+                    </Border>
 
-                    <!-- Glowing Optical AI Orb -->
-                    <Grid Grid.Column="0" Width="22" Height="22" VerticalAlignment="Center">
-                        <Ellipse x:Name="CollapsedOrbGlow" Fill="#6638BDF8" Width="22" Height="22">
-                            <Ellipse.Effect>
-                                <BlurEffect Radius="8" />
-                            </Ellipse.Effect>
-                        </Ellipse>
-                        <Ellipse Width="12" Height="12" Stroke="#99FFFFFF" StrokeThickness="1">
-                            <Ellipse.Fill>
-                                <RadialGradientBrush>
-                                    <GradientStop Color="#FFFFFF" Offset="0.0" />
-                                    <GradientStop x:Name="CollapsedOrbCore" Color="#38BDF8" Offset="0.65" />
-                                    <GradientStop Color="#0F172A" Offset="1.0" />
-                                </RadialGradientBrush>
-                            </Ellipse.Fill>
-                        </Ellipse>
-                    </Grid>
+                    <Grid>
+                        <!-- 1. COLLAPSED IDLE PILL (248x48) -->
+                        <Grid x:Name="CollapsedPillView"
+                              Height="36"
+                              Margin="10,0"
+                              VerticalAlignment="Center"
+                              Cursor="Hand"
+                              MouseLeftButtonUp="CollapsedPill_Click">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                    <TextBlock x:Name="CollapsedStatusText"
-                               Grid.Column="1"
-                               Margin="9,0,8,0"
-                               VerticalAlignment="Center"
-                               Text="NOVA · Armed"
-                               Foreground="{StaticResource PrimaryTextBrush}"
-                               FontFamily="Segoe UI Variable Text, Segoe UI"
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               TextTrimming="CharacterEllipsis" />
-
-                    <TextBlock x:Name="CollapsedClockText"
-                               Grid.Column="2"
-                               VerticalAlignment="Center"
-                               Text="12:00"
-                               Foreground="{StaticResource MutedTextBrush}"
-                               FontFamily="Cascadia Mono, Consolas"
-                               FontSize="11" />
-                </Grid>
-
-                <!-- 2. EXPANDED FROSTED-GLASS BENTO & CONVERSATIONAL AI CARD -->
-                <Grid x:Name="ExpandedCardView" Visibility="Collapsed" Margin="18,14">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <!-- Header: Glowing Orb + Name + Aurora Theme Switcher + Voice + Collapse -->
-                    <Grid Grid.Row="0" Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Grid Width="24" Height="24" Margin="0,0,10,0">
-                                <Ellipse x:Name="ExpandedOrbGlow" Fill="#7738BDF8" Width="24" Height="24">
+                            <!-- Glowing Optical AI Orb -->
+                            <Grid Grid.Column="0" Width="22" Height="22" VerticalAlignment="Center">
+                                <Ellipse x:Name="CollapsedOrbGlow" Fill="#6638BDF8" Width="22" Height="22">
                                     <Ellipse.Effect>
-                                        <BlurEffect Radius="10" />
+                                        <BlurEffect Radius="8" />
                                     </Ellipse.Effect>
                                 </Ellipse>
-                                <Ellipse Width="13" Height="13" Stroke="#B3FFFFFF" StrokeThickness="1">
+                                <Ellipse Width="12" Height="12" Stroke="#99FFFFFF" StrokeThickness="1">
                                     <Ellipse.Fill>
                                         <RadialGradientBrush>
                                             <GradientStop Color="#FFFFFF" Offset="0.0" />
-                                            <GradientStop x:Name="ExpandedOrbCore" Color="#38BDF8" Offset="0.7" />
+                                            <GradientStop x:Name="CollapsedOrbCore" Color="#38BDF8" Offset="0.65" />
                                             <GradientStop Color="#0F172A" Offset="1.0" />
                                         </RadialGradientBrush>
                                     </Ellipse.Fill>
                                 </Ellipse>
                             </Grid>
 
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock x:Name="AssistantNameText"
-                                           Text="NOVA"
-                                           Foreground="#FFFFFF"
-                                           FontFamily="Segoe UI Variable Display, Segoe UI"
-                                           FontSize="13.5"
-                                           FontWeight="SemiBold" />
-                                <TextBlock x:Name="VoiceStateSubtitle"
-                                           Text="Native Win32 · Ready"
-                                           Foreground="{StaticResource MutedTextBrush}"
-                                           FontSize="10.5" />
-                            </StackPanel>
-                        </StackPanel>
-
-                        <!-- Aurora Theme Dots + Mic + Collapse -->
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <Button Style="{StaticResource AuroraDotButtonStyle}" Background="#38BDF8" ToolTip="Aurora Cyan-Violet" Tag="0" Click="ThemeDot_Click" Margin="0,0,5,0" />
-                                <Button Style="{StaticResource AuroraDotButtonStyle}" Background="#EC4899" ToolTip="Rose-Magenta" Tag="1" Click="ThemeDot_Click" Margin="0,0,5,0" />
-                                <Button Style="{StaticResource AuroraDotButtonStyle}" Background="#34D399" ToolTip="Emerald Pulse" Tag="2" Click="ThemeDot_Click" Margin="0,0,5,0" />
-                                <Button Style="{StaticResource AuroraDotButtonStyle}" Background="#F59E0B" ToolTip="Solar Amber" Tag="3" Click="ThemeDot_Click" Margin="0,0,6,0" />
-                                <Button x:Name="AutoAuroraButton"
-                                        Style="{StaticResource NotchIconButtonStyle}"
-                                        Content="Auto"
-                                        Padding="7,2"
-                                        FontSize="10"
-                                        Click="AutoAurora_Click" />
-                            </StackPanel>
-
-                            <Button x:Name="VoiceListenButton"
-                                    Style="{StaticResource NotchIconButtonStyle}"
-                                    Content="Mic"
-                                    Click="VoiceListen_Click"
-                                    Margin="0,0,6,0" />
-
-                            <Button Style="{StaticResource NotchIconButtonStyle}"
-                                    Content="Hide"
-                                    Click="CollapseNotch_Click" />
-                        </StackPanel>
-                    </Grid>
-
-                    <!-- Clean Conversational Prompt Bar -->
-                    <Border Grid.Row="1"
-                            CornerRadius="14"
-                            Background="#24000000"
-                            BorderBrush="#22FFFFFF"
-                            BorderThickness="1"
-                            Padding="12,6"
-                            Margin="0,0,0,12">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <TextBox x:Name="CommandInputBox"
-                                     Grid.Column="0"
-                                     Background="Transparent"
-                                     BorderThickness="0"
-                                     Foreground="#FFFFFF"
-                                     CaretBrush="#38BDF8"
-                                     FontFamily="Segoe UI Variable Text, Segoe UI"
-                                     FontSize="13"
-                                     VerticalContentAlignment="Center"
-                                     KeyDown="CommandInputBox_KeyDown" />
-
-                            <TextBlock x:Name="CommandPlaceholder"
-                                       Grid.Column="0"
-                                       Text="Ask Notch AI anything..."
-                                       Foreground="#64748B"
-                                       FontSize="13"
+                            <TextBlock x:Name="CollapsedStatusText"
+                                       Grid.Column="1"
+                                       Margin="9,0,8,0"
                                        VerticalAlignment="Center"
-                                       IsHitTestVisible="False" />
-
-                            <Button Grid.Column="1"
-                                    Style="{StaticResource NotchIconButtonStyle}"
-                                    Content="Ask"
-                                    Padding="12,5"
-                                    Background="#2E38BDF8"
-                                    BorderBrush="#5538BDF8"
-                                    Foreground="#FFFFFF"
-                                    Click="SubmitCommand_Click" />
-                        </Grid>
-                    </Border>
-
-                    <!-- Conversational Spoken Reply Panel -->
-                    <Border Grid.Row="2"
-                            CornerRadius="14"
-                            Background="#14FFFFFF"
-                            BorderBrush="#18FFFFFF"
-                            BorderThickness="1"
-                            Padding="13,10"
-                            Margin="0,0,0,12">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <TextBlock x:Name="AssistantReplyText"
-                                       Text="Ready. Ask me to open or close apps, manage Desktop/Documents/Downloads folders, keep your PC awake, or lock your workstation."
-                                       Foreground="#E2E8F0"
+                                       Text="NOVA · Armed"
+                                       Foreground="{StaticResource PrimaryTextBrush}"
                                        FontFamily="Segoe UI Variable Text, Segoe UI"
-                                       FontSize="12.5"
-                                       LineHeight="19"
-                                       TextWrapping="Wrap" />
-                        </ScrollViewer>
-                    </Border>
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
 
-                    <!-- Compact Bento Telemetry & Essential Controls (No Cluttered Icon Rows) -->
-                    <Grid Grid.Row="3">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="CollapsedClockText"
+                                       Grid.Column="2"
+                                       VerticalAlignment="Center"
+                                       Text="12:00"
+                                       Foreground="{StaticResource MutedTextBrush}"
+                                       FontFamily="Cascadia Mono, Consolas"
+                                       FontSize="11" />
+                        </Grid>
 
-                        <Border Grid.Column="0"
-                                CornerRadius="11"
-                                Background="#12FFFFFF"
-                                Padding="10,6"
-                                Margin="0,0,8,0">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock x:Name="FocusTimerText"
-                                           Text="25:00"
-                                           Foreground="{StaticResource AccentEmeraldBrush}"
-                                           FontFamily="Cascadia Mono, Consolas"
-                                           FontWeight="SemiBold"
-                                           FontSize="12"
-                                           VerticalAlignment="Center"
-                                           Margin="0,0,8,0" />
-                                <Button x:Name="FocusTimerToggleBtn"
+                        <!-- 2. EXPANDED FROSTED-GLASS BENTO & CONVERSATIONAL AI CARD -->
+                        <Grid x:Name="ExpandedCardView" Visibility="Collapsed" Margin="16,12">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Header: Glowing Orb + Name + Glass Finish + Aurora Dots + Mic + Hide -->
+                            <Grid Grid.Row="0" Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Grid Width="24" Height="24" Margin="0,0,10,0">
+                                        <Ellipse x:Name="ExpandedOrbGlow" Fill="#7738BDF8" Width="24" Height="24">
+                                            <Ellipse.Effect>
+                                                <BlurEffect Radius="10" />
+                                            </Ellipse.Effect>
+                                        </Ellipse>
+                                        <Ellipse Width="13" Height="13" Stroke="#B3FFFFFF" StrokeThickness="1">
+                                            <Ellipse.Fill>
+                                                <RadialGradientBrush>
+                                                    <GradientStop Color="#FFFFFF" Offset="0.0" />
+                                                    <GradientStop x:Name="ExpandedOrbCore" Color="#38BDF8" Offset="0.7" />
+                                                    <GradientStop Color="#0F172A" Offset="1.0" />
+                                                </RadialGradientBrush>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
+                                    </Grid>
+
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="AssistantNameText"
+                                                   Text="NOVA"
+                                                   Foreground="#FFFFFF"
+                                                   FontFamily="Segoe UI Variable Display, Segoe UI"
+                                                   FontSize="13.5"
+                                                   FontWeight="SemiBold" />
+                                        <TextBlock x:Name="VoiceStateSubtitle"
+                                                   Text="Native Win32 · Ready"
+                                                   Foreground="{StaticResource MutedTextBrush}"
+                                                   FontSize="10.5" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <!-- Glass Finishes + Aurora Theme Dots + Mic + Collapse -->
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Button x:Name="FinishAutoBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Auto" ToolTip="Match Windows appearance automatically" Padding="6,2" FontSize="10" Click="AutoGlassFinish_Click" Margin="0,0,3,0" />
+                                        <Button x:Name="FinishFrostedBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Frosted" Tag="FrostedDark" Padding="6,2" FontSize="10" Click="GlassFinish_Click" Margin="0,0,3,0" />
+                                        <Button x:Name="FinishCrystalBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Crystal" Tag="CrystalAcrylic" Padding="6,2" FontSize="10" Click="GlassFinish_Click" Margin="0,0,3,0" />
+                                        <Button x:Name="FinishObsidianBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Obsidian" Tag="ObsidianMatte" Padding="6,2" FontSize="10" Click="GlassFinish_Click" Margin="0,0,3,0" />
+                                        <Button x:Name="FinishAuroraBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Aurora" Tag="AuroraGlass" Padding="6,2" FontSize="10" Click="GlassFinish_Click" />
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Button Style="{StaticResource AuroraDotButtonStyle}" Background="#38BDF8" ToolTip="Aurora Cyan-Violet" Tag="0" Click="ThemeDot_Click" Margin="0,0,4,0" />
+                                        <Button Style="{StaticResource AuroraDotButtonStyle}" Background="#EC4899" ToolTip="Rose-Magenta" Tag="1" Click="ThemeDot_Click" Margin="0,0,4,0" />
+                                        <Button Style="{StaticResource AuroraDotButtonStyle}" Background="#34D399" ToolTip="Emerald Pulse" Tag="2" Click="ThemeDot_Click" Margin="0,0,4,0" />
+                                        <Button Style="{StaticResource AuroraDotButtonStyle}" Background="#F59E0B" ToolTip="Solar Amber" Tag="3" Click="ThemeDot_Click" Margin="0,0,5,0" />
+                                        <Button x:Name="AutoAuroraButton"
+                                                Style="{StaticResource NotchIconButtonStyle}"
+                                                Content="Auto"
+                                                Padding="6,2"
+                                                FontSize="10"
+                                                Click="AutoAurora_Click" />
+                                    </StackPanel>
+
+                                    <Button x:Name="VoiceListenButton"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Mic"
+                                            Click="VoiceListen_Click"
+                                            Margin="0,0,5,0" />
+
+                                    <Button Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Hide"
+                                            Click="CollapseNotch_Click" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Clean Conversational Prompt Bar -->
+                            <Border Grid.Row="1"
+                                    CornerRadius="14"
+                                    Background="#24000000"
+                                    BorderBrush="#22FFFFFF"
+                                    BorderThickness="1"
+                                    Padding="12,6"
+                                    Margin="0,0,0,10">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBox x:Name="CommandInputBox"
+                                             Grid.Column="0"
+                                             Background="Transparent"
+                                             BorderThickness="0"
+                                             Foreground="#FFFFFF"
+                                             CaretBrush="#38BDF8"
+                                             FontFamily="Segoe UI Variable Text, Segoe UI"
+                                             FontSize="13"
+                                             VerticalContentAlignment="Center"
+                                             KeyDown="CommandInputBox_KeyDown" />
+
+                                    <TextBlock x:Name="CommandPlaceholder"
+                                               Grid.Column="0"
+                                               Text="Ask Notch AI anything..."
+                                               Foreground="#64748B"
+                                               FontSize="13"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False" />
+
+                                    <Button Grid.Column="1"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Ask"
+                                            Padding="12,5"
+                                            Background="#2E38BDF8"
+                                            BorderBrush="#5538BDF8"
+                                            Foreground="#FFFFFF"
+                                            Click="SubmitCommand_Click" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Conversational Spoken Reply Panel -->
+                            <Border Grid.Row="2"
+                                    CornerRadius="14"
+                                    Background="#14FFFFFF"
+                                    BorderBrush="#18FFFFFF"
+                                    BorderThickness="1"
+                                    Padding="12,8"
+                                    Margin="0,0,0,10">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <TextBlock x:Name="AssistantReplyText"
+                                               Text="Ready. Ask me to open or close apps, control media, switch glass finishes, manage sandboxed folders, keep your PC awake, or lock your workstation."
+                                               Foreground="#E2E8F0"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                                               FontSize="12"
+                                               LineHeight="18"
+                                               TextWrapping="Wrap" />
+                                </ScrollViewer>
+                            </Border>
+
+                            <!-- Compact System Media Transport Row (SMTC + VK_MEDIA fallback) -->
+                            <Border Grid.Row="3"
+                                    CornerRadius="12"
+                                    Background="#14FFFFFF"
+                                    BorderBrush="#1AFFFFFF"
+                                    BorderThickness="1"
+                                    Padding="10,6"
+                                    Margin="0,0,0,10">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="MediaTrackText"
+                                               Grid.Column="0"
+                                               Text="Media: No active session"
+                                               Foreground="#CBD5E1"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                                               FontSize="11.5"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,0,8,0" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Style="{StaticResource NotchIconButtonStyle}" Content="Prev" Padding="7,3" FontSize="10.5" Click="MediaPrev_Click" Margin="0,0,4,0" />
+                                        <Button x:Name="MediaPlayPauseBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Play/Pause" Padding="8,3" FontSize="10.5" Click="MediaPlayPause_Click" Margin="0,0,4,0" />
+                                        <Button Style="{StaticResource NotchIconButtonStyle}" Content="Next" Padding="7,3" FontSize="10.5" Click="MediaNext_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Compact Bento Telemetry & Essential Controls -->
+                            <Grid Grid.Row="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Grid.Column="0"
+                                        CornerRadius="11"
+                                        Background="#12FFFFFF"
+                                        Padding="10,5"
+                                        Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="FocusTimerText"
+                                                   Text="25:00"
+                                                   Foreground="{StaticResource AccentEmeraldBrush}"
+                                                   FontFamily="Cascadia Mono, Consolas"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0" />
+                                        <Button x:Name="FocusTimerToggleBtn"
+                                                Style="{StaticResource NotchIconButtonStyle}"
+                                                Content="Focus"
+                                                Padding="8,3"
+                                                FontSize="10.5"
+                                                Click="FocusTimerToggle_Click" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Button x:Name="KeepAwakeButton"
+                                        Grid.Column="1"
                                         Style="{StaticResource NotchIconButtonStyle}"
-                                        Content="Focus"
-                                        Padding="8,3"
-                                        FontSize="10.5"
-                                        Click="FocusTimerToggle_Click" />
-                            </StackPanel>
-                        </Border>
+                                        Content="Coffee: Off"
+                                        Click="KeepAwake_Click"
+                                        Margin="0,0,8,0" />
 
-                        <Button x:Name="KeepAwakeButton"
-                                Grid.Column="1"
-                                Style="{StaticResource NotchIconButtonStyle}"
-                                Content="Coffee: Off"
-                                Click="KeepAwake_Click"
-                                Margin="0,0,8,0" />
+                                <Button x:Name="MuteTtsButton"
+                                        Grid.Column="2"
+                                        Style="{StaticResource NotchIconButtonStyle}"
+                                        Content="Voice: On"
+                                        Click="MuteTts_Click"
+                                        Margin="0,0,8,0" />
 
-                        <Button x:Name="MuteTtsButton"
-                                Grid.Column="2"
-                                Style="{StaticResource NotchIconButtonStyle}"
-                                Content="Voice: On"
-                                Click="MuteTts_Click"
-                                Margin="0,0,8,0" />
-
-                        <Button Grid.Column="3"
-                                Style="{StaticResource NotchIconButtonStyle}"
-                                Content="Lock PC"
-                                Background="#26F43F5E"
-                                BorderBrush="#44F43F5E"
-                                Click="LockPc_Click" />
+                                <Button Grid.Column="3"
+                                        Style="{StaticResource NotchIconButtonStyle}"
+                                        Content="Lock PC"
+                                        Background="#26F43F5E"
+                                        BorderBrush="#44F43F5E"
+                                        Click="LockPc_Click" />
+                            </Grid>
+                        </Grid>
                     </Grid>
-                </Grid>
+                </DockPanel>
             </Grid>
         </Border>
     </Grid>
@@ -535,11 +634,13 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using WindowsNotchPro.Services;
 
 namespace WindowsNotchPro;
@@ -548,17 +649,28 @@ public partial class MainWindow : Window
 {
     private const double CollapsedWidth = 248;
     private const double CollapsedHeight = 48;
-    private const double ExpandedWidth = 640;
-    private const double ExpandedHeight = 296;
+    private const double CollapsedNotifyWidth = 376;
+    private const double CollapsedNotifyHeight = 108;
+    private const double ExpandedWidth = 688;
+    private const double ExpandedHeight = 352;
+    private const double ExpandedNotifyHeight = 408;
+    private const int WmSettingChange = 0x001A;
     private const int WmDpiChanged = 0x02E0;
+    private const int WmThemeChanged = 0x031A;
+    private const int WmDwmColorizationColorChanged = 0x0320;
     private const int SapiSpeakAsyncPurge = 3; // SVSFlagsAsync (1) | SVSFPurgeBeforeSpeak (2)
 
+    private readonly SettingsStore _settingsStore;
     private readonly SafeFileManager _fileManager;
     private readonly SafeAppManager _appManager;
     private readonly SecurityVault _securityVault;
+    private readonly MediaController _mediaController;
+    private readonly NotificationService _notificationService;
     private readonly CommandParser _commandParser;
     private readonly CompanionServer _companionServer;
 
+    private NotchSettings _settings;
+    private IntPtr _hwnd;
     private object? _sapiVoice;
     private Type? _sapiVoiceType;
     private bool _isListening;
@@ -590,11 +702,32 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
+        _settingsStore = new SettingsStore(AuditLogger.Instance);
+        _settings = _settingsStore.Load();
+
         _fileManager = new SafeFileManager(AuditLogger.Instance);
         _appManager = new SafeAppManager(AuditLogger.Instance);
         _securityVault = new SecurityVault(AuditLogger.Instance);
-        _commandParser = new CommandParser(_fileManager, _appManager, _securityVault, AuditLogger.Instance);
-        _companionServer = new CompanionServer(_commandParser, _securityVault, AuditLogger.Instance);
+        _mediaController = new MediaController(AuditLogger.Instance);
+        _notificationService = new NotificationService(Dispatcher, _settings.NotificationsEnabled);
+        _commandParser = new CommandParser(_fileManager, _appManager, _securityVault, _mediaController, AuditLogger.Instance);
+        _companionServer = new CompanionServer(
+            _commandParser,
+            _securityVault,
+            _settingsStore,
+            _notificationService,
+            _mediaController,
+            AuditLogger.Instance);
+
+        _autoAurora = _settings.AutoAurora;
+        _auroraIndex = Math.Clamp(_settings.ThemeIndex, 0, AuroraThemes.Length - 1);
+        _ttsMuted = _settings.TtsMuted;
+        _commandParser.SetAssistantName(_settings.AssistantName);
+
+        AssistantNameText.Text = _commandParser.AssistantName;
+        CollapsedStatusText.Text = $"{_commandParser.AssistantName} · Armed";
+        AutoAuroraButton.Content = _autoAurora ? "Auto" : "Manual";
+        MuteTtsButton.Content = _ttsMuted ? "Voice: Muted" : "Voice: On";
 
         CommandInputBox.TextChanged += (_, _) =>
         {
@@ -603,21 +736,36 @@ public partial class MainWindow : Window
                 : Visibility.Collapsed;
         };
 
+        _notificationService.ActiveChanged += OnNotificationChanged;
+        _mediaController.SessionChanged += OnMediaSessionChanged;
+
         ConfigureSpeechSynthesis();
         ConfigureTimers();
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        NativeInterop.EnableRoundedCorners(hwnd);
+        _hwnd = new WindowInteropHelper(this).Handle;
+        NativeInterop.EnableRoundedCorners(_hwnd);
 
-        var source = HwndSource.FromHwnd(hwnd);
+        var source = HwndSource.FromHwnd(_hwnd);
         source?.AddHook(WndProc);
+        SystemEvents.UserPreferenceChanged += OnSystemUserPreferenceChanged;
 
+        // Automatically match Windows Light/Dark/Transparency/High-Contrast appearance when enabled
+        if (_settings.AutoGlassFinish)
+        {
+            SyncGlassFinishToWindowsAppearance(notifyOnChange: false, forceApply: true);
+        }
+        else
+        {
+            ApplyGlassFinish(_settings.GlassFinish, persist: false);
+        }
+        ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
         AnchorTopCenter(CollapsedWidth);
 
-        // Start loopback-only token-authenticated companion server for Kotlin client
+        _mediaController.Start();
+
         _companionServer.OnCommandExecuted += reply =>
         {
             Dispatcher.Invoke(() =>
@@ -626,18 +774,46 @@ public partial class MainWindow : Window
                 SpeakReply(reply);
             });
         };
+        _companionServer.OnSettingsUpdated += updated =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                _settings = updated;
+                _autoAurora = updated.AutoAurora;
+                _auroraIndex = Math.Clamp(updated.ThemeIndex, 0, AuroraThemes.Length - 1);
+                _ttsMuted = updated.TtsMuted;
+                _notificationService.SetEnabled(updated.NotificationsEnabled);
+                AutoAuroraButton.Content = _autoAurora ? "Auto" : "Manual";
+                MuteTtsButton.Content = _ttsMuted ? "Voice: Muted" : "Voice: On";
+                if (updated.AutoGlassFinish)
+                {
+                    SyncGlassFinishToWindowsAppearance(notifyOnChange: false, forceApply: true);
+                }
+                else
+                {
+                    ApplyGlassFinish(updated.GlassFinish, persist: false);
+                }
+                ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
+            });
+        };
         _companionServer.Start();
 
         AuditLogger.Instance.Log(
             "system",
             "notch_started",
             "allowed",
-            $"Per-Monitor V2 DPI active · Companion listening on {_companionServer.ListenUrl}");
+            $"Per-Monitor V2 DPI · Finish={_settings.GlassFinish} (Auto={_settings.AutoGlassFinish}) · Companion={_companionServer.ListenUrl}");
     }
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
         StopKeepAwakePatrol();
+        _clockTimer.Stop();
+        _auroraTimer.Stop();
+        _focusTimer.Stop();
+        _mediaController.Dispose();
+        _notificationService.Dispose();
         _companionServer.Dispose();
         if (_sapiVoice is not null)
         {
@@ -646,14 +822,34 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnSystemUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle or UserPreferenceCategory.Accessibility or UserPreferenceCategory.Color)
+        {
+            Dispatcher.BeginInvoke(() => SyncGlassFinishToWindowsAppearance(notifyOnChange: true));
+        }
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WmDpiChanged)
         {
-            Dispatcher.BeginInvoke(() => AnchorTopCenter(_isExpanded ? ExpandedWidth : CollapsedWidth));
+            Dispatcher.BeginInvoke(() => AnchorTopCenter(GetTargetWidth()));
+        }
+        else if (msg is WmSettingChange or WmThemeChanged or WmDwmColorizationColorChanged)
+        {
+            Dispatcher.BeginInvoke(() => SyncGlassFinishToWindowsAppearance(notifyOnChange: true));
         }
         return IntPtr.Zero;
     }
+
+    private double GetTargetWidth() =>
+        _isExpanded ? ExpandedWidth : (_notificationService.HasActive ? CollapsedNotifyWidth : CollapsedWidth);
+
+    private double GetTargetHeight() =>
+        _isExpanded
+            ? (_notificationService.HasActive ? ExpandedNotifyHeight : ExpandedHeight)
+            : (_notificationService.HasActive ? CollapsedNotifyHeight : CollapsedHeight);
 
     private void AnchorTopCenter(double targetWidth)
     {
@@ -666,7 +862,6 @@ public partial class MainWindow : Window
     {
         try
         {
-            // Uses built-in Windows SAPI 5 COM speech engine (zero external NuGet packages required)
             _sapiVoiceType = Type.GetTypeFromProgID("SAPI.SpVoice");
             if (_sapiVoiceType is not null)
             {
@@ -695,6 +890,8 @@ public partial class MainWindow : Window
         _auroraTimer.Tick += (_, _) =>
         {
             if (!_autoAurora) return;
+            // Pause ambient color animation while collapsed & idle to minimize idle CPU/GPU wakeups
+            if (!_isExpanded && !_isListening && !_notificationService.HasActive) return;
             _auroraIndex = (_auroraIndex + 1) % AuroraThemes.Length;
             ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
         };
@@ -714,6 +911,7 @@ public partial class MainWindow : Window
             {
                 _focusRunning = false;
                 FocusTimerToggleBtn.Content = "Focus";
+                _notificationService.Enqueue("Focus session complete", "Your focus timer has finished.", "Focus Timer");
                 SpeakReply("Focus session complete.");
             }
         };
@@ -722,11 +920,99 @@ public partial class MainWindow : Window
 
     private void ApplyAuroraTheme(Color primary, Color secondary)
     {
-        var duration = TimeSpan.FromMilliseconds(1400);
-        AuroraStopPrimary.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(primary, duration));
-        AuroraStopSecondary.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(secondary, duration));
-        CollapsedOrbCore.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(primary, duration));
-        ExpandedOrbCore.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(primary, duration));
+        var duration = TimeSpan.FromMilliseconds(1200);
+        var animA = new ColorAnimation(primary, duration);
+        var animB = new ColorAnimation(secondary, duration);
+        Timeline.SetDesiredFrameRate(animA, 60);
+        Timeline.SetDesiredFrameRate(animB, 60);
+        AuroraStopPrimary.BeginAnimation(GradientStop.ColorProperty, animA);
+        AuroraStopSecondary.BeginAnimation(GradientStop.ColorProperty, animB);
+        CollapsedOrbCore.BeginAnimation(GradientStop.ColorProperty, animA);
+        ExpandedOrbCore.BeginAnimation(GradientStop.ColorProperty, animA);
+    }
+
+    private void SyncGlassFinishToWindowsAppearance(bool notifyOnChange, bool forceApply = false)
+    {
+        if (!_settings.AutoGlassFinish) return;
+
+        var (resolvedFinish, reason) = BlurHelper.ResolveFinishForWindowsAppearance();
+        bool changed = resolvedFinish != _settings.GlassFinish;
+        if (!changed && !forceApply) return;
+
+        ApplyGlassFinish(resolvedFinish, persist: changed);
+        if (changed && notifyOnChange)
+        {
+            _notificationService.Enqueue(
+                $"Glass finish: {resolvedFinish}",
+                $"{reason}. Saved to settings and applied.",
+                "Appearance",
+                durationMs: 3200);
+        }
+    }
+
+    private void ApplyGlassFinish(GlassFinish finish, bool persist)
+    {
+        _settings.GlassFinish = finish;
+        BlurHelper.ApplyFinish(_hwnd, finish, NotchShell, AuroraBackdrop);
+        UpdateFinishButtonHighlights(finish);
+
+        if (persist)
+        {
+            _settingsStore.Save(_settings);
+        }
+    }
+
+    private void UpdateFinishButtonHighlights(GlassFinish active)
+    {
+        bool autoMode = _settings.AutoGlassFinish;
+        FinishAutoBtn.Background = new SolidColorBrush(autoMode ? Color.FromArgb(72, 56, 189, 248) : Color.FromArgb(20, 255, 255, 255));
+        FinishAutoBtn.BorderBrush = new SolidColorBrush(autoMode ? Color.FromArgb(156, 103, 232, 249) : Color.FromArgb(32, 255, 255, 255));
+
+        var buttons = new (Button Btn, GlassFinish Finish)[]
+        {
+            (FinishFrostedBtn, GlassFinish.FrostedDark),
+            (FinishCrystalBtn, GlassFinish.CrystalAcrylic),
+            (FinishObsidianBtn, GlassFinish.ObsidianMatte),
+            (FinishAuroraBtn, GlassFinish.AuroraGlass),
+        };
+
+        foreach (var (btn, f) in buttons)
+        {
+            bool isSelected = f == active;
+            byte alpha = isSelected ? (autoMode ? (byte)38 : (byte)64) : (byte)20;
+            btn.Background = new SolidColorBrush(isSelected ? Color.FromArgb(alpha, 56, 189, 248) : Color.FromArgb(20, 255, 255, 255));
+            btn.BorderBrush = new SolidColorBrush(isSelected ? Color.FromArgb(autoMode ? (byte)84 : (byte)140, 103, 232, 249) : Color.FromArgb(32, 255, 255, 255));
+        }
+    }
+
+    private void AnimateWindowBounds(bool pulseScale = false)
+    {
+        var targetW = GetTargetWidth();
+        var targetH = GetTargetHeight();
+        var area = SystemParameters.WorkArea;
+        var targetLeft = area.Left + (area.Width - targetW) / 2.0;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(220);
+
+        var animW = new DoubleAnimation(targetW, duration) { EasingFunction = ease };
+        var animH = new DoubleAnimation(targetH, duration) { EasingFunction = ease };
+        var animL = new DoubleAnimation(targetLeft, duration) { EasingFunction = ease };
+        Timeline.SetDesiredFrameRate(animW, 60);
+        Timeline.SetDesiredFrameRate(animH, 60);
+        Timeline.SetDesiredFrameRate(animL, 60);
+
+        BeginAnimation(WidthProperty, animW);
+        BeginAnimation(HeightProperty, animH);
+        BeginAnimation(LeftProperty, animL);
+
+        if (pulseScale)
+        {
+            var scaleAnim = new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease };
+            Timeline.SetDesiredFrameRate(scaleAnim, 60);
+            NotchScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+            NotchScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+        }
     }
 
     private void SetExpanded(bool expand)
@@ -734,19 +1020,8 @@ public partial class MainWindow : Window
         if (_isExpanded == expand) return;
         _isExpanded = expand;
 
-        var targetW = expand ? ExpandedWidth : CollapsedWidth;
-        var targetH = expand ? ExpandedHeight : CollapsedHeight;
-        var area = SystemParameters.WorkArea;
-        var targetLeft = area.Left + (area.Width - targetW) / 2.0;
-
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var duration = TimeSpan.FromMilliseconds(220);
-
-        BeginAnimation(WidthProperty, new DoubleAnimation(targetW, duration) { EasingFunction = ease });
-        BeginAnimation(HeightProperty, new DoubleAnimation(targetH, duration) { EasingFunction = ease });
-        BeginAnimation(LeftProperty, new DoubleAnimation(targetLeft, duration) { EasingFunction = ease });
-
-        NotchShell.CornerRadius = new CornerRadius(expand ? 26 : 22);
+        AnimateWindowBounds(pulseScale: true);
+        NotchShell.CornerRadius = new CornerRadius(expand || _notificationService.HasActive ? 26 : 22);
         CollapsedPillView.Visibility = expand ? Visibility.Collapsed : Visibility.Visible;
         ExpandedCardView.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
 
@@ -755,6 +1030,51 @@ public partial class MainWindow : Window
             Activate();
             CommandInputBox.Focus();
         }
+    }
+
+    private void OnNotificationChanged(NotchNotification? active, int queuedCount)
+    {
+        if (active is null)
+        {
+            NotificationBanner.Visibility = Visibility.Collapsed;
+            NotchShell.CornerRadius = new CornerRadius(_isExpanded ? 26 : 22);
+            AnimateWindowBounds();
+            return;
+        }
+
+        var suffix = queuedCount > 0 ? $" (+{queuedCount})" : string.Empty;
+        NotificationTitleText.Text = $"{active.Title} · {active.Source}{suffix}";
+        NotificationBodyText.Text = active.Body;
+        NotificationBanner.Visibility = Visibility.Visible;
+        NotchShell.CornerRadius = new CornerRadius(26);
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var pulse = new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease };
+        var fade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+        Timeline.SetDesiredFrameRate(pulse, 60);
+        Timeline.SetDesiredFrameRate(fade, 60);
+        NotificationScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+        NotificationScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+        NotificationBanner.BeginAnimation(OpacityProperty, fade);
+
+        AnimateWindowBounds();
+    }
+
+    private void OnMediaSessionChanged(MediaSessionState state)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!state.HasSession)
+            {
+                MediaTrackText.Text = "Media: No active session";
+                MediaPlayPauseBtn.Content = "Play/Pause";
+                return;
+            }
+
+            var artistSuffix = string.IsNullOrWhiteSpace(state.Artist) ? string.Empty : $" — {state.Artist}";
+            MediaTrackText.Text = $"{state.Title}{artistSuffix}";
+            MediaPlayPauseBtn.Content = state.IsPlaying ? "Pause" : "Play";
+        });
     }
 
     private void SpeakReply(string reply)
@@ -779,6 +1099,14 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(prompt)) return;
 
+        // Close Windows Voice Typing before speaking back so speaker audio never loops back into the mic
+        if (_isListening)
+        {
+            _isListening = false;
+            VoiceListenButton.Content = "Mic";
+            ToggleWindowsVoiceTyping();
+        }
+
         VoiceStateSubtitle.Text = "Processing...";
         var result = await _commandParser.ExecuteAsync(prompt);
 
@@ -786,6 +1114,36 @@ public partial class MainWindow : Window
         CollapsedStatusText.Text = $"{_commandParser.AssistantName} · Armed";
         AssistantReplyText.Text = result.Reply;
         VoiceStateSubtitle.Text = result.Succeeded ? "Native Win32 · Ready" : "Action blocked by policy";
+
+        if (_settings.AssistantName != _commandParser.AssistantName)
+        {
+            _settings.AssistantName = _commandParser.AssistantName;
+            _settingsStore.Save(_settings);
+        }
+
+        if (result.ToggleAutoGlassFinish.HasValue)
+        {
+            _settings.AutoGlassFinish = result.ToggleAutoGlassFinish.Value;
+            if (_settings.AutoGlassFinish)
+            {
+                SyncGlassFinishToWindowsAppearance(notifyOnChange: true, forceApply: true);
+            }
+            else
+            {
+                UpdateFinishButtonHighlights(_settings.GlassFinish);
+                _settingsStore.Save(_settings);
+            }
+        }
+        else if (result.RequestedFinish.HasValue)
+        {
+            _settings.AutoGlassFinish = false;
+            ApplyGlassFinish(result.RequestedFinish.Value, persist: true);
+        }
+
+        if (!result.Succeeded)
+        {
+            _notificationService.Enqueue("Policy Guard", result.Reply, "Security");
+        }
 
         if (result.TriggerLockWorkstation)
         {
@@ -800,6 +1158,17 @@ public partial class MainWindow : Window
         SpeakReply(result.Reply);
     }
 
+    private static void ToggleWindowsVoiceTyping()
+    {
+        const byte vkLWin = 0x5B;
+        const byte vkH = 0x48;
+        const uint keyEventKeyUp = 0x0002;
+        keybd_event(vkLWin, 0, 0, UIntPtr.Zero);
+        keybd_event(vkH, 0, 0, UIntPtr.Zero);
+        keybd_event(vkH, 0, keyEventKeyUp, UIntPtr.Zero);
+        keybd_event(vkLWin, 0, keyEventKeyUp, UIntPtr.Zero);
+    }
+
     private void SetKeepAwake(bool enabled)
     {
         if (enabled == _keepAwakeActive) return;
@@ -811,6 +1180,7 @@ public partial class MainWindow : Window
             NativeInterop.ResetEmergencyStop();
             _patrolCts = new CancellationTokenSource();
             var ct = _patrolCts.Token;
+            _notificationService.Enqueue("Keep-Awake Active", "Mouse patrol enabled. Press Esc to stop.", "Coffee");
             _ = Task.Run(async () =>
             {
                 var rng = new Random();
@@ -852,6 +1222,7 @@ public partial class MainWindow : Window
 
     private void CollapsedPill_Click(object sender, MouseButtonEventArgs e) => SetExpanded(true);
     private void CollapseNotch_Click(object sender, RoutedEventArgs e) => SetExpanded(false);
+    private void DismissNotification_Click(object sender, RoutedEventArgs e) => _notificationService.DismissCurrent();
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
@@ -884,35 +1255,70 @@ public partial class MainWindow : Window
         _isListening = !_isListening;
         if (_isListening)
         {
-            // Trigger native Windows 10/11 Voice Typing (Win + H) directly into the command box
+            // Stop any active SAPI playback before opening microphone so TTS never echoes into voice input
+            if (_sapiVoice is not null && _sapiVoiceType is not null)
+            {
+                try
+                {
+                    _sapiVoiceType.InvokeMember("Speak", BindingFlags.InvokeMethod, null, _sapiVoice, new object[] { string.Empty, SapiSpeakAsyncPurge });
+                }
+                catch { }
+            }
             CommandInputBox.Focus();
             VoiceListenButton.Content = "Listening";
             VoiceStateSubtitle.Text = "Windows Voice Typing active — speak & press Enter";
             ApplyAuroraTheme(Color.FromRgb(20, 184, 166), Color.FromRgb(56, 189, 248));
-
-            const byte vkLWin = 0x5B;
-            const byte vkH = 0x48;
-            const uint keyEventKeyUp = 0x0002;
-            keybd_event(vkLWin, 0, 0, UIntPtr.Zero);
-            keybd_event(vkH, 0, 0, UIntPtr.Zero);
-            keybd_event(vkH, 0, keyEventKeyUp, UIntPtr.Zero);
-            keybd_event(vkLWin, 0, keyEventKeyUp, UIntPtr.Zero);
+            ToggleWindowsVoiceTyping();
         }
         else
         {
             VoiceListenButton.Content = "Mic";
             VoiceStateSubtitle.Text = "Native Win32 · Ready";
+            ToggleWindowsVoiceTyping();
+        }
+    }
+
+    private void AutoGlassFinish_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AutoGlassFinish = !_settings.AutoGlassFinish;
+        if (_settings.AutoGlassFinish)
+        {
+            var (resolvedFinish, reason) = BlurHelper.ResolveFinishForWindowsAppearance();
+            ApplyGlassFinish(resolvedFinish, persist: true);
+            _notificationService.Enqueue(
+                $"Glass finish: {resolvedFinish}",
+                $"Auto appearance enabled. {reason}.",
+                "Appearance",
+                durationMs: 3200);
+        }
+        else
+        {
+            UpdateFinishButtonHighlights(_settings.GlassFinish);
+            _settingsStore.Save(_settings);
+        }
+    }
+
+    private void GlassFinish_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && Enum.TryParse<GlassFinish>(btn.Tag?.ToString(), ignoreCase: true, out var finish))
+        {
+            _settings.AutoGlassFinish = false;
+            ApplyGlassFinish(finish, persist: true);
+            _notificationService.Enqueue($"Glass finish: {finish}", "Saved to settings and applied to the Dynamic Notch surface.", "Appearance", durationMs: 3200);
         }
     }
 
     private void ThemeDot_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.Button btn && int.TryParse(btn.Tag?.ToString(), out int idx))
+        if (sender is Button btn && int.TryParse(btn.Tag?.ToString(), out int idx))
         {
             _autoAurora = false;
             _auroraIndex = Math.Clamp(idx, 0, AuroraThemes.Length - 1);
             ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
             AutoAuroraButton.Content = "Manual";
+            _settings.AutoAurora = false;
+            _settings.ThemeIndex = _auroraIndex;
+            _settingsStore.Save(_settings);
         }
     }
 
@@ -920,7 +1326,13 @@ public partial class MainWindow : Window
     {
         _autoAurora = !_autoAurora;
         AutoAuroraButton.Content = _autoAurora ? "Auto" : "Manual";
+        _settings.AutoAurora = _autoAurora;
+        _settingsStore.Save(_settings);
     }
+
+    private async void MediaPrev_Click(object sender, RoutedEventArgs e) => await _mediaController.PreviousAsync();
+    private async void MediaPlayPause_Click(object sender, RoutedEventArgs e) => await _mediaController.PlayPauseAsync();
+    private async void MediaNext_Click(object sender, RoutedEventArgs e) => await _mediaController.NextAsync();
 
     private void FocusTimerToggle_Click(object sender, RoutedEventArgs e)
     {
@@ -934,6 +1346,8 @@ public partial class MainWindow : Window
     {
         _ttsMuted = !_ttsMuted;
         MuteTtsButton.Content = _ttsMuted ? "Voice: Muted" : "Voice: On";
+        _settings.TtsMuted = _ttsMuted;
+        _settingsStore.Save(_settings);
         if (_ttsMuted && _sapiVoice is not null && _sapiVoiceType is not null)
         {
             try
@@ -995,6 +1409,18 @@ extern "C" {
 #define NOTCH_DWMWCP_ROUND      2
 #define NOTCH_DWMWCP_ROUNDSMALL 3
 
+/* Windows 11 DWMWA_SYSTEMBACKDROP_TYPE (38) */
+#define NOTCH_BACKDROP_AUTO     0
+#define NOTCH_BACKDROP_NONE     1
+#define NOTCH_BACKDROP_MICA     2
+#define NOTCH_BACKDROP_ACRYLIC  3
+#define NOTCH_BACKDROP_TABBED   4
+
+/* Windows 10/11 SetWindowCompositionAttribute accent states */
+#define NOTCH_ACCENT_DISABLED           0
+#define NOTCH_ACCENT_BLURBEHIND         3
+#define NOTCH_ACCENT_ACRYLICBLURBEHIND  4
+
 /* Smooth ease-in-out mouse movement & clicks with atomic emergency stop */
 NOTCH_API int  notch_mouse_move_smooth(int target_x, int target_y, int duration_ms);
 NOTCH_API int  notch_mouse_click(int button);
@@ -1002,9 +1428,12 @@ NOTCH_API void notch_mouse_emergency_stop(void);
 NOTCH_API void notch_mouse_reset_stop(void);
 NOTCH_API int  notch_mouse_is_stopped(void);
 
-/* Workstation lock & Windows 11 DWM rounded corners */
+/* Workstation lock, DWM rounded corners, live background blur, and media transport keys */
 NOTCH_API int  notch_lock_workstation(void);
 NOTCH_API int  notch_set_window_rounded_corners(HWND hwnd, int preference);
+NOTCH_API int  notch_set_window_backdrop(HWND hwnd, int backdrop_type);
+NOTCH_API int  notch_set_window_accent_blur(HWND hwnd, int accent_state, uint32_t gradient_abgr);
+NOTCH_API int  notch_media_send_key(uint16_t vk_code);
 
 /* Windows DPAPI (CryptProtectData / CryptUnprotectData) */
 NOTCH_API int  notch_dpapi_protect(
@@ -1206,6 +1635,114 @@ NOTCH_API int notch_set_window_rounded_corners(HWND hwnd, int preference)
 
     FreeLibrary(dwm);
     return status;
+}
+
+NOTCH_API int notch_set_window_backdrop(HWND hwnd, int backdrop_type)
+{
+    if (!hwnd || backdrop_type < NOTCH_BACKDROP_AUTO || backdrop_type > NOTCH_BACKDROP_TABBED)
+    {
+        return NOTCH_ERR_INVALID_ARG;
+    }
+
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm)
+    {
+        return NOTCH_ERR_WIN32;
+    }
+
+    PFN_DwmSetWindowAttribute pDwmSetAttr =
+        (PFN_DwmSetWindowAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
+
+    int status = NOTCH_ERR_WIN32;
+    if (pDwmSetAttr)
+    {
+        const DWORD DWMWA_SYSTEMBACKDROP_TYPE_ID = 38;
+        DWORD val = (DWORD)backdrop_type;
+        HRESULT hr = pDwmSetAttr(hwnd, DWMWA_SYSTEMBACKDROP_TYPE_ID, &val, sizeof(val));
+        status = SUCCEEDED(hr) ? NOTCH_OK : NOTCH_ERR_WIN32;
+    }
+
+    FreeLibrary(dwm);
+    return status;
+}
+
+typedef struct NOTCH_ACCENT_POLICY
+{
+    int AccentState;
+    int AccentFlags;
+    uint32_t GradientColor;
+    int AnimationId;
+} NOTCH_ACCENT_POLICY;
+
+typedef struct NOTCH_WINCOMPATTRDATA
+{
+    int Attribute;
+    void* Data;
+    size_t SizeOfData;
+} NOTCH_WINCOMPATTRDATA;
+
+typedef BOOL (WINAPI *PFN_SetWindowCompositionAttribute)(HWND, NOTCH_WINCOMPATTRDATA*);
+
+NOTCH_API int notch_set_window_accent_blur(HWND hwnd, int accent_state, uint32_t gradient_abgr)
+{
+    if (!hwnd)
+    {
+        return NOTCH_ERR_INVALID_ARG;
+    }
+
+    HMODULE user32 = LoadLibraryW(L"user32.dll");
+    if (!user32)
+    {
+        return NOTCH_ERR_WIN32;
+    }
+
+    PFN_SetWindowCompositionAttribute pSetAttr =
+        (PFN_SetWindowCompositionAttribute)GetProcAddress(user32, "SetWindowCompositionAttribute");
+
+    int status = NOTCH_ERR_WIN32;
+    if (pSetAttr)
+    {
+        NOTCH_ACCENT_POLICY policy;
+        ZeroMemory(&policy, sizeof(policy));
+        policy.AccentState = accent_state;
+        policy.AccentFlags = 2;
+        policy.GradientColor = gradient_abgr;
+
+        NOTCH_WINCOMPATTRDATA data;
+        data.Attribute = 19; /* WCA_ACCENT_POLICY */
+        data.Data = &policy;
+        data.SizeOfData = sizeof(policy);
+
+        status = pSetAttr(hwnd, &data) ? NOTCH_OK : NOTCH_ERR_WIN32;
+    }
+
+    FreeLibrary(user32);
+    return status;
+}
+
+NOTCH_API int notch_media_send_key(uint16_t vk_code)
+{
+    /* Strictly allowlist Windows media transport virtual keys */
+    if (vk_code != VK_MEDIA_NEXT_TRACK &&
+        vk_code != VK_MEDIA_PREV_TRACK &&
+        vk_code != VK_MEDIA_STOP &&
+        vk_code != VK_MEDIA_PLAY_PAUSE)
+    {
+        return NOTCH_ERR_INVALID_ARG;
+    }
+
+    INPUT inputs[2];
+    ZeroMemory(inputs, sizeof(inputs));
+
+    inputs[0].type = INPUT_KEYBOARD;
+    inputs[0].ki.wVk = vk_code;
+
+    inputs[1].type = INPUT_KEYBOARD;
+    inputs[1].ki.wVk = vk_code;
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+
+    UINT sent = SendInput(2, inputs, sizeof(INPUT));
+    return (sent == 2) ? NOTCH_OK : NOTCH_ERR_WIN32;
 }
 
 NOTCH_API int notch_dpapi_protect(

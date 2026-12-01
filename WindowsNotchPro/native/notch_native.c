@@ -162,6 +162,114 @@ NOTCH_API int notch_set_window_rounded_corners(HWND hwnd, int preference)
     return status;
 }
 
+NOTCH_API int notch_set_window_backdrop(HWND hwnd, int backdrop_type)
+{
+    if (!hwnd || backdrop_type < NOTCH_BACKDROP_AUTO || backdrop_type > NOTCH_BACKDROP_TABBED)
+    {
+        return NOTCH_ERR_INVALID_ARG;
+    }
+
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm)
+    {
+        return NOTCH_ERR_WIN32;
+    }
+
+    PFN_DwmSetWindowAttribute pDwmSetAttr =
+        (PFN_DwmSetWindowAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
+
+    int status = NOTCH_ERR_WIN32;
+    if (pDwmSetAttr)
+    {
+        const DWORD DWMWA_SYSTEMBACKDROP_TYPE_ID = 38;
+        DWORD val = (DWORD)backdrop_type;
+        HRESULT hr = pDwmSetAttr(hwnd, DWMWA_SYSTEMBACKDROP_TYPE_ID, &val, sizeof(val));
+        status = SUCCEEDED(hr) ? NOTCH_OK : NOTCH_ERR_WIN32;
+    }
+
+    FreeLibrary(dwm);
+    return status;
+}
+
+typedef struct NOTCH_ACCENT_POLICY
+{
+    int AccentState;
+    int AccentFlags;
+    uint32_t GradientColor;
+    int AnimationId;
+} NOTCH_ACCENT_POLICY;
+
+typedef struct NOTCH_WINCOMPATTRDATA
+{
+    int Attribute;
+    void* Data;
+    size_t SizeOfData;
+} NOTCH_WINCOMPATTRDATA;
+
+typedef BOOL (WINAPI *PFN_SetWindowCompositionAttribute)(HWND, NOTCH_WINCOMPATTRDATA*);
+
+NOTCH_API int notch_set_window_accent_blur(HWND hwnd, int accent_state, uint32_t gradient_abgr)
+{
+    if (!hwnd)
+    {
+        return NOTCH_ERR_INVALID_ARG;
+    }
+
+    HMODULE user32 = LoadLibraryW(L"user32.dll");
+    if (!user32)
+    {
+        return NOTCH_ERR_WIN32;
+    }
+
+    PFN_SetWindowCompositionAttribute pSetAttr =
+        (PFN_SetWindowCompositionAttribute)GetProcAddress(user32, "SetWindowCompositionAttribute");
+
+    int status = NOTCH_ERR_WIN32;
+    if (pSetAttr)
+    {
+        NOTCH_ACCENT_POLICY policy;
+        ZeroMemory(&policy, sizeof(policy));
+        policy.AccentState = accent_state;
+        policy.AccentFlags = 2;
+        policy.GradientColor = gradient_abgr;
+
+        NOTCH_WINCOMPATTRDATA data;
+        data.Attribute = 19; /* WCA_ACCENT_POLICY */
+        data.Data = &policy;
+        data.SizeOfData = sizeof(policy);
+
+        status = pSetAttr(hwnd, &data) ? NOTCH_OK : NOTCH_ERR_WIN32;
+    }
+
+    FreeLibrary(user32);
+    return status;
+}
+
+NOTCH_API int notch_media_send_key(uint16_t vk_code)
+{
+    /* Strictly allowlist Windows media transport virtual keys */
+    if (vk_code != VK_MEDIA_NEXT_TRACK &&
+        vk_code != VK_MEDIA_PREV_TRACK &&
+        vk_code != VK_MEDIA_STOP &&
+        vk_code != VK_MEDIA_PLAY_PAUSE)
+    {
+        return NOTCH_ERR_INVALID_ARG;
+    }
+
+    INPUT inputs[2];
+    ZeroMemory(inputs, sizeof(inputs));
+
+    inputs[0].type = INPUT_KEYBOARD;
+    inputs[0].ki.wVk = vk_code;
+
+    inputs[1].type = INPUT_KEYBOARD;
+    inputs[1].ki.wVk = vk_code;
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+
+    UINT sent = SendInput(2, inputs, sizeof(INPUT));
+    return (sent == 2) ? NOTCH_OK : NOTCH_ERR_WIN32;
+}
+
 NOTCH_API int notch_dpapi_protect(
     const uint8_t* plaintext,
     uint32_t plaintext_len,

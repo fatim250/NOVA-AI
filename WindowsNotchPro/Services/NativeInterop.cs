@@ -14,6 +14,21 @@ public static class NativeInterop
     public const int MouseDoubleLeft = 2;
     public const int DwmCornerRound = 2;
 
+    public const int BackdropAuto = 0;
+    public const int BackdropNone = 1;
+    public const int BackdropMica = 2;
+    public const int BackdropAcrylic = 3;
+    public const int BackdropTabbed = 4;
+
+    public const int AccentDisabled = 0;
+    public const int AccentBlurBehind = 3;
+    public const int AccentAcrylicBlurBehind = 4;
+
+    public const ushort VkMediaNextTrack = 0xB0;
+    public const ushort VkMediaPrevTrack = 0xB1;
+    public const ushort VkMediaStop = 0xB2;
+    public const ushort VkMediaPlayPause = 0xB3;
+
     [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
     private static extern int notch_mouse_move_smooth(int targetX, int targetY, int durationMs);
 
@@ -34,6 +49,15 @@ public static class NativeInterop
 
     [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
     private static extern int notch_set_window_rounded_corners(IntPtr hwnd, int preference);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int notch_set_window_backdrop(IntPtr hwnd, int backdropType);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int notch_set_window_accent_blur(IntPtr hwnd, int accentState, uint gradientAbgr);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int notch_media_send_key(ushort vkCode);
 
     [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
     private static extern int notch_dpapi_protect(
@@ -69,6 +93,56 @@ public static class NativeInterop
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AccentPolicy
+    {
+        public int AccentState;
+        public int AccentFlags;
+        public uint GradientColor;
+        public int AnimationId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowCompositionAttributeData
+    {
+        public int Attribute;
+        public IntPtr Data;
+        public int SizeOfData;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public KeyboardInput ki;
+        [FieldOffset(0)] private long _pad0;
+        [FieldOffset(8)] private long _pad1;
+        [FieldOffset(16)] private long _pad2;
+        [FieldOffset(24)] private long _pad3;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Input
+    {
+        public uint type;
+        public InputUnion u;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, Win32Input[] pInputs, int cbSize);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DataBlob
@@ -159,6 +233,7 @@ public static class NativeInterop
 
     public static void EnableRoundedCorners(IntPtr hwnd)
     {
+        if (hwnd == IntPtr.Zero) return;
         try
         {
             notch_set_window_rounded_corners(hwnd, DwmCornerRound);
@@ -174,6 +249,92 @@ public static class NativeInterop
             {
                 // Ignored on Windows 10 where DWMWA_WINDOW_CORNER_PREFERENCE is unsupported
             }
+        }
+    }
+
+    public static bool SetWindowBackdrop(IntPtr hwnd, int backdropType)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        try
+        {
+            return notch_set_window_backdrop(hwnd, backdropType) == 0;
+        }
+        catch (DllNotFoundException)
+        {
+            try
+            {
+                int val = backdropType;
+                return DwmSetWindowAttribute(hwnd, 38, ref val, sizeof(int)) == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public static bool SetWindowAccentBlur(IntPtr hwnd, int accentState, uint gradientAbgr)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        try
+        {
+            return notch_set_window_accent_blur(hwnd, accentState, gradientAbgr) == 0;
+        }
+        catch (DllNotFoundException)
+        {
+            var policy = new AccentPolicy
+            {
+                AccentState = accentState,
+                AccentFlags = 2,
+                GradientColor = gradientAbgr,
+                AnimationId = 0,
+            };
+            int size = Marshal.SizeOf<AccentPolicy>();
+            IntPtr ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(policy, ptr, fDeleteOld: false);
+                var data = new WindowCompositionAttributeData
+                {
+                    Attribute = 19, // WCA_ACCENT_POLICY
+                    Data = ptr,
+                    SizeOfData = size,
+                };
+                return SetWindowCompositionAttribute(hwnd, ref data) != 0;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+    }
+
+    public static bool SendMediaKey(ushort vkCode)
+    {
+        if (vkCode is not (VkMediaNextTrack or VkMediaPrevTrack or VkMediaStop or VkMediaPlayPause))
+        {
+            return false;
+        }
+
+        try
+        {
+            return notch_media_send_key(vkCode) == 0;
+        }
+        catch (DllNotFoundException)
+        {
+            const uint inputKeyboard = 1;
+            const uint keyEventKeyUp = 0x0002;
+            var inputs = new Win32Input[2];
+            inputs[0].type = inputKeyboard;
+            inputs[0].u.ki.wVk = vkCode;
+            inputs[1].type = inputKeyboard;
+            inputs[1].u.ki.wVk = vkCode;
+            inputs[1].u.ki.dwFlags = keyEventKeyUp;
+            return SendInput(2, inputs, Marshal.SizeOf<Win32Input>()) == 2;
         }
     }
 

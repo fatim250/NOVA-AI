@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   ChevronUp,
   Coffee,
   FolderKanban,
@@ -13,11 +15,13 @@ import {
   Play,
   Plus,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   SkipBack,
   SkipForward,
   Sparkles,
   StickyNote,
+  X,
 } from "lucide-react";
 import type {
   DesktopApp,
@@ -26,6 +30,15 @@ import type {
   VaultState,
   VirtualFolder,
 } from "../types/notch";
+import {
+  GLASS_FINISH_PRESETS,
+  VALID_GLASS_FINISHES,
+  type GlassFinish,
+} from "../utils/settingsStore";
+import type {
+  NotchNotification,
+  NotchNotificationInput,
+} from "../utils/notificationService";
 import {
   CalendarSubView,
   MediaSubView,
@@ -86,6 +99,16 @@ interface DynamicNotchProps {
   onAttemptProtectedProcess: (procName: string) => void;
   onOpenVault: () => void;
   onLockWorkstation: () => void;
+  glassFinish: GlassFinish;
+  autoGlassFinish: boolean;
+  onChangeGlassFinish: (finish: GlassFinish) => void;
+  onToggleAutoGlassFinish: () => void;
+  notificationsEnabled: boolean;
+  onToggleNotifications: () => void;
+  activeNotification: NotchNotification | null;
+  notificationQueueCount: number;
+  onDismissNotification: () => void;
+  onNotify: (input: NotchNotificationInput) => void;
 }
 
 export type AmbientThemeId = "aurora" | "rose" | "emerald" | "solar" | "auto";
@@ -369,26 +392,57 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
   onAttemptProtectedProcess,
   onOpenVault,
   onLockWorkstation,
+  glassFinish,
+  autoGlassFinish,
+  onChangeGlassFinish,
+  onToggleAutoGlassFinish,
+  notificationsEnabled,
+  onToggleNotifications,
+  activeNotification,
+  notificationQueueCount,
+  onDismissNotification,
+  onNotify,
 }) => {
   const [bezelHovered, setBezelHovered] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const [autoCycleIdx, setAutoCycleIdx] = useState(0);
+  const [documentVisible, setDocumentVisible] = useState(
+    () => (typeof document === "undefined" ? true : !document.hidden)
+  );
+  const [reducedMotion, setReducedMotion] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
   const hoverOpenTimerRef = useRef<number | null>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
 
-  // Automatically morph ambient aurora colors continuously without user interaction
   useEffect(() => {
-    if (
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return;
-    }
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    const onVisibility = () => setDocumentVisible(!document.hidden);
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onMotionPref = () => setReducedMotion(mq.matches);
+    document.addEventListener("visibilitychange", onVisibility);
+    mq.addEventListener("change", onMotionPref);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      mq.removeEventListener("change", onMotionPref);
+    };
+  }, []);
+
+  // Pause background aurora cycling when hidden, reduced-motion, or completely idle & collapsed
+  const shouldCycleAurora =
+    documentVisible &&
+    !reducedMotion &&
+    (expanded || isTrackPlaying || liveStatus !== "disconnected" || Boolean(activeNotification));
+
+  useEffect(() => {
+    if (!shouldCycleAurora) return;
     const id = window.setInterval(() => {
       setAutoCycleIdx((prev) => (prev + 1) % AUTO_CYCLE_KEYS.length);
     }, 4200);
     return () => window.clearInterval(id);
-  }, []);
+  }, [shouldCycleAurora]);
 
   // Focus Timer State (25:00 default)
   const [focusMinutes, setFocusMinutes] = useState(25);
@@ -441,16 +495,23 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
       setFocusSecondsLeft((prev) => {
         if (prev <= 1) {
           setFocusRunning(false);
+          onNotify({
+            title: "Focus session complete",
+            body: `Your ${focusMinutes}-minute focus timer has finished.`,
+            source: "Focus Timer",
+            severity: "success",
+          });
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [focusRunning]);
+  }, [focusRunning, focusMinutes, onNotify]);
 
-  // Tick Live Telemetry
+  // Tick Live Telemetry only while expanded & tab is visible to minimize idle CPU/GPU usage
   useEffect(() => {
+    if (!expanded || !documentVisible) return;
     const id = window.setInterval(() => {
       const baseCpu = 12 + openAppCount * 6 + (isPatrolling ? 3 : 0) + (liveStatus !== "disconnected" ? 7 : 0);
       const nextCpu = Math.min(96, Math.max(6, Math.round(baseCpu + (Math.random() * 10 - 5))));
@@ -466,7 +527,7 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
       }));
     }, 1600);
     return () => window.clearInterval(id);
-  }, [openAppCount, isPatrolling, liveStatus, isTrackPlaying]);
+  }, [expanded, documentVisible, openAppCount, isPatrolling, liveStatus, isTrackPlaying]);
 
   useEffect(() => {
     if (!expanded) {
@@ -484,12 +545,13 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
   const isLiveActive = liveStatus !== "disconnected";
   const isAudioActive = isTrackPlaying || isLiveActive || orbState === "speaking";
 
-  // Automatically vanish while working inside Chrome/Edge unless expanded, active, or bezel hovered
+  // Automatically vanish while working inside Chrome/Edge unless expanded, active, notifying, or bezel hovered
   const isInvisibleForBrowser =
     browserAutoHide &&
     !expanded &&
     !bezelHovered &&
     !isLiveActive &&
+    !activeNotification &&
     orbState !== "thinking" &&
     orbState !== "speaking";
 
@@ -602,15 +664,37 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
     .toUpperCase();
   const dayNum = todayObj.getDate();
 
+  const finishPreset = GLASS_FINISH_PRESETS[glassFinish] ?? GLASS_FINISH_PRESETS.FrostedDark;
+
   const capsuleWidth = expanded
     ? activeView === "bento"
-      ? 720
-      : 660
+      ? 736
+      : 668
+    : activeNotification
+    ? 384
     : currentTrack
     ? 262
     : cleanName
     ? 228
     : 176;
+
+  const capsuleTransition = reducedMotion
+    ? { duration: 0.08 }
+    : { type: "spring" as const, stiffness: 440, damping: 34, mass: 0.72 };
+
+  const notificationToneClass = (() => {
+    if (!activeNotification) return "";
+    if (activeNotification.severity === "security") {
+      return "border-rose-400/35 bg-rose-950/60 text-rose-100";
+    }
+    if (activeNotification.severity === "warning") {
+      return "border-amber-400/35 bg-amber-950/55 text-amber-100";
+    }
+    if (activeNotification.severity === "success") {
+      return "border-emerald-400/35 bg-emerald-950/55 text-emerald-100";
+    }
+    return "border-sky-400/30 bg-slate-900/70 text-slate-100";
+  })();
 
   return (
     <>
@@ -646,12 +730,15 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
             aria-hidden="true"
             animate={
               isInvisibleForBrowser
-                ? { opacity: 0, scale: 0.85 }
-                : { opacity: expanded ? 0.95 : 0.68, scale: 1 }
+                ? { opacity: 0, scale: 0.88 }
+                : {
+                    opacity: (expanded ? 0.95 : 0.68) * finishPreset.outerGlowMultiplier,
+                    scale: 1,
+                  }
             }
-            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: reducedMotion ? 0.1 : 0.42, ease: [0.16, 1, 0.3, 1] }}
             style={{ width: capsuleWidth }}
-            className="pointer-events-none absolute -inset-x-5 -inset-y-3 max-w-full overflow-hidden rounded-[38px] blur-2xl"
+            className="pointer-events-none absolute -inset-x-5 -inset-y-3 max-w-full overflow-hidden rounded-[38px] blur-2xl will-change-transform"
           >
             {ALL_PALETTE_KEYS.map((key) => (
               <div
@@ -672,18 +759,25 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
                 ? { opacity: 0, y: -26, scale: 0.92 }
                 : { opacity: 1, y: 0, scale: 1 }
             }
-            transition={{ type: "spring", stiffness: 440, damping: 34, mass: 0.72 }}
+            transition={capsuleTransition}
             style={{
               width: capsuleWidth,
-              borderRadius: expanded ? 26 : 999,
-              borderColor: activeAmbient.borderAccent,
+              borderRadius: expanded || activeNotification ? 26 : 999,
+              borderColor:
+                glassFinish === "ObsidianMatte"
+                  ? finishPreset.fallbackBorderColor
+                  : activeAmbient.borderAccent,
             }}
-            className={`relative max-w-full overflow-hidden border bg-[#12141c]/85 shadow-[0_24px_58px_-14px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-2xl saturate-150 transition-[border-color] duration-[1600ms] ease-in-out ${
+            className={`relative max-w-full overflow-hidden border will-change-transform transition-[border-color,background-color] duration-500 ease-out ${finishPreset.capsuleSurfaceClass} ${
               isInvisibleForBrowser ? "pointer-events-none" : "pointer-events-auto"
             }`}
           >
             {/* Internal Automatic Aurora Wash smoothly crossfading inside the frosted glass */}
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+            <div
+              aria-hidden="true"
+              style={{ opacity: finishPreset.innerGlowMultiplier }}
+              className="pointer-events-none absolute inset-0 transition-opacity duration-500"
+            >
               {ALL_PALETTE_KEYS.map((key) => (
                 <div
                   key={`inner-${key}`}
@@ -707,6 +801,62 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
                 />
               ))}
             </div>
+
+            {/* ==================== NON-DISRUPTIVE QUEUED NOTIFICATION BANNER ==================== */}
+            <AnimatePresence initial={false}>
+              {activeNotification && (
+                <motion.div
+                  key={activeNotification.id}
+                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: -4 }}
+                  transition={{ duration: reducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  role="status"
+                  aria-live="polite"
+                  className={`relative z-20 ${expanded ? "mx-3.5 mt-3" : "m-2"} overflow-hidden rounded-[16px] border px-3 py-2 backdrop-blur-xl ${notificationToneClass}`}
+                >
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-start gap-2">
+                      {activeNotification.severity === "security" ? (
+                        <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                      ) : (
+                        <Bell className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold leading-tight text-white">
+                          <span className="truncate">{activeNotification.title}</span>
+                          <span className="shrink-0 font-mono text-[10px] font-normal text-slate-300/80">
+                            · {activeNotification.source}
+                          </span>
+                          {notificationQueueCount > 0 && (
+                            <span className="shrink-0 font-mono text-[10px] font-normal text-slate-300 tabular-nums">
+                              +{notificationQueueCount}
+                            </span>
+                          )}
+                        </div>
+                        {activeNotification.body && (
+                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-200/90">
+                            {activeNotification.body}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDismissNotification();
+                      }}
+                      className="flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[10.5px] font-medium text-white whitespace-nowrap transition-colors hover:bg-white/20"
+                    >
+                      <span>Dismiss</span>
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* ==================== COLLAPSED ULTRA-COMPACT IDLE PILL ==================== */}
             {!expanded && (
@@ -774,11 +924,82 @@ export const DynamicNotch: React.FC<DynamicNotchProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {/* Automatic Window-Appearance + 4-Finish Glass Switcher */}
+                      <div
+                        role="group"
+                        aria-label="Glass visual finish"
+                        className="flex items-center rounded-lg border border-white/[0.1] bg-black/25 p-0.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={onToggleAutoGlassFinish}
+                          title={
+                            autoGlassFinish
+                              ? `Auto-matching window appearance (${GLASS_FINISH_PRESETS[glassFinish].label})`
+                              : "Automatically adapt glass finish to Windows & active window appearance"
+                          }
+                          className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                            autoGlassFinish
+                              ? "bg-sky-400/25 text-sky-100 shadow-sm ring-1 ring-sky-300/40"
+                              : "text-slate-400 hover:text-slate-100"
+                          }`}
+                        >
+                          Auto
+                        </button>
+                        {VALID_GLASS_FINISHES.map((finishId) => {
+                          const opt = GLASS_FINISH_PRESETS[finishId];
+                          const selected = glassFinish === finishId;
+                          return (
+                            <button
+                              key={finishId}
+                              type="button"
+                              onClick={() => onChangeGlassFinish(finishId)}
+                              title={`${opt.label} — ${opt.description}`}
+                              className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                                selected
+                                  ? autoGlassFinish
+                                    ? "bg-white/10 text-white"
+                                    : "bg-white/18 text-white shadow-sm"
+                                  : "text-slate-400 hover:text-slate-100"
+                              }`}
+                            >
+                              {opt.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={onToggleNotifications}
+                        title={
+                          notificationsEnabled
+                            ? "Mute desktop notch notifications"
+                            : "Enable desktop notch notifications"
+                        }
+                        aria-label={
+                          notificationsEnabled
+                            ? "Mute desktop notch notifications"
+                            : "Enable desktop notch notifications"
+                        }
+                        className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-colors ${
+                          notificationsEnabled
+                            ? "border-white/12 bg-white/[0.05] text-slate-200 hover:bg-white/12"
+                            : "border-white/8 bg-white/[0.02] text-slate-500 hover:text-slate-300"
+                        }`}
+                      >
+                        {notificationsEnabled ? (
+                          <Bell className="h-3 w-3" />
+                        ) : (
+                          <BellOff className="h-3 w-3" />
+                        )}
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => openSubView("ai")}
-                        className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-100 transition-colors hover:bg-white/14 hover:text-white"
+                        className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-100 whitespace-nowrap transition-colors hover:bg-white/14 hover:text-white"
                       >
                         Ask {cleanName || "NOVA"}
                       </button>

@@ -328,8 +328,58 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "96kb" }));
 
+  const VALID_FINISHES = new Set([
+    "FrostedDark",
+    "CrystalAcrylic",
+    "ObsidianMatte",
+    "AuroraGlass",
+  ]);
+
+  let persistedSettings = {
+    glassFinish: "FrostedDark",
+    autoGlassFinish: true,
+    autoAurora: true,
+    themeIndex: 0,
+    notificationsEnabled: true,
+    ttsMuted: false,
+  };
+
   app.get("/api/health", (_req, res) => {
     res.json({ status: "ok" });
+  });
+
+  app.get("/api/settings", (_req, res) => {
+    res.json({ settings: persistedSettings });
+  });
+
+  app.post("/api/settings", (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const nextFinish =
+      typeof body.glassFinish === "string" && VALID_FINISHES.has(body.glassFinish)
+        ? body.glassFinish
+        : persistedSettings.glassFinish;
+    const nextThemeIndex =
+      typeof body.themeIndex === "number" && Number.isFinite(body.themeIndex)
+        ? Math.max(0, Math.min(3, Math.trunc(body.themeIndex)))
+        : persistedSettings.themeIndex;
+
+    persistedSettings = {
+      glassFinish: nextFinish,
+      autoGlassFinish:
+        typeof body.autoGlassFinish === "boolean"
+          ? body.autoGlassFinish
+          : persistedSettings.autoGlassFinish,
+      autoAurora:
+        typeof body.autoAurora === "boolean" ? body.autoAurora : persistedSettings.autoAurora,
+      themeIndex: nextThemeIndex,
+      notificationsEnabled:
+        typeof body.notificationsEnabled === "boolean"
+          ? body.notificationsEnabled
+          : persistedSettings.notificationsEnabled,
+      ttsMuted: typeof body.ttsMuted === "boolean" ? body.ttsMuted : persistedSettings.ttsMuted,
+    };
+
+    res.json({ settings: persistedSettings });
   });
 
   app.get("/api/music/search", async (req, res) => {
@@ -588,7 +638,7 @@ async function startServer() {
               inputAudioTranscription: {},
               outputAudioTranscription: {},
               systemInstruction:
-                "You are a minimal, nameless real-time desktop voice assistant until the user gives you a name. Respond naturally, warmly, and concisely in 1 to 2 spoken sentences.",
+                "You are NOVA, a calm, concise real-time Windows desktop voice assistant. Respond naturally once per user turn in 1 to 2 short spoken sentences. Never repeat greetings or echo the user's words back in a loop; after answering, wait quietly for the next user request.",
             },
             callbacks: {
               onmessage: (message: LiveServerMessage) => {
@@ -659,8 +709,9 @@ async function startServer() {
       try {
         const msg = JSON.parse(raw.toString()) as { audio?: string; text?: string };
         if (!session) {
-          if (pendingMessages.length < 30) {
-            pendingMessages.push(msg);
+          // Only queue optional text setup notes; never burst stale mic audio frames before ready
+          if (typeof msg.text === "string" && msg.text.trim().length > 0 && pendingMessages.length < 4) {
+            pendingMessages.push({ text: msg.text.trim().slice(0, 500) });
           }
           return;
         }
@@ -696,11 +747,7 @@ async function startServer() {
         clientWs.send(JSON.stringify({ ready: true, model: LIVE_MODEL }));
       }
       for (const queued of pendingMessages.splice(0)) {
-        if (queued.audio) {
-          session.sendRealtimeInput({
-            audio: { data: queued.audio, mimeType: "audio/pcm;rate=16000" },
-          });
-        } else if (queued.text) {
+        if (queued.text) {
           session.sendRealtimeInput({ text: queued.text });
         }
       }

@@ -918,7 +918,9 @@ export const NovaAISubView: React.FC<NovaAISubViewProps> = ({
             <p className="text-[11px] font-medium text-emerald-300">
               {liveStatus === "connecting"
                 ? "Connecting Gemini 3.8 Live voice..."
-                : "Live Voice active — speak naturally or interrupt anytime"}
+                : liveStatus === "speaking"
+                ? `${assistantLabel} is speaking — mic paused to prevent echo`
+                : "Listening — speak naturally"}
             </p>
             {liveInputTranscript && (
               <p className="text-xs text-slate-400">

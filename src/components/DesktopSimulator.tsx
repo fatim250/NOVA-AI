@@ -24,6 +24,11 @@ import type {
 import { DynamicNotch, type LiveVoiceStatus, type OrbState } from "./DynamicNotch";
 import type { NotchSubView } from "./NotchBentoSubViews";
 import { ALLOWED_SANDBOX_ROOTS } from "../utils/sandboxEngine";
+import type { GlassFinish } from "../utils/settingsStore";
+import type {
+  NotchNotification,
+  NotchNotificationInput,
+} from "../utils/notificationService";
 
 const DESKTOP_WALLPAPER = "/src/assets/images/windows_desktop_wallpaper_1795684537296.jpg";
 const LOCK_WALLPAPER = "/src/assets/images/windows_lock_wallpaper_1795684538223.jpg";
@@ -88,6 +93,16 @@ interface DesktopSimulatorProps {
   onEmergencyStop: () => void;
   onTriggerGesture: (gesture: "Pointing_Up" | "Closed_Fist" | "Thumb_Up" | "Thumb_Down") => void;
   onOpenVault: () => void;
+  glassFinish: GlassFinish;
+  autoGlassFinish: boolean;
+  onChangeGlassFinish: (finish: GlassFinish) => void;
+  onToggleAutoGlassFinish: () => void;
+  notificationsEnabled: boolean;
+  onToggleNotifications: () => void;
+  activeNotification: NotchNotification | null;
+  notificationQueueCount: number;
+  onDismissNotification: () => void;
+  onNotify: (input: NotchNotificationInput) => void;
 }
 
 export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({
@@ -146,6 +161,16 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({
   onEmergencyStop,
   onTriggerGesture,
   onOpenVault,
+  glassFinish,
+  autoGlassFinish,
+  onChangeGlassFinish,
+  onToggleAutoGlassFinish,
+  notificationsEnabled,
+  onToggleNotifications,
+  activeNotification,
+  notificationQueueCount,
+  onDismissNotification,
+  onNotify,
 }) => {
   const [activeRootTab, setActiveRootTab] = useState<SandboxRoot | "Recycle Bin">("Desktop");
   const [unlockPassphrase, setUnlockPassphrase] = useState("");
@@ -282,6 +307,16 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({
         onAttemptProtectedProcess={onAttemptProtectedProcess}
         onOpenVault={onOpenVault}
         onLockWorkstation={onLockWorkstation}
+        glassFinish={glassFinish}
+        autoGlassFinish={autoGlassFinish}
+        onChangeGlassFinish={onChangeGlassFinish}
+        onToggleAutoGlassFinish={onToggleAutoGlassFinish}
+        notificationsEnabled={notificationsEnabled}
+        onToggleNotifications={onToggleNotifications}
+        activeNotification={activeNotification}
+        notificationQueueCount={notificationQueueCount}
+        onDismissNotification={onDismissNotification}
+        onNotify={onNotify}
       />
 
       {/* UNLOCKED DESKTOP LAYER — 100% Empty unless user opens an App or File Explorer */}

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Bell,
   Code2,
   Download,
   FileText,
@@ -29,7 +30,7 @@ import { SourceCodeView, downloadWindowsNotchZip } from "./components/SourceCode
 import { SecurityVaultModal } from "./components/SecurityVaultModal";
 import type { LiveVoiceStatus, OrbState } from "./components/DynamicNotch";
 import type { NotchSubView } from "./components/NotchBentoSubViews";
-import { LiveVoiceSession } from "./utils/liveVoiceClient";
+import { LiveVoiceSession, mergeTranscriptSegment } from "./utils/liveVoiceClient";
 import {
   cosineSimilarity,
   generateSyntheticVoiceprint,
@@ -44,6 +45,21 @@ import {
   deriveMemorySummary,
 } from "./utils/memoryBuffer";
 import { isProtectedSystemProcess, validateSandboxedFolder } from "./utils/sandboxEngine";
+import {
+  fetchNotchSettings,
+  loadLocalNotchSettings,
+  persistNotchSettings,
+  readSystemAppearanceSignals,
+  resolveAutoGlassFinish,
+  type GlassFinish,
+  type NotchSettings,
+  type WindowAppearanceContext,
+} from "./utils/settingsStore";
+import {
+  NotificationService,
+  type NotchNotificationInput,
+  type NotificationSnapshot,
+} from "./utils/notificationService";
 
 type OverlayPanel = "memory" | "audit" | "source" | null;
 
@@ -155,7 +171,22 @@ export default function App() {
   const [liveStatus, setLiveStatus] = useState<LiveVoiceStatus>("disconnected");
   const [liveInputTranscript, setLiveInputTranscript] = useState("");
   const [liveOutputTranscript, setLiveOutputTranscript] = useState("");
-  const [ttsMuted, setTtsMuted] = useState(false);
+  // Persisted Notch Settings (Glass Finish, Notifications, TTS Mute)
+  const [notchSettings, setNotchSettings] = useState<NotchSettings>(() =>
+    loadLocalNotchSettings()
+  );
+  const ttsMuted = notchSettings.ttsMuted;
+
+  const notificationServiceRef = useRef<NotificationService | null>(null);
+  if (!notificationServiceRef.current) {
+    notificationServiceRef.current = new NotificationService({
+      enabled: notchSettings.notificationsEnabled,
+    });
+  }
+  const [notifSnapshot, setNotifSnapshot] = useState<NotificationSnapshot>(() =>
+    notificationServiceRef.current!.getSnapshot()
+  );
+
   const [inputValue, setInputValue] = useState("");
   const [lastReply, setLastReply] = useState(
     "Ready. Click Mic for real-time voice, open Chrome, play a song, or give me a name whenever you like."
@@ -260,6 +291,151 @@ export default function App() {
       audioRef.current.volume = Math.max(0, Math.min(1, volume / 100));
     }
   }, [volume]);
+
+  // Subscribe to queued NotificationService & hydrate persisted backend settings on mount
+  useEffect(() => {
+    const svc = notificationServiceRef.current;
+    if (!svc) return;
+    const unsub = svc.subscribe(setNotifSnapshot);
+    return () => {
+      unsub();
+      svc.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchNotchSettings().then((remote) => {
+      if (!active || !remote) return;
+      // Preserve local preference if already stored; hydrate otherwise
+      const local = loadLocalNotchSettings();
+      const hasLocal =
+        typeof window !== "undefined" && Boolean(window.localStorage?.getItem("nova.notch.settings.v1"));
+      const merged = hasLocal ? local : remote;
+      setNotchSettings(merged);
+      notificationServiceRef.current?.setEnabled(merged.notificationsEnabled);
+      if (hasLocal) {
+        void persistNotchSettings(merged);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const updateSettings = useCallback((patch: Partial<NotchSettings>) => {
+    setNotchSettings((prev) => {
+      const next = { ...prev, ...patch };
+      if (typeof patch.notificationsEnabled === "boolean") {
+        notificationServiceRef.current?.setEnabled(patch.notificationsEnabled);
+      }
+      void persistNotchSettings(next);
+      return next;
+    });
+  }, []);
+
+  const hasInitializedAutoFinishRef = useRef(false);
+  const [appearanceTick, setAppearanceTick] = useState(0);
+
+  // Listen to live OS / Windows appearance media queries (Light/Dark, High Contrast, Reduced Transparency)
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const queries = [
+      window.matchMedia("(prefers-color-scheme: light)"),
+      window.matchMedia("(prefers-contrast: more)"),
+      window.matchMedia("(forced-colors: active)"),
+      window.matchMedia("(prefers-reduced-transparency: reduce)"),
+    ];
+    const onAppearanceChange = () => setAppearanceTick((n) => n + 1);
+    for (const mq of queries) {
+      mq.addEventListener("change", onAppearanceChange);
+    }
+    return () => {
+      for (const mq of queries) {
+        mq.removeEventListener("change", onAppearanceChange);
+      }
+    };
+  }, []);
+
+  const hasOpenWindow = explorerOpen || apps.some((a) => a.isOpen);
+  const windowAppearanceContext: WindowAppearanceContext = isLocked
+    ? "locked"
+    : isTrackPlaying
+    ? "media"
+    : focusedAppId === "chrome" || focusedAppId === "edge"
+    ? "browser"
+    : hasOpenWindow
+    ? "app"
+    : "desktop";
+
+  // Automatically adapt & persist glass finish whenever OS or window appearance changes
+  useEffect(() => {
+    if (!notchSettings.autoGlassFinish) {
+      hasInitializedAutoFinishRef.current = true;
+      return;
+    }
+    const signals = readSystemAppearanceSignals(windowAppearanceContext);
+    const resolved = resolveAutoGlassFinish(signals);
+    const isInitialMount = !hasInitializedAutoFinishRef.current;
+    hasInitializedAutoFinishRef.current = true;
+
+    if (resolved.finish !== notchSettings.glassFinish) {
+      updateSettings({ glassFinish: resolved.finish });
+      if (!isInitialMount) {
+        notificationServiceRef.current?.enqueue({
+          title: `Glass finish: ${resolved.finish}`,
+          body: `${resolved.reason} Saved to settings.`,
+          source: "Appearance",
+          severity: "info",
+          durationMs: 3200,
+        });
+      }
+    }
+  }, [
+    notchSettings.autoGlassFinish,
+    notchSettings.glassFinish,
+    windowAppearanceContext,
+    appearanceTick,
+    updateSettings,
+  ]);
+
+  const handleChangeGlassFinish = useCallback(
+    (finish: GlassFinish) => {
+      updateSettings({ glassFinish: finish, autoGlassFinish: false });
+      notificationServiceRef.current?.enqueue({
+        title: `Glass finish: ${finish}`,
+        body: "Saved to settings and applied to the Dynamic Notch surface.",
+        source: "Appearance",
+        severity: "info",
+        durationMs: 3200,
+      });
+    },
+    [updateSettings]
+  );
+
+  const handleToggleAutoGlassFinish = useCallback(() => {
+    if (notchSettings.autoGlassFinish) {
+      updateSettings({ autoGlassFinish: false });
+      return;
+    }
+    const resolved = resolveAutoGlassFinish(readSystemAppearanceSignals(windowAppearanceContext));
+    updateSettings({ autoGlassFinish: true, glassFinish: resolved.finish });
+    notificationServiceRef.current?.enqueue({
+      title: `Glass finish: ${resolved.finish}`,
+      body: `Auto appearance enabled. ${resolved.reason}`,
+      source: "Appearance",
+      severity: "info",
+      durationMs: 3200,
+    });
+  }, [notchSettings.autoGlassFinish, windowAppearanceContext, updateSettings]);
+
+  const handleNotify = useCallback((input: NotchNotificationInput) => {
+    notificationServiceRef.current?.enqueue(input);
+  }, []);
+
+  const handleDismissNotification = useCallback(() => {
+    notificationServiceRef.current?.dismissCurrent();
+  }, []);
 
   // Initialize real PBKDF2 hash & DPAPI envelope on mount
   useEffect(() => {
@@ -605,9 +781,16 @@ export default function App() {
         : "Coffee Keep-Awake disabled — mouse patrol stopped.";
       setLastReply(msg);
       appendAudit("mouse", next ? "coffee_keep_awake_on" : "coffee_keep_awake_off", "allowed", msg);
+      handleNotify({
+        title: next ? "Keep-Awake Active" : "Keep-Awake Stopped",
+        body: next ? "Autonomous mouse patrol is keeping your PC awake." : "Cursor patrol paused.",
+        source: "Coffee",
+        severity: next ? "success" : "info",
+        durationMs: 3600,
+      });
       return next;
     });
-  }, [appendAudit]);
+  }, [appendAudit, handleNotify]);
 
   const handleToggleAirMouse = useCallback(() => {
     setAirMouseEnabled((prev) => {
@@ -638,9 +821,15 @@ export default function App() {
       const msg = `Blocked: ${procName} is a protected critical Windows process and cannot be terminated.`;
       setLastReply(msg);
       appendAudit("app", "app_close_protected", "blocked", msg);
+      handleNotify({
+        title: "Protected Process Guard",
+        body: msg,
+        source: "Security",
+        severity: "security",
+      });
       speakTalkBack(msg);
     },
-    [appendAudit, speakTalkBack]
+    [appendAudit, handleNotify, speakTalkBack]
   );
 
   const handleNavigateChrome = useCallback(
@@ -1378,6 +1567,14 @@ export default function App() {
       return;
     }
 
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore speech synthesis cancellation errors
+      }
+    }
+
     setActiveOverlay(null);
     setActiveNotchView("ai");
     setNotchExpanded(true);
@@ -1389,6 +1586,7 @@ export default function App() {
     setLiveInputTranscript("");
     setLiveOutputTranscript("");
 
+    let freshTurn = true;
     const session = new LiveVoiceSession({
       onStatusChange: (status) => {
         setLiveStatus(status);
@@ -1401,11 +1599,17 @@ export default function App() {
         }
       },
       onInputTranscript: (delta) => {
-        liveInputAccRef.current = `${liveInputAccRef.current}${delta}`.trimStart();
+        if (freshTurn) {
+          freshTurn = false;
+          liveInputAccRef.current = "";
+          liveOutputAccRef.current = "";
+          setLiveOutputTranscript("");
+        }
+        liveInputAccRef.current = mergeTranscriptSegment(liveInputAccRef.current, delta);
         setLiveInputTranscript(liveInputAccRef.current);
       },
       onOutputTranscript: (delta) => {
-        liveOutputAccRef.current = `${liveOutputAccRef.current}${delta}`.trimStart();
+        liveOutputAccRef.current = mergeTranscriptSegment(liveOutputAccRef.current, delta);
         setLiveOutputTranscript(liveOutputAccRef.current);
       },
       onTurnComplete: () => {
@@ -1421,6 +1625,7 @@ export default function App() {
           );
           appendAudit("system", "live_voice_turn", "allowed", "Gemini 3.8 Live turn recorded");
         }
+        freshTurn = true;
         liveInputAccRef.current = "";
         liveOutputAccRef.current = "";
       },
@@ -1568,11 +1773,39 @@ export default function App() {
         onEmergencyStop={handleEmergencyStop}
         onTriggerGesture={handleTriggerGesture}
         onOpenVault={() => setVaultModalOpen(true)}
+        glassFinish={notchSettings.glassFinish}
+        autoGlassFinish={notchSettings.autoGlassFinish}
+        onChangeGlassFinish={handleChangeGlassFinish}
+        onToggleAutoGlassFinish={handleToggleAutoGlassFinish}
+        notificationsEnabled={notchSettings.notificationsEnabled}
+        onToggleNotifications={() =>
+          updateSettings({ notificationsEnabled: !notchSettings.notificationsEnabled })
+        }
+        activeNotification={notifSnapshot.active}
+        notificationQueueCount={notifSnapshot.queueCount}
+        onDismissNotification={handleDismissNotification}
+        onNotify={handleNotify}
       />
 
       {/* Quiet, Unobtrusive Corner Dock (Fades to low opacity until hovered) */}
       {!isLocked && (
         <div className="fixed bottom-3 right-3 z-30 flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#0B0F18]/75 px-2 py-1 text-[11px] text-slate-300 shadow-lg backdrop-blur-xl opacity-45 transition-opacity duration-200 hover:opacity-100 focus-within:opacity-100">
+          <button
+            type="button"
+            onClick={() =>
+              handleNotify({
+                title: "Desktop Notification Ready",
+                body: `Active finish: ${notchSettings.glassFinish} · Auto-collapses in 5s or click Dismiss.`,
+                source: "NOVA",
+                severity: "info",
+              })
+            }
+            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 whitespace-nowrap transition-colors hover:bg-white/[0.08] hover:text-white"
+          >
+            <Bell className="h-3 w-3 text-emerald-400" />
+            <span>Alert</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setExplorerOpen((prev) => !prev)}
@@ -1625,7 +1858,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setTtsMuted((m) => !m)}
+            onClick={() => updateSettings({ ttsMuted: !ttsMuted })}
             title={ttsMuted ? "Unmute talk-back voice" : "Mute talk-back voice"}
             aria-label={ttsMuted ? "Unmute talk-back voice" : "Mute talk-back voice"}
             className="flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-white"

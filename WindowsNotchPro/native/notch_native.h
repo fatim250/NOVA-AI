@@ -34,6 +34,18 @@ extern "C" {
 #define NOTCH_DWMWCP_ROUND      2
 #define NOTCH_DWMWCP_ROUNDSMALL 3
 
+/* Windows 11 DWMWA_SYSTEMBACKDROP_TYPE (38) */
+#define NOTCH_BACKDROP_AUTO     0
+#define NOTCH_BACKDROP_NONE     1
+#define NOTCH_BACKDROP_MICA     2
+#define NOTCH_BACKDROP_ACRYLIC  3
+#define NOTCH_BACKDROP_TABBED   4
+
+/* Windows 10/11 SetWindowCompositionAttribute accent states */
+#define NOTCH_ACCENT_DISABLED           0
+#define NOTCH_ACCENT_BLURBEHIND         3
+#define NOTCH_ACCENT_ACRYLICBLURBEHIND  4
+
 /* Smooth ease-in-out mouse movement & clicks with atomic emergency stop */
 NOTCH_API int  notch_mouse_move_smooth(int target_x, int target_y, int duration_ms);
 NOTCH_API int  notch_mouse_click(int button);
@@ -41,9 +53,12 @@ NOTCH_API void notch_mouse_emergency_stop(void);
 NOTCH_API void notch_mouse_reset_stop(void);
 NOTCH_API int  notch_mouse_is_stopped(void);
 
-/* Workstation lock & Windows 11 DWM rounded corners */
+/* Workstation lock, DWM rounded corners, live background blur, and media transport keys */
 NOTCH_API int  notch_lock_workstation(void);
 NOTCH_API int  notch_set_window_rounded_corners(HWND hwnd, int preference);
+NOTCH_API int  notch_set_window_backdrop(HWND hwnd, int backdrop_type);
+NOTCH_API int  notch_set_window_accent_blur(HWND hwnd, int accent_state, uint32_t gradient_abgr);
+NOTCH_API int  notch_media_send_key(uint16_t vk_code);
 
 /* Windows DPAPI (CryptProtectData / CryptUnprotectData) */
 NOTCH_API int  notch_dpapi_protect(

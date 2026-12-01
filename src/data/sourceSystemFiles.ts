@@ -23,6 +23,21 @@ public static class NativeInterop
     public const int MouseDoubleLeft = 2;
     public const int DwmCornerRound = 2;
 
+    public const int BackdropAuto = 0;
+    public const int BackdropNone = 1;
+    public const int BackdropMica = 2;
+    public const int BackdropAcrylic = 3;
+    public const int BackdropTabbed = 4;
+
+    public const int AccentDisabled = 0;
+    public const int AccentBlurBehind = 3;
+    public const int AccentAcrylicBlurBehind = 4;
+
+    public const ushort VkMediaNextTrack = 0xB0;
+    public const ushort VkMediaPrevTrack = 0xB1;
+    public const ushort VkMediaStop = 0xB2;
+    public const ushort VkMediaPlayPause = 0xB3;
+
     [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
     private static extern int notch_mouse_move_smooth(int targetX, int targetY, int durationMs);
 
@@ -43,6 +58,15 @@ public static class NativeInterop
 
     [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
     private static extern int notch_set_window_rounded_corners(IntPtr hwnd, int preference);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int notch_set_window_backdrop(IntPtr hwnd, int backdropType);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int notch_set_window_accent_blur(IntPtr hwnd, int accentState, uint gradientAbgr);
+
+    [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int notch_media_send_key(ushort vkCode);
 
     [DllImport(NativeDll, CallingConvention = CallingConvention.Cdecl)]
     private static extern int notch_dpapi_protect(
@@ -78,6 +102,56 @@ public static class NativeInterop
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AccentPolicy
+    {
+        public int AccentState;
+        public int AccentFlags;
+        public uint GradientColor;
+        public int AnimationId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowCompositionAttributeData
+    {
+        public int Attribute;
+        public IntPtr Data;
+        public int SizeOfData;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public KeyboardInput ki;
+        [FieldOffset(0)] private long _pad0;
+        [FieldOffset(8)] private long _pad1;
+        [FieldOffset(16)] private long _pad2;
+        [FieldOffset(24)] private long _pad3;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Input
+    {
+        public uint type;
+        public InputUnion u;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, Win32Input[] pInputs, int cbSize);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DataBlob
@@ -168,6 +242,7 @@ public static class NativeInterop
 
     public static void EnableRoundedCorners(IntPtr hwnd)
     {
+        if (hwnd == IntPtr.Zero) return;
         try
         {
             notch_set_window_rounded_corners(hwnd, DwmCornerRound);
@@ -183,6 +258,92 @@ public static class NativeInterop
             {
                 // Ignored on Windows 10 where DWMWA_WINDOW_CORNER_PREFERENCE is unsupported
             }
+        }
+    }
+
+    public static bool SetWindowBackdrop(IntPtr hwnd, int backdropType)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        try
+        {
+            return notch_set_window_backdrop(hwnd, backdropType) == 0;
+        }
+        catch (DllNotFoundException)
+        {
+            try
+            {
+                int val = backdropType;
+                return DwmSetWindowAttribute(hwnd, 38, ref val, sizeof(int)) == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public static bool SetWindowAccentBlur(IntPtr hwnd, int accentState, uint gradientAbgr)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        try
+        {
+            return notch_set_window_accent_blur(hwnd, accentState, gradientAbgr) == 0;
+        }
+        catch (DllNotFoundException)
+        {
+            var policy = new AccentPolicy
+            {
+                AccentState = accentState,
+                AccentFlags = 2,
+                GradientColor = gradientAbgr,
+                AnimationId = 0,
+            };
+            int size = Marshal.SizeOf<AccentPolicy>();
+            IntPtr ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(policy, ptr, fDeleteOld: false);
+                var data = new WindowCompositionAttributeData
+                {
+                    Attribute = 19, // WCA_ACCENT_POLICY
+                    Data = ptr,
+                    SizeOfData = size,
+                };
+                return SetWindowCompositionAttribute(hwnd, ref data) != 0;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+    }
+
+    public static bool SendMediaKey(ushort vkCode)
+    {
+        if (vkCode is not (VkMediaNextTrack or VkMediaPrevTrack or VkMediaStop or VkMediaPlayPause))
+        {
+            return false;
+        }
+
+        try
+        {
+            return notch_media_send_key(vkCode) == 0;
+        }
+        catch (DllNotFoundException)
+        {
+            const uint inputKeyboard = 1;
+            const uint keyEventKeyUp = 0x0002;
+            var inputs = new Win32Input[2];
+            inputs[0].type = inputKeyboard;
+            inputs[0].u.ki.wVk = vkCode;
+            inputs[1].type = inputKeyboard;
+            inputs[1].u.ki.wVk = vkCode;
+            inputs[1].u.ki.dwFlags = keyEventKeyUp;
+            return SendInput(2, inputs, Marshal.SizeOf<Win32Input>()) == 2;
         }
     }
 
@@ -1002,11 +1163,638 @@ public sealed class AuditLogger
 `,
   },
   {
+    path: "Services/SettingsStore.cs",
+    group: "C# Core Services & Security",
+    language: "csharp",
+    summary:
+      "Atomic JSON settings persistence (%LOCALAPPDATA%\\WindowsNotchPro\\settings.json) for glass visual finishes, aurora themes, TTS, and notification preferences.",
+    content: String.raw`using System;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace WindowsNotchPro.Services;
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GlassFinish
+{
+    FrostedDark,
+    CrystalAcrylic,
+    ObsidianMatte,
+    AuroraGlass
+}
+
+public sealed class NotchSettings
+{
+    public GlassFinish GlassFinish { get; set; } = GlassFinish.FrostedDark;
+    public bool AutoGlassFinish { get; set; } = true;
+    public bool AutoAurora { get; set; } = true;
+    public int ThemeIndex { get; set; } = 0;
+    public bool NotificationsEnabled { get; set; } = true;
+    public bool TtsMuted { get; set; } = false;
+    public string AssistantName { get; set; } = "NOVA";
+}
+
+public sealed class SettingsStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private readonly AuditLogger _audit;
+    private readonly object _lock = new();
+    private readonly string _settingsPath;
+
+    public SettingsStore(AuditLogger audit)
+    {
+        _audit = audit;
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "WindowsNotchPro");
+        Directory.CreateDirectory(dir);
+        _settingsPath = Path.Combine(dir, "settings.json");
+    }
+
+    public NotchSettings Load()
+    {
+        lock (_lock)
+        {
+            if (!File.Exists(_settingsPath))
+            {
+                return new NotchSettings();
+            }
+
+            try
+            {
+                var json = File.ReadAllText(_settingsPath, Encoding.UTF8);
+                var parsed = JsonSerializer.Deserialize<NotchSettings>(json, JsonOptions);
+                return Normalize(parsed);
+            }
+            catch (Exception ex)
+            {
+                _audit.Log("system", "settings_load_fallback", "warning", ex.Message);
+                return new NotchSettings();
+            }
+        }
+    }
+
+    public void Save(NotchSettings settings)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                var normalized = Normalize(settings);
+                var json = JsonSerializer.Serialize(normalized, JsonOptions);
+                var tmpPath = _settingsPath + ".tmp";
+                File.WriteAllText(tmpPath, json, Encoding.UTF8);
+                File.Move(tmpPath, _settingsPath, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                _audit.Log("system", "settings_save_warning", "warning", ex.Message);
+            }
+        }
+    }
+
+    public static NotchSettings Normalize(NotchSettings? raw)
+    {
+        if (raw is null) return new NotchSettings();
+        return new NotchSettings
+        {
+            GlassFinish = Enum.IsDefined(typeof(GlassFinish), raw.GlassFinish)
+                ? raw.GlassFinish
+                : GlassFinish.FrostedDark,
+            AutoGlassFinish = raw.AutoGlassFinish,
+            AutoAurora = raw.AutoAurora,
+            ThemeIndex = Math.Clamp(raw.ThemeIndex, 0, 3),
+            NotificationsEnabled = raw.NotificationsEnabled,
+            TtsMuted = raw.TtsMuted,
+            AssistantName = string.IsNullOrWhiteSpace(raw.AssistantName)
+                ? "NOVA"
+                : raw.AssistantName.Trim()[..Math.Min(raw.AssistantName.Trim().Length, 24)],
+        };
+    }
+}
+`,
+  },
+  {
+    path: "Services/BlurHelper.cs",
+    group: "C# Core Services & Security",
+    language: "csharp",
+    summary:
+      "Applies Windows 11 DWMWA_SYSTEMBACKDROP_TYPE and Windows 10/11 SetWindowCompositionAttribute acrylic/blur behind effects with remote-session detection and translucent brush fallback.",
+    content: String.raw`using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Microsoft.Win32;
+
+namespace WindowsNotchPro.Services;
+
+public static class BlurHelper
+{
+    /// <summary>
+    /// Reads live Windows 10/11 appearance preferences (High Contrast, RDP, Transparency Effects,
+    /// Light/Dark theme, and DWM Accent Color Prevalence) and resolves the matching glass finish.
+    /// </summary>
+    public static (GlassFinish Finish, string Reason) ResolveFinishForWindowsAppearance()
+    {
+        if (SystemParameters.HighContrast)
+        {
+            return (GlassFinish.ObsidianMatte, "Matched Windows High Contrast appearance");
+        }
+
+        if (SystemParameters.IsRemoteSession)
+        {
+            return (GlassFinish.ObsidianMatte, "Matched Remote Desktop session appearance");
+        }
+
+        bool transparencyEnabled = ReadHkcuDword(
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "EnableTransparency",
+            defaultValue: 1) != 0;
+
+        if (!transparencyEnabled)
+        {
+            return (GlassFinish.ObsidianMatte, "Matched Windows transparency-off appearance");
+        }
+
+        bool appsLightTheme = ReadHkcuDword(
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "AppsUseLightTheme",
+            defaultValue: 0) != 0;
+
+        bool systemLightTheme = ReadHkcuDword(
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "SystemUsesLightTheme",
+            defaultValue: 0) != 0;
+
+        if (appsLightTheme || systemLightTheme)
+        {
+            return (GlassFinish.CrystalAcrylic, "Matched Windows Light appearance");
+        }
+
+        bool colorPrevalence = ReadHkcuDword(
+            @"SOFTWARE\Microsoft\Windows\DWM",
+            "ColorPrevalence",
+            defaultValue: 0) != 0;
+
+        if (colorPrevalence)
+        {
+            return (GlassFinish.AuroraGlass, "Matched Windows Dark + Accent Color appearance");
+        }
+
+        return (GlassFinish.FrostedDark, "Matched Windows Dark appearance");
+    }
+
+    private static int ReadHkcuDword(string subKeyPath, string valueName, int defaultValue)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(subKeyPath, writable: false);
+            if (key?.GetValue(valueName) is int dw)
+            {
+                return dw;
+            }
+        }
+        catch
+        {
+            // Fall back safely on restricted environments
+        }
+        return defaultValue;
+    }
+
+    public static void ApplyFinish(IntPtr hwnd, GlassFinish finish, Border shell, Border auroraBackdrop)
+    {
+        bool allowLiveBlur = hwnd != IntPtr.Zero && !SystemParameters.IsRemoteSession;
+        bool nativeBlurApplied = false;
+
+        if (allowLiveBlur)
+        {
+            nativeBlurApplied = finish switch
+            {
+                GlassFinish.FrostedDark =>
+                    TryApplyAcrylicOrDwm(hwnd, NativeInterop.BackdropAcrylic, NativeInterop.AccentAcrylicBlurBehind, 0xCC1C1412),
+                GlassFinish.CrystalAcrylic =>
+                    TryApplyAcrylicOrDwm(hwnd, NativeInterop.BackdropAcrylic, NativeInterop.AccentAcrylicBlurBehind, 0xA82A1C16),
+                GlassFinish.ObsidianMatte =>
+                    DisableBlur(hwnd),
+                GlassFinish.AuroraGlass =>
+                    TryApplyAcrylicOrDwm(hwnd, NativeInterop.BackdropTabbed, NativeInterop.AccentBlurBehind, 0xB8241511),
+                _ => false,
+            };
+        }
+
+        // Preserve WCAG-legible text contrast across both live DWM/Acrylic and fallback translucent brushes
+        switch (finish)
+        {
+            case GlassFinish.CrystalAcrylic:
+                shell.Background = new SolidColorBrush(nativeBlurApplied
+                    ? Color.FromArgb(168, 22, 28, 42)
+                    : Color.FromArgb(206, 22, 28, 42));
+                shell.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 226, 232, 240));
+                auroraBackdrop.Opacity = 0.34;
+                break;
+
+            case GlassFinish.ObsidianMatte:
+                shell.Background = new SolidColorBrush(Color.FromArgb(244, 9, 11, 16));
+                shell.BorderBrush = new SolidColorBrush(Color.FromArgb(56, 148, 163, 184));
+                auroraBackdrop.Opacity = 0.14;
+                break;
+
+            case GlassFinish.AuroraGlass:
+                shell.Background = new SolidColorBrush(nativeBlurApplied
+                    ? Color.FromArgb(184, 17, 21, 36)
+                    : Color.FromArgb(216, 17, 21, 36));
+                shell.BorderBrush = new SolidColorBrush(Color.FromArgb(96, 103, 232, 249));
+                auroraBackdrop.Opacity = 0.56;
+                break;
+
+            case GlassFinish.FrostedDark:
+            default:
+                shell.Background = new SolidColorBrush(nativeBlurApplied
+                    ? Color.FromArgb(196, 18, 20, 28)
+                    : Color.FromArgb(224, 18, 20, 28));
+                shell.BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255));
+                auroraBackdrop.Opacity = 0.42;
+                break;
+        }
+    }
+
+    private static bool TryApplyAcrylicOrDwm(IntPtr hwnd, int dwmBackdrop, int accentState, uint gradientAbgr)
+    {
+        bool accentOk = NativeInterop.SetWindowAccentBlur(hwnd, accentState, gradientAbgr);
+        bool dwmOk = false;
+        if (Environment.OSVersion.Version.Build >= 22621)
+        {
+            dwmOk = NativeInterop.SetWindowBackdrop(hwnd, dwmBackdrop);
+        }
+        return accentOk || dwmOk;
+    }
+
+    private static bool DisableBlur(IntPtr hwnd)
+    {
+        NativeInterop.SetWindowAccentBlur(hwnd, NativeInterop.AccentDisabled, 0);
+        if (Environment.OSVersion.Version.Build >= 22621)
+        {
+            NativeInterop.SetWindowBackdrop(hwnd, NativeInterop.BackdropNone);
+        }
+        return false;
+    }
+}
+`,
+  },
+  {
+    path: "Services/MediaController.cs",
+    group: "C# Core Services & Security",
+    language: "csharp",
+    summary:
+      "Integrates Windows GlobalSystemMediaTransportControlsSessionManager via safe runtime reflection plus Win32 SendInput VK_MEDIA_* playback fallback.",
+    content: String.raw`using System;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace WindowsNotchPro.Services;
+
+public sealed record MediaSessionState(
+    bool HasSession,
+    string Title,
+    string Artist,
+    bool IsPlaying);
+
+public sealed class MediaController : IDisposable
+{
+    private readonly AuditLogger _audit;
+    private readonly CancellationTokenSource _cts = new();
+    private MediaSessionState _current = new(false, string.Empty, string.Empty, false);
+    private bool _disposed;
+
+    public MediaSessionState Current => _current;
+    public event Action<MediaSessionState>? SessionChanged;
+
+    public MediaController(AuditLogger audit)
+    {
+        _audit = audit;
+    }
+
+    public void Start()
+    {
+        _ = Task.Run(() => PollSmtcLoopAsync(_cts.Token));
+    }
+
+    private async Task PollSmtcLoopAsync(CancellationToken ct)
+    {
+        // Safely probes Windows GlobalSystemMediaTransportControlsSessionManager via reflection
+        // so zero WinRT NuGet SDK projections are required and builds stay 100% offline-safe.
+        var managerType = Type.GetType(
+            "Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows, ContentType=WindowsRuntime",
+            throwOnError: false);
+
+        if (managerType is null)
+        {
+            return;
+        }
+
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var next = TryReadCurrentSession(managerType);
+                if (next != _current)
+                {
+                    _current = next;
+                    SessionChanged?.Invoke(next);
+                }
+            }
+            catch
+            {
+                // Never crash on transient SMTC session transitions or closed media apps
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            }
+            catch (TaskCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private static MediaSessionState TryReadCurrentSession(Type managerType)
+    {
+        var reqMethod = managerType.GetMethod("RequestAsync", BindingFlags.Public | BindingFlags.Static);
+        var asyncOp = reqMethod?.Invoke(null, null);
+        var manager = AwaitWinRtOperation(asyncOp);
+        if (manager is null) return new MediaSessionState(false, string.Empty, string.Empty, false);
+
+        var session = manager.GetType().GetMethod("GetCurrentSession")?.Invoke(manager, null);
+        if (session is null) return new MediaSessionState(false, string.Empty, string.Empty, false);
+
+        string title = string.Empty;
+        string artist = string.Empty;
+        bool isPlaying = false;
+
+        var propsOp = session.GetType().GetMethod("TryGetMediaPropertiesAsync")?.Invoke(session, null);
+        var props = AwaitWinRtOperation(propsOp);
+        if (props is not null)
+        {
+            title = props.GetType().GetProperty("Title")?.GetValue(props)?.ToString() ?? string.Empty;
+            artist = props.GetType().GetProperty("Artist")?.GetValue(props)?.ToString() ?? string.Empty;
+        }
+
+        var playbackInfo = session.GetType().GetMethod("GetPlaybackInfo")?.Invoke(session, null);
+        var statusObj = playbackInfo?.GetType().GetProperty("PlaybackStatus")?.GetValue(playbackInfo);
+        if (statusObj is not null)
+        {
+            isPlaying = string.Equals(statusObj.ToString(), "Playing", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return new MediaSessionState(false, string.Empty, string.Empty, false);
+        }
+
+        return new MediaSessionState(true, title.Trim(), artist.Trim(), isPlaying);
+    }
+
+    private static object? AwaitWinRtOperation(object? asyncOp)
+    {
+        if (asyncOp is null) return null;
+        var opType = asyncOp.GetType();
+        var statusProp = opType.GetProperty("Status");
+        var getResults = opType.GetMethod("GetResults");
+        if (statusProp is null || getResults is null) return null;
+
+        for (int i = 0; i < 40; i++)
+        {
+            var status = statusProp.GetValue(asyncOp)?.ToString();
+            if (string.Equals(status, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                return getResults.Invoke(asyncOp, null);
+            }
+            if (string.Equals(status, "Error", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(status, "Canceled", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            Thread.Sleep(25);
+        }
+        return null;
+    }
+
+    public Task<bool> PlayPauseAsync()
+    {
+        bool ok = NativeInterop.SendMediaKey(NativeInterop.VkMediaPlayPause);
+        _audit.Log("media", "media_play_pause", ok ? "allowed" : "warning", "VK_MEDIA_PLAY_PAUSE dispatched");
+        return Task.FromResult(ok);
+    }
+
+    public Task<bool> NextAsync()
+    {
+        bool ok = NativeInterop.SendMediaKey(NativeInterop.VkMediaNextTrack);
+        _audit.Log("media", "media_next", ok ? "allowed" : "warning", "VK_MEDIA_NEXT_TRACK dispatched");
+        return Task.FromResult(ok);
+    }
+
+    public Task<bool> PreviousAsync()
+    {
+        bool ok = NativeInterop.SendMediaKey(NativeInterop.VkMediaPrevTrack);
+        _audit.Log("media", "media_prev", ok ? "allowed" : "warning", "VK_MEDIA_PREV_TRACK dispatched");
+        return Task.FromResult(ok);
+    }
+
+    public Task<bool> StopAsync()
+    {
+        bool ok = NativeInterop.SendMediaKey(NativeInterop.VkMediaStop);
+        _audit.Log("media", "media_stop", ok ? "allowed" : "warning", "VK_MEDIA_STOP dispatched");
+        return Task.FromResult(ok);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}
+`,
+  },
+  {
+    path: "Services/NotificationService.cs",
+    group: "C# Core Services & Security",
+    language: "csharp",
+    summary:
+      "Non-disruptive, queued Dynamic Notch desktop notification controller with deduplication window, Dismiss action, and auto-collapse timer.",
+    content: String.raw`using System;
+using System.Collections.Generic;
+using System.Windows.Threading;
+
+namespace WindowsNotchPro.Services;
+
+public sealed record NotchNotification(
+    string Id,
+    string Title,
+    string Body,
+    string Source,
+    int DurationMs);
+
+public sealed class NotificationService : IDisposable
+{
+    private const int DedupeWindowMs = 8000;
+    private const int MaxQueueSize = 10;
+
+    private readonly Dispatcher _dispatcher;
+    private readonly DispatcherTimer _autoCollapseTimer;
+    private readonly Queue<NotchNotification> _queue = new();
+    private readonly Dictionary<string, DateTimeOffset> _recentKeys = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool _enabled;
+    private NotchNotification? _active;
+
+    public bool HasActive => _active is not null;
+    public int QueuedCount => _queue.Count;
+    public event Action<NotchNotification?, int>? ActiveChanged;
+
+    public NotificationService(Dispatcher dispatcher, bool enabled = true)
+    {
+        _dispatcher = dispatcher;
+        _enabled = enabled;
+        _autoCollapseTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
+        _autoCollapseTimer.Tick += (_, _) => DismissCurrent();
+    }
+
+    public void SetEnabled(bool enabled)
+    {
+        RunOnUi(() =>
+        {
+            _enabled = enabled;
+            if (!enabled)
+            {
+                _autoCollapseTimer.Stop();
+                _queue.Clear();
+                _active = null;
+                ActiveChanged?.Invoke(null, 0);
+            }
+        });
+    }
+
+    public void Enqueue(string title, string body, string source = "NOVA", int durationMs = 5000)
+    {
+        RunOnUi(() =>
+        {
+            if (!_enabled) return;
+
+            var cleanTitle = (title ?? string.Empty).Trim();
+            var cleanBody = (body ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleanTitle) && string.IsNullOrEmpty(cleanBody)) return;
+
+            var now = DateTimeOffset.UtcNow;
+            PruneDedupe(now);
+
+            var key = $"{cleanTitle}|{cleanBody}";
+            if (_recentKeys.TryGetValue(key, out var prev) && (now - prev).TotalMilliseconds < DedupeWindowMs)
+            {
+                return;
+            }
+            _recentKeys[key] = now;
+
+            var item = new NotchNotification(
+                Guid.NewGuid().ToString("N")[..8],
+                cleanTitle.Length > 72 ? cleanTitle[..72] : cleanTitle,
+                cleanBody.Length > 180 ? cleanBody[..180] : cleanBody,
+                string.IsNullOrWhiteSpace(source) ? "NOVA" : source.Trim(),
+                Math.Clamp(durationMs, 1500, 15000));
+
+            if (_active is null)
+            {
+                Activate(item);
+            }
+            else
+            {
+                if (_queue.Count >= MaxQueueSize) _queue.Dequeue();
+                _queue.Enqueue(item);
+                ActiveChanged?.Invoke(_active, _queue.Count);
+            }
+        });
+    }
+
+    public void DismissCurrent()
+    {
+        RunOnUi(() =>
+        {
+            _autoCollapseTimer.Stop();
+            if (_queue.Count > 0)
+            {
+                Activate(_queue.Dequeue());
+            }
+            else
+            {
+                _active = null;
+                ActiveChanged?.Invoke(null, 0);
+            }
+        });
+    }
+
+    private void Activate(NotchNotification item)
+    {
+        _autoCollapseTimer.Stop();
+        _active = item;
+        _autoCollapseTimer.Interval = TimeSpan.FromMilliseconds(item.DurationMs);
+        _autoCollapseTimer.Start();
+        ActiveChanged?.Invoke(_active, _queue.Count);
+    }
+
+    private void PruneDedupe(DateTimeOffset now)
+    {
+        var expired = new List<string>();
+        foreach (var kv in _recentKeys)
+        {
+            if ((now - kv.Value).TotalMilliseconds >= DedupeWindowMs)
+            {
+                expired.Add(kv.Key);
+            }
+        }
+        foreach (var k in expired) _recentKeys.Remove(k);
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (_dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            _dispatcher.BeginInvoke(action);
+        }
+    }
+
+    public void Dispose()
+    {
+        RunOnUi(() =>
+        {
+            _autoCollapseTimer.Stop();
+            _queue.Clear();
+            _active = null;
+        });
+    }
+}
+`,
+  },
+  {
     path: "Services/CommandParser.cs",
     group: "C# Core Services & Security",
     language: "csharp",
     summary:
-      "Conversational command router with 20-turn sliding-window short-term memory, pronoun resolution, folder/app/mouse orchestration, and dynamic assistant renaming.",
+      "Conversational command router with 20-turn sliding-window short-term memory, media transport controls, glass finish switching, folder/app/mouse orchestration, and dynamic assistant renaming.",
     content: String.raw`using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -1019,7 +1807,9 @@ public sealed record CommandResult(
     bool Succeeded,
     string Reply,
     bool TriggerLockWorkstation = false,
-    bool? ToggleKeepAwake = null);
+    bool? ToggleKeepAwake = null,
+    GlassFinish? RequestedFinish = null,
+    bool? ToggleAutoGlassFinish = null);
 
 public sealed record ConversationTurn(
     DateTimeOffset Timestamp,
@@ -1036,6 +1826,7 @@ public sealed class CommandParser
     private readonly SafeFileManager _files;
     private readonly SafeAppManager _apps;
     private readonly SecurityVault _vault;
+    private readonly MediaController _media;
     private readonly AuditLogger _audit;
     private readonly Queue<ConversationTurn> _memory = new();
 
@@ -1046,20 +1837,30 @@ public sealed class CommandParser
         SafeFileManager files,
         SafeAppManager apps,
         SecurityVault vault,
+        MediaController media,
         AuditLogger audit)
     {
         _files = files;
         _apps = apps;
         _vault = vault;
+        _media = media;
         _audit = audit;
     }
 
-    public Task<CommandResult> ExecuteAsync(string rawPrompt)
+    public void SetAssistantName(string name)
+    {
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            AssistantName = name.Trim();
+        }
+    }
+
+    public async Task<CommandResult> ExecuteAsync(string rawPrompt)
     {
         var text = (rawPrompt ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(text))
         {
-            return Task.FromResult(new CommandResult(false, "Say or type a command."));
+            return new CommandResult(false, "Say or type a command.");
         }
 
         // 1. Dynamic Assistant Renaming ("call yourself Atlas")
@@ -1069,23 +1870,76 @@ public sealed class CommandParser
             AssistantName = renameSelf.Groups[1].Value.Trim();
             var reply = $"Got it. I will go by {AssistantName} now.";
             Record(text, "set_assistant_name", AssistantName, null, reply);
-            return Task.FromResult(new CommandResult(true, reply));
+            return new CommandResult(true, reply);
         }
 
-        // 2. Lock PC
+        // 2. Glass Visual Finish Switching (Auto Windows Appearance + 4 Manual Finishes)
+        if (Regex.IsMatch(text, @"\b(auto\s*finish|auto\s*glass|match\s+windows?\s+appearance|automatic\s+finish)\b", RegexOptions.IgnoreCase))
+        {
+            const string reply = "Enabled automatic glass finish matching your Windows appearance.";
+            Record(text, "set_finish_auto", "auto", null, reply);
+            return new CommandResult(true, reply, ToggleAutoGlassFinish: true);
+        }
+
+        var finishMatch = Regex.Match(text, @"\b(frosted\s*dark|crystal\s*acrylic|obsidian\s*matte|aurora\s*glass)\b", RegexOptions.IgnoreCase);
+        if (finishMatch.Success)
+        {
+            var token = Regex.Replace(finishMatch.Groups[1].Value, @"\s+", string.Empty);
+            if (Enum.TryParse<GlassFinish>(token, ignoreCase: true, out var finish))
+            {
+                var reply = $"Switched Dynamic Notch finish to {finish} and saved your preference.";
+                Record(text, "set_finish", finish.ToString(), null, reply);
+                return new CommandResult(true, reply, RequestedFinish: finish);
+            }
+        }
+
+        // 3. System Media Transport Controls (SMTC + VK_MEDIA_*)
+        if (Regex.IsMatch(text, @"\b(play\s*/?\s*pause|pause music|resume music|toggle music|pause song|resume song)\b", RegexOptions.IgnoreCase))
+        {
+            bool ok = await _media.PlayPauseAsync();
+            var reply = ok ? "Toggled system media playback." : "Could not dispatch media play/pause key.";
+            Record(text, "media_play_pause", null, null, reply);
+            return new CommandResult(ok, reply);
+        }
+
+        if (Regex.IsMatch(text, @"\b(next track|next song|skip track|skip song)\b", RegexOptions.IgnoreCase))
+        {
+            bool ok = await _media.NextAsync();
+            var reply = ok ? "Skipped to the next track." : "Could not dispatch next-track command.";
+            Record(text, "media_next", null, null, reply);
+            return new CommandResult(ok, reply);
+        }
+
+        if (Regex.IsMatch(text, @"\b(previous track|previous song|prev track|last song)\b", RegexOptions.IgnoreCase))
+        {
+            bool ok = await _media.PreviousAsync();
+            var reply = ok ? "Returned to the previous track." : "Could not dispatch previous-track command.";
+            Record(text, "media_prev", null, null, reply);
+            return new CommandResult(ok, reply);
+        }
+
+        if (Regex.IsMatch(text, @"\b(stop music|stop song|stop media)\b", RegexOptions.IgnoreCase))
+        {
+            bool ok = await _media.StopAsync();
+            var reply = ok ? "Stopped media playback." : "Could not dispatch stop-media command.";
+            Record(text, "media_stop", null, null, reply);
+            return new CommandResult(ok, reply);
+        }
+
+        // 4. Lock PC
         if (Regex.IsMatch(text, @"\b(lock pc|lock workstation|lock screen|lock computer)\b", RegexOptions.IgnoreCase))
         {
             const string reply = "Locking your Windows workstation now.";
             Record(text, "lock_pc", "workstation", null, reply);
-            return Task.FromResult(new CommandResult(true, reply, TriggerLockWorkstation: true));
+            return new CommandResult(true, reply, TriggerLockWorkstation: true);
         }
 
-        // 3. Keep-Awake / Coffee Mouse Patrol
+        // 5. Keep-Awake / Coffee Mouse Patrol
         if (Regex.IsMatch(text, @"\b(keep awake|coffee on|start patrol|start mouse patrol)\b", RegexOptions.IgnoreCase))
         {
             const string reply = "Keep-awake patrol enabled. Press Escape anytime for emergency stop.";
             Record(text, "mouse_patrol", "on", null, reply);
-            return Task.FromResult(new CommandResult(true, reply, ToggleKeepAwake: true));
+            return new CommandResult(true, reply, ToggleKeepAwake: true);
         }
 
         if (Regex.IsMatch(text, @"\b(stop patrol|coffee off|stop mouse|emergency stop)\b", RegexOptions.IgnoreCase))
@@ -1093,10 +1947,10 @@ public sealed class CommandParser
             NativeInterop.TriggerEmergencyStop();
             const string reply = "Mouse automation halted immediately.";
             Record(text, "mouse_stop", "off", null, reply);
-            return Task.FromResult(new CommandResult(true, reply, ToggleKeepAwake: false));
+            return new CommandResult(true, reply, ToggleKeepAwake: false);
         }
 
-        // 4. Create Folder ("create folder Q4 Reports on Desktop")
+        // 6. Create Folder ("create folder Q4 Reports on Desktop")
         var createMatch = Regex.Match(text, @"create\s+(?:a\s+)?folder\s+(?:named\s+)?['""]?([^'""]+?)['""]?(?:\s+(?:on|in)\s+(Desktop|Documents|Downloads))?$", RegexOptions.IgnoreCase);
         if (createMatch.Success)
         {
@@ -1104,10 +1958,10 @@ public sealed class CommandParser
             var root = createMatch.Groups[2].Success ? createMatch.Groups[2].Value : "Desktop";
             var res = _files.CreateFolder(folder, root);
             Record(text, "folder_create", folder, root, res.Message);
-            return Task.FromResult(new CommandResult(res.Ok, res.Message));
+            return new CommandResult(res.Ok, res.Message);
         }
 
-        // 5. Rename Folder (supports pronoun "rename it to Archive")
+        // 7. Rename Folder (supports pronoun "rename it to Archive")
         var renameFolderMatch = Regex.Match(text, @"rename\s+(?:folder\s+)?['""]?([^'""]+?)['""]?\s+to\s+['""]?([^'""]+?)['""]?(?:\s+(?:on|in)\s+(Desktop|Documents|Downloads))?$", RegexOptions.IgnoreCase);
         if (renameFolderMatch.Success)
         {
@@ -1120,7 +1974,7 @@ public sealed class CommandParser
                 var lastFolder = FindLastFolderTurn();
                 if (lastFolder is null || string.IsNullOrEmpty(lastFolder.Target))
                 {
-                    return Task.FromResult(new CommandResult(false, "I don't see a recent folder in short-term memory to rename."));
+                    return new CommandResult(false, "I don't see a recent folder in short-term memory to rename.");
                 }
                 oldName = lastFolder.Target;
                 root = lastFolder.Root ?? root;
@@ -1128,10 +1982,10 @@ public sealed class CommandParser
 
             var res = _files.RenameFolder(oldName, newName, root);
             Record(text, "folder_rename", res.Ok ? newName : oldName, root, res.Message);
-            return Task.FromResult(new CommandResult(res.Ok, res.Message));
+            return new CommandResult(res.Ok, res.Message);
         }
 
-        // 6. Delete Folder (Recycle Bin only; supports "delete it")
+        // 8. Delete Folder (Recycle Bin only; supports "delete it")
         var deleteMatch = Regex.Match(text, @"(?:delete|remove|trash)\s+(?:folder\s+)?['""]?([^'""]+?)['""]?(?:\s+(?:from|on|in)\s+(Desktop|Documents|Downloads))?$", RegexOptions.IgnoreCase);
         if (deleteMatch.Success)
         {
@@ -1143,7 +1997,7 @@ public sealed class CommandParser
                 var lastFolder = FindLastFolderTurn();
                 if (lastFolder is null || string.IsNullOrEmpty(lastFolder.Target))
                 {
-                    return Task.FromResult(new CommandResult(false, "Which folder should I move to the Recycle Bin?"));
+                    return new CommandResult(false, "Which folder should I move to the Recycle Bin?");
                 }
                 target = lastFolder.Target;
                 root = lastFolder.Root ?? root;
@@ -1151,17 +2005,17 @@ public sealed class CommandParser
 
             var res = _files.DeleteFolder(target, root);
             Record(text, "folder_delete", target, root, res.Message);
-            return Task.FromResult(new CommandResult(res.Ok, res.Message));
+            return new CommandResult(res.Ok, res.Message);
         }
 
-        // 7. Open / Close / List Apps
+        // 9. Open / Close / List Apps
         var openApp = Regex.Match(text, @"^(?:open|launch|start)\s+(.+)$", RegexOptions.IgnoreCase);
         if (openApp.Success)
         {
             var app = openApp.Groups[1].Value.Trim();
             var res = _apps.OpenApp(app);
             Record(text, "app_open", app, null, res.Message);
-            return Task.FromResult(new CommandResult(res.Ok, res.Message));
+            return new CommandResult(res.Ok, res.Message);
         }
 
         var closeApp = Regex.Match(text, @"^(?:close|quit|kill|exit)\s+(.+)$", RegexOptions.IgnoreCase);
@@ -1175,7 +2029,7 @@ public sealed class CommandParser
             }
             var res = _apps.CloseApp(app);
             Record(text, "app_close", app, null, res.Message);
-            return Task.FromResult(new CommandResult(res.Ok, res.Message));
+            return new CommandResult(res.Ok, res.Message);
         }
 
         if (Regex.IsMatch(text, @"\b(list apps|running apps|what is open)\b", RegexOptions.IgnoreCase))
@@ -1185,10 +2039,10 @@ public sealed class CommandParser
                 ? "No desktop windows are currently open."
                 : "Running apps: " + string.Join(", ", running.Select(a => $"{a.Name} ({a.MemoryMb} MB)"));
             Record(text, "app_list", null, null, summary);
-            return Task.FromResult(new CommandResult(true, summary));
+            return new CommandResult(true, summary);
         }
 
-        // 8. Smooth Mouse Move ("move mouse to 600 400")
+        // 10. Smooth Mouse Move ("move mouse to 600 400")
         var mouseMove = Regex.Match(text, @"move mouse(?: to)?\s+(\d{1,4})[,\s]+(\d{1,4})", RegexOptions.IgnoreCase);
         if (mouseMove.Success)
         {
@@ -1198,23 +2052,31 @@ public sealed class CommandParser
             bool ok = NativeInterop.MoveMouseSmooth(x, y, 360);
             var msg = ok ? $"Moved cursor smoothly to ({x}, {y})." : "Mouse move halted or native DLL unavailable.";
             Record(text, "mouse_move", $"{x},{y}", null, msg);
-            return Task.FromResult(new CommandResult(ok, msg));
+            return new CommandResult(ok, msg);
         }
 
-        // 9. Vault Status / Help
+        // 11. Vault Status / Help
         if (Regex.IsMatch(text, @"\b(vault|security status|2fa)\b", RegexOptions.IgnoreCase))
         {
             var status = _vault.IsEnrolled
                 ? "2FA Security Vault is armed (PBKDF2 200k + voiceprint + DPAPI)."
                 : "Security Vault needs first-time passphrase and voiceprint enrollment.";
             Record(text, "vault_status", null, null, status);
-            return Task.FromResult(new CommandResult(true, status));
+            return new CommandResult(true, status);
         }
 
-        var fallback = $"I heard '{text}'. Try 'Open Chrome', 'Create folder Invoices on Desktop', 'Close Notepad', 'Coffee on', or 'Lock PC'.";
+        // 12. Conversational Greetings (respond warmly once without echoing the user's words)
+        if (Regex.IsMatch(text, @"^(hi|hello|hey|good\s+(morning|afternoon|evening)|yo|greetings)\b", RegexOptions.IgnoreCase))
+        {
+            var greet = $"Hi! I'm {AssistantName}, ready to help. What would you like to do?";
+            Record(text, "greeting", null, null, greet);
+            return new CommandResult(true, greet);
+        }
+
+        var fallback = "Try 'Open Chrome', 'Next track', 'Auto finish', 'Create folder Invoices on Desktop', 'Coffee on', or 'Lock PC'.";
         Record(text, "general", null, null, fallback);
         _audit.Log("system", "command_fallback", "info", text);
-        return Task.FromResult(new CommandResult(true, fallback));
+        return new CommandResult(true, fallback);
     }
 
     private ConversationTurn? FindLastFolderTurn() =>
@@ -1236,7 +2098,7 @@ public sealed class CommandParser
     group: "C# Core Services & Security",
     language: "csharp",
     summary:
-      "Loopback-only HTTP + WebSocket listener with CSPRNG Bearer token authentication, bounded frame limits, and direct routing for the Kotlin companion.",
+      "Loopback-only HTTP + WebSocket listener with CSPRNG Bearer token authentication, bounded frame limits, settings sync, media transport, and desktop notification ingestion.",
     content: String.raw`using System;
 using System.IO;
 using System.Net;
@@ -1255,6 +2117,9 @@ public sealed class CompanionServer : IDisposable
 
     private readonly CommandParser _parser;
     private readonly SecurityVault _vault;
+    private readonly SettingsStore _settingsStore;
+    private readonly NotificationService _notifications;
+    private readonly MediaController _media;
     private readonly AuditLogger _audit;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _cts = new();
@@ -1263,15 +2128,25 @@ public sealed class CompanionServer : IDisposable
     public string ListenUrl { get; }
     public string PairingToken { get; }
     public event Action<string>? OnCommandExecuted;
+    public event Action<NotchSettings>? OnSettingsUpdated;
 
-    public CompanionServer(CommandParser parser, SecurityVault vault, AuditLogger audit, int port = 17420)
+    public CompanionServer(
+        CommandParser parser,
+        SecurityVault vault,
+        SettingsStore settingsStore,
+        NotificationService notifications,
+        MediaController media,
+        AuditLogger audit,
+        int port = 17420)
     {
         _parser = parser;
         _vault = vault;
+        _settingsStore = settingsStore;
+        _notifications = notifications;
+        _media = media;
         _audit = audit;
         ListenUrl = $"http://127.0.0.1:{port}/";
 
-        // Generate a cryptographically strong 256-bit runtime pairing token (or read NOTCH_COMPANION_TOKEN)
         var envToken = Environment.GetEnvironmentVariable("NOTCH_COMPANION_TOKEN");
         PairingToken = !string.IsNullOrWhiteSpace(envToken) && envToken.Length >= 24
             ? envToken.Trim()
@@ -1359,22 +2234,90 @@ public sealed class CompanionServer : IDisposable
                 ok = true,
                 assistantName = _parser.AssistantName,
                 vaultEnrolled = _vault.IsEnrolled,
-                lockoutSeconds = _vault.LockoutSecondsRemaining
+                lockoutSeconds = _vault.LockoutSecondsRemaining,
+                media = _media.Current
             });
+            return;
+        }
+
+        if (ctx.Request.HttpMethod == "GET" && path == "/api/settings")
+        {
+            await WriteJsonAsync(ctx.Response, new { ok = true, settings = _settingsStore.Load() });
+            return;
+        }
+
+        if (ctx.Request.HttpMethod == "POST" && path == "/api/settings")
+        {
+            var body = await ReadBoundedBodyAsync(ctx, ct);
+            if (body is null) return;
+            try
+            {
+                var incoming = JsonSerializer.Deserialize<NotchSettings>(body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var normalized = SettingsStore.Normalize(incoming);
+                _settingsStore.Save(normalized);
+                OnSettingsUpdated?.Invoke(normalized);
+                await WriteJsonAsync(ctx.Response, new { ok = true, settings = normalized });
+            }
+            catch (Exception ex)
+            {
+                ctx.Response.StatusCode = 400;
+                await WriteJsonAsync(ctx.Response, new { ok = false, error = ex.Message });
+            }
+            return;
+        }
+
+        if (ctx.Request.HttpMethod == "POST" && path == "/api/notify")
+        {
+            var body = await ReadBoundedBodyAsync(ctx, ct);
+            if (body is null) return;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                var title = root.TryGetProperty("title", out var t) ? t.GetString() ?? "Notification" : "Notification";
+                var message = root.TryGetProperty("body", out var b) ? b.GetString() ?? string.Empty : string.Empty;
+                var source = root.TryGetProperty("source", out var s) ? s.GetString() ?? "Companion" : "Companion";
+                _notifications.Enqueue(title, message, source);
+                await WriteJsonAsync(ctx.Response, new { ok = true });
+            }
+            catch (Exception ex)
+            {
+                ctx.Response.StatusCode = 400;
+                await WriteJsonAsync(ctx.Response, new { ok = false, error = ex.Message });
+            }
+            return;
+        }
+
+        if (ctx.Request.HttpMethod == "POST" && path == "/api/media")
+        {
+            var body = await ReadBoundedBodyAsync(ctx, ct);
+            if (body is null) return;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var action = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
+                bool ok = action.ToLowerInvariant() switch
+                {
+                    "play_pause" => await _media.PlayPauseAsync(),
+                    "next" => await _media.NextAsync(),
+                    "prev" => await _media.PreviousAsync(),
+                    "stop" => await _media.StopAsync(),
+                    _ => false,
+                };
+                await WriteJsonAsync(ctx.Response, new { ok, media = _media.Current });
+            }
+            catch (Exception ex)
+            {
+                ctx.Response.StatusCode = 400;
+                await WriteJsonAsync(ctx.Response, new { ok = false, error = ex.Message });
+            }
             return;
         }
 
         if (ctx.Request.HttpMethod == "POST" && path == "/api/command")
         {
-            using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
-            var body = await reader.ReadToEndAsync(ct);
-            if (body.Length > MaxPayloadBytes)
-            {
-                ctx.Response.StatusCode = 413;
-                await WriteJsonAsync(ctx.Response, new { ok = false, error = "Payload exceeds 16 KB limit" });
-                return;
-            }
-
+            var body = await ReadBoundedBodyAsync(ctx, ct);
+            if (body is null) return;
             var responseJson = await DispatchJsonPayloadAsync(body);
             await WriteRawJsonAsync(ctx.Response, responseJson);
             return;
@@ -1382,6 +2325,19 @@ public sealed class CompanionServer : IDisposable
 
         ctx.Response.StatusCode = 404;
         await WriteJsonAsync(ctx.Response, new { ok = false, error = "Unknown companion endpoint" });
+    }
+
+    private async Task<string?> ReadBoundedBodyAsync(HttpListenerContext ctx, CancellationToken ct)
+    {
+        using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+        var body = await reader.ReadToEndAsync(ct);
+        if (body.Length > MaxPayloadBytes)
+        {
+            ctx.Response.StatusCode = 413;
+            await WriteJsonAsync(ctx.Response, new { ok = false, error = "Payload exceeds 16 KB limit" });
+            return null;
+        }
+        return body;
     }
 
     private async Task HandleWebSocketAsync(WebSocket ws, CancellationToken ct)
@@ -1440,6 +2396,14 @@ public sealed class CompanionServer : IDisposable
             var prompt = root.TryGetProperty("prompt", out var pr) ? pr.GetString() ?? string.Empty : string.Empty;
             var res = await _parser.ExecuteAsync(prompt);
             OnCommandExecuted?.Invoke(res.Reply);
+
+            if (res.RequestedFinish.HasValue)
+            {
+                var current = _settingsStore.Load();
+                current.GlassFinish = res.RequestedFinish.Value;
+                _settingsStore.Save(current);
+                OnSettingsUpdated?.Invoke(current);
+            }
 
             if (res.TriggerLockWorkstation)
             {
