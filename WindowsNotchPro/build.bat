@@ -1,16 +1,19 @@
 @echo off
 setlocal enabledelayedexpansion
 
-set "RELEASE_DIR=%~dp0NOVA-v2.0.0-win-x64"
+set "VERSION=3.2.0"
+set "RELEASE_NAME=NOVA-v%VERSION%-win-x64"
+set "RELEASE_DIR=%~dp0%RELEASE_NAME%"
+set "RELEASE_ZIP=%~dp0%RELEASE_NAME%.zip"
 
 echo ================================================================
-echo  NOVA v2.0.0 — Portable Windows x64 Release Builder
-echo  Output: NOVA-v2.0.0-win-x64\ (NOVA.exe + python\ + web\)
+echo  NOVA v%VERSION% — Portable Windows x64 Release Builder
+echo  Output: %RELEASE_NAME%\ (NOVA.exe + NotchNative.dll + icon.ico + python\ + web\)
 echo ================================================================
 
-:: 1. Optionally compile native\NotchNative.dll if cl.exe or gcc.exe is installed
+:: 1. Compile native\NotchNative.dll if cl.exe or gcc.exe is installed
 echo.
-echo [1/4] Checking for C compiler (optional NotchNative.dll) ...
+echo [1/5] Checking for C compiler (NotchNative.dll) ...
 
 where cl.exe >nul 2>nul
 if %ERRORLEVEL%==0 (
@@ -31,13 +34,13 @@ if %ERRORLEVEL%==0 (
     goto :native_done
 )
 
-echo       [INFO] Using built-in Win32 P/Invoke (no C compiler needed).
+echo       [INFO] Using built-in Win32 P/Invoke fallback (no C compiler detected).
 
 :native_done
 
 :: 2. Verify .NET 8 SDK
 echo.
-echo [2/4] Checking .NET 8 SDK ...
+echo [2/5] Checking .NET 8 SDK ...
 where dotnet >nul 2>nul
 if errorlevel 1 (
     echo [ERROR] .NET 8 SDK not found.
@@ -47,9 +50,9 @@ if errorlevel 1 (
 )
 dotnet --version
 
-:: 3. Publish NOVA.exe (tries single-file self-contained first; falls back to zero-NuGet offline build)
+:: 3. Publish NOVA.exe (self-contained single-file win-x64 with zero debug symbols)
 echo.
-echo [3/4] Building NOVA.exe ...
+echo [3/5] Building NOVA.exe (v%VERSION%) ...
 if exist "%~dp0_stage" rmdir /s /q "%~dp0_stage"
 
 dotnet publish WindowsNotchPro.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o "%~dp0_stage" --nologo
@@ -57,13 +60,13 @@ if errorlevel 1 (
     echo.
     echo       [INFO] Online single-file publish skipped; building offline zero-NuGet NOVA.exe ...
     if exist "%~dp0_stage" rmdir /s /q "%~dp0_stage"
-    dotnet publish WindowsNotchPro.csproj -c Release -o "%~dp0_stage" --nologo
+    dotnet publish WindowsNotchPro.csproj -c Release -p:DebugType=None -p:DebugSymbols=false -o "%~dp0_stage" --nologo
     if errorlevel 1 goto :build_failed
 )
 
-:: 4. Assemble clean 3-item folder: NOVA-v2.0.0-win-x64\ (NOVA.exe, python\, web\)
+:: 4. Assemble clean portable folder (no obj/ or .pdb clutter)
 echo.
-echo [4/4] Assembling NOVA-v2.0.0-win-x64\ ...
+echo [4/5] Assembling %RELEASE_NAME%\ ...
 if exist "%RELEASE_DIR%" rmdir /s /q "%RELEASE_DIR%"
 mkdir "%RELEASE_DIR%"
 mkdir "%RELEASE_DIR%\python"
@@ -72,21 +75,38 @@ mkdir "%RELEASE_DIR%\web"
 if exist "%~dp0_stage\NOVA.exe" (
     copy /Y "%~dp0_stage\*" "%RELEASE_DIR%\" >nul
 )
+if exist "%~dp0native\NotchNative.dll" (
+    copy /Y "%~dp0native\NotchNative.dll" "%RELEASE_DIR%\NotchNative.dll" >nul
+)
+if exist "%~dp0icon.ico" (
+    copy /Y "%~dp0icon.ico" "%RELEASE_DIR%\icon.ico" >nul
+)
+del /s /q "%RELEASE_DIR%\*.pdb" 2>nul
+
 if exist "%~dp0python" xcopy /E /I /Y "%~dp0python\*" "%RELEASE_DIR%\python\" >nul
 if exist "%~dp0..\python" xcopy /E /I /Y "%~dp0..\python\*" "%RELEASE_DIR%\python\" >nul
 if exist "%~dp0..\dist" xcopy /E /I /Y "%~dp0..\dist\*" "%RELEASE_DIR%\web\" >nul
 
 if not exist "%RELEASE_DIR%\web\index.html" (
-    echo ^<!doctype html^>^<html^>^<body style="background:#06080e;color:#f8fafc;font-family:Segoe UI"^>^<h2^>NOVA Web Assets^</h2^>^</body^>^</html^> > "%RELEASE_DIR%\web\index.html"
+    echo ^<!doctype html^>^<html^>^<body style="background:#06080e;color:#f8fafc;font-family:Segoe UI"^>^<h2^>NOVA v%VERSION% Web Assets^</h2^>^</body^>^</html^> > "%RELEASE_DIR%\web\index.html"
 )
 
 if exist "%~dp0_stage" rmdir /s /q "%~dp0_stage"
 
+:: 5. Package NOVA-v3.2.0-win-x64.zip and compute SHA-256
+echo.
+echo [5/5] Packaging %RELEASE_NAME%.zip ...
+if exist "%RELEASE_ZIP%" del /q "%RELEASE_ZIP%"
+powershell -NoProfile -Command "Compress-Archive -Path '%RELEASE_DIR%' -DestinationPath '%RELEASE_ZIP%' -Force; (Get-FileHash '%RELEASE_ZIP%' -Algorithm SHA256).Hash"
+
 echo.
 echo ================================================================
 echo  BUILD COMPLETE!
-echo  Portable folder: %RELEASE_DIR%
+echo  Portable folder : %RELEASE_DIR%
+echo  Release archive : %RELEASE_ZIP%
 echo    - NOVA.exe
+echo    - NotchNative.dll (when C compiler present)
+echo    - icon.ico
 echo    - python\
 echo    - web\
 echo ================================================================

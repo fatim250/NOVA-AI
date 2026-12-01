@@ -286,3 +286,62 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SyncGlassFinishToWindowsAppearance"));
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
+
+test("v3.2.0 release metadata: versions, icon.ico, XAML resource parity, and unique C# types", () => {
+  const repoRoot = process.cwd();
+  const winRoot = path.join(repoRoot, "WindowsNotchPro");
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+  assert.equal(pkg.version, "3.2.0");
+
+  const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotchPro.csproj"), "utf8");
+  assert.ok(csproj.includes("<Version>3.2.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.2.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.2.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
+
+  const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
+  assert.ok(manifest.includes('version="3.2.0.0"'));
+
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
+  assert.ok(workflow.includes("NOVA-v3.2.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.2.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.2.0.md"));
+
+  const buildBat = fs.readFileSync(path.join(winRoot, "build.bat"), "utf8");
+  assert.ok(buildBat.includes('set "VERSION=3.2.0"'));
+
+  const icoPath = path.join(winRoot, "icon.ico");
+  assert.equal(fs.existsSync(icoPath), true, "WindowsNotchPro/icon.ico must exist");
+  const icoBuf = fs.readFileSync(icoPath);
+  assert.equal(icoBuf.readUInt16LE(0), 0);
+  assert.equal(icoBuf.readUInt16LE(2), 1);
+  assert.ok(icoBuf.readUInt16LE(4) >= 3);
+
+  // Ensure every StaticResource referenced by MainWindow.xaml exists in App.xaml
+  const appXaml = fs.readFileSync(path.join(winRoot, "App.xaml"), "utf8");
+  const mainXaml = fs.readFileSync(path.join(winRoot, "MainWindow.xaml"), "utf8");
+  const definedKeys = new Set([...appXaml.matchAll(/x:Key="([^"]+)"/g)].map((m) => m[1]));
+  const usedKeys = new Set([...mainXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()));
+  for (const key of usedKeys) {
+    assert.equal(definedKeys.has(key), true, `Missing XAML StaticResource key in App.xaml: ${key}`);
+  }
+
+  // Ensure NotchSettings is declared exactly once across Services/*.cs (no CS0101 conflict)
+  const servicesDir = path.join(winRoot, "Services");
+  let notchSettingsCount = 0;
+  for (const file of fs.readdirSync(servicesDir)) {
+    if (!file.endsWith(".cs")) continue;
+    const content = fs.readFileSync(path.join(servicesDir, file), "utf8");
+    const matches = content.match(/\bclass\s+NotchSettings\b/g);
+    if (matches) notchSettingsCount += matches.length;
+  }
+  assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
+
+  assert.equal(
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.2.0.md")),
+    true,
+    "RELEASE_NOTES_v3.2.0.md must exist at repository root"
+  );
+});
+

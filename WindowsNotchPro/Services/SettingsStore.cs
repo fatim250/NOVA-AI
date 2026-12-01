@@ -17,13 +17,27 @@ public enum GlassFinish
 
 public sealed class NotchSettings
 {
+    public string AssistantName { get; set; } = "NOVA";
+    public string AiProvider { get; set; } = "None"; // None | Gemini | OpenAI | Ollama
+    public string AiModel { get; set; } = "gemini-3.1-flash-lite";
+    public string AiEndpoint { get; set; } = "https://generativelanguage.googleapis.com";
+    public string GeminiLiveModel { get; set; } = "gemini-3.8-live";
+    public string GeminiVoice { get; set; } = "Kore";
+    public string EncryptedApiKeyBase64 { get; set; } = string.Empty;
+
     public GlassFinish GlassFinish { get; set; } = GlassFinish.FrostedDark;
     public bool AutoGlassFinish { get; set; } = true;
     public bool AutoAurora { get; set; } = true;
     public int ThemeIndex { get; set; } = 0;
+    public int AuroraThemeIndex { get; set; } = 0;
     public bool NotificationsEnabled { get; set; } = true;
     public bool TtsMuted { get; set; } = false;
-    public string AssistantName { get; set; } = "NOVA";
+
+    public int MonitorIndex { get; set; } = 0;
+    public string HotkeyCombo { get; set; } = "Alt+Space";
+    public bool StartWithWindows { get; set; } = false;
+    public int FocusMinutes { get; set; } = 25;
+    public bool KeepAwakeUseMousePatrol { get; set; } = false;
 }
 
 public sealed class SettingsStore
@@ -93,19 +107,45 @@ public sealed class SettingsStore
     public static NotchSettings Normalize(NotchSettings? raw)
     {
         if (raw is null) return new NotchSettings();
+
+        int resolvedTheme = raw.ThemeIndex != 0 ? raw.ThemeIndex : raw.AuroraThemeIndex;
+        int clampedTheme = Math.Clamp(resolvedTheme, 0, 3);
+
+        var aiModel = string.IsNullOrWhiteSpace(raw.AiModel) ? "gemini-3.1-flash-lite" : raw.AiModel.Trim();
+        if (string.Equals(aiModel, "gemini-2.5-flash", StringComparison.OrdinalIgnoreCase))
+        {
+            aiModel = "gemini-3.1-flash-lite";
+        }
+
         return new NotchSettings
         {
+            AssistantName = string.IsNullOrWhiteSpace(raw.AssistantName)
+                ? "NOVA"
+                : raw.AssistantName.Trim()[..Math.Min(raw.AssistantName.Trim().Length, 24)],
+            AiProvider = string.IsNullOrWhiteSpace(raw.AiProvider) ? "None" : raw.AiProvider.Trim(),
+            AiModel = aiModel,
+            AiEndpoint = string.IsNullOrWhiteSpace(raw.AiEndpoint)
+                ? "https://generativelanguage.googleapis.com"
+                : raw.AiEndpoint.Trim(),
+            GeminiLiveModel = string.IsNullOrWhiteSpace(raw.GeminiLiveModel)
+                ? "gemini-3.8-live"
+                : raw.GeminiLiveModel.Trim(),
+            GeminiVoice = string.IsNullOrWhiteSpace(raw.GeminiVoice) ? "Kore" : raw.GeminiVoice.Trim(),
+            EncryptedApiKeyBase64 = raw.EncryptedApiKeyBase64 ?? string.Empty,
             GlassFinish = Enum.IsDefined(typeof(GlassFinish), raw.GlassFinish)
                 ? raw.GlassFinish
                 : GlassFinish.FrostedDark,
             AutoGlassFinish = raw.AutoGlassFinish,
             AutoAurora = raw.AutoAurora,
-            ThemeIndex = Math.Clamp(raw.ThemeIndex, 0, 3),
+            ThemeIndex = clampedTheme,
+            AuroraThemeIndex = clampedTheme,
             NotificationsEnabled = raw.NotificationsEnabled,
             TtsMuted = raw.TtsMuted,
-            AssistantName = string.IsNullOrWhiteSpace(raw.AssistantName)
-                ? "NOVA"
-                : raw.AssistantName.Trim()[..Math.Min(raw.AssistantName.Trim().Length, 24)],
+            MonitorIndex = Math.Max(0, raw.MonitorIndex),
+            HotkeyCombo = string.IsNullOrWhiteSpace(raw.HotkeyCombo) ? "Alt+Space" : raw.HotkeyCombo.Trim(),
+            StartWithWindows = raw.StartWithWindows,
+            FocusMinutes = Math.Clamp(raw.FocusMinutes <= 0 ? 25 : raw.FocusMinutes, 1, 180),
+            KeepAwakeUseMousePatrol = raw.KeepAwakeUseMousePatrol,
         };
     }
 }

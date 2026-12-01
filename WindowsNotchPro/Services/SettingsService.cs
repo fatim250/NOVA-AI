@@ -7,30 +7,17 @@ using Microsoft.Win32;
 
 namespace WindowsNotchPro.Services;
 
-public sealed class NotchSettings
-{
-    public string AssistantName { get; set; } = "NOVA";
-    public string AiProvider { get; set; } = "None"; // None | Gemini | OpenAI | Ollama
-    public string AiModel { get; set; } = "gemini-3.1-flash-lite";
-    public string AiEndpoint { get; set; } = "https://generativelanguage.googleapis.com";
-    public string GeminiLiveModel { get; set; } = "gemini-3.8-live";
-    public string GeminiVoice { get; set; } = "Kore";
-    public string EncryptedApiKeyBase64 { get; set; } = string.Empty;
-
-    public bool AutoAurora { get; set; } = true;
-    public int AuroraThemeIndex { get; set; } = 0;
-    public bool TtsMuted { get; set; } = false;
-    public int MonitorIndex { get; set; } = 0;
-    public string HotkeyCombo { get; set; } = "Alt+Space";
-    public bool StartWithWindows { get; set; } = false;
-    public int FocusMinutes { get; set; } = 25;
-    public bool KeepAwakeUseMousePatrol { get; set; } = false;
-}
+// NotchSettings is canonically defined in SettingsStore.cs and shared across SettingsService and SettingsStore.
 
 public sealed class SettingsService
 {
     private const string RunRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "NOVA_WindowsNotchPro";
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+    };
 
     private readonly string _settingsPath;
     private readonly object _lock = new();
@@ -54,17 +41,10 @@ public sealed class SettingsService
             if (File.Exists(_settingsPath))
             {
                 var json = File.ReadAllText(_settingsPath, Encoding.UTF8);
-                var parsed = JsonSerializer.Deserialize<NotchSettings>(json);
+                var parsed = JsonSerializer.Deserialize<NotchSettings>(json, JsonOptions);
                 if (parsed is not null)
                 {
-                    // Auto-migrate retired gemini-2.5-flash default
-                    if (string.Equals(parsed.AiModel, "gemini-2.5-flash", StringComparison.OrdinalIgnoreCase))
-                    {
-                        parsed.AiModel = "gemini-3.1-flash-lite";
-                    }
-                    if (string.IsNullOrWhiteSpace(parsed.GeminiVoice)) parsed.GeminiVoice = "Kore";
-                    if (string.IsNullOrWhiteSpace(parsed.GeminiLiveModel)) parsed.GeminiLiveModel = "gemini-3.8-live";
-                    return parsed;
+                    return SettingsStore.Normalize(parsed);
                 }
             }
         }

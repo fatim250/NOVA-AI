@@ -1,4 +1,4 @@
-"""NOVA Python Helper Bridge (bundled in NOVA-v2.0.0-win-x64/python/).
+"""NOVA Python Helper Bridge (bundled in NOVA-v3.2.0-win-x64/python/).
 
 Provides optional Python-side utilities for sandboxed folder management,
 PBKDF2-HMAC-SHA256 (200k rounds) verification, and JSON-RPC commands
@@ -61,7 +61,7 @@ def verify_pbkdf2(passphrase: str, salt_hex: str, expected_hex: str, rounds: int
 def handle_request(payload: Dict[str, Any]) -> Dict[str, Any]:
     cmd = str(payload.get("cmd", "")).strip().lower()
     if cmd == "ping":
-        return {"ok": True, "service": "nova-python-bridge", "version": "2.0.0"}
+        return {"ok": True, "service": "nova-python-bridge", "version": "3.2.0"}
     if cmd == "list_folders":
         root_key = str(payload.get("root", "desktop")).lower()
         root = ALLOWED_ROOTS.get(root_key)

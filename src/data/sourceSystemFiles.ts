@@ -2637,15 +2637,15 @@ fun main(args: Array<String>) {
     group: "Kotlin Companion & Build",
     language: "batch",
     summary:
-      "One-click Windows x64 builder that compiles NOVA.exe and assembles the exact 3-item portable folder NOVA-v2.0.0-win-x64 (NOVA.exe, python/, web/).",
+      "One-click Windows x64 builder that compiles NOVA.exe, NotchNative.dll, and packages NOVA-v3.2.0-win-x64.zip.",
     content: String.raw`@echo off
 setlocal enabledelayedexpansion
 
-set "RELEASE_DIR=%~dp0NOVA-v2.0.0-win-x64"
+set "RELEASE_DIR=%~dp0NOVA-v3.2.0-win-x64"
 
 echo ================================================================
-echo  NOVA v2.0.0 — Portable Windows x64 Release Builder
-echo  Output: NOVA-v2.0.0-win-x64\ (NOVA.exe + python\ + web\)
+echo  NOVA v3.2.0 — Portable Windows x64 Release Builder
+echo  Output: NOVA-v3.2.0-win-x64\ (NOVA.exe + NotchNative.dll + icon.ico + python\ + web\)
 echo ================================================================
 
 :: 1. Optionally compile native\NotchNative.dll if cl.exe or gcc.exe is installed
@@ -2701,9 +2701,9 @@ if errorlevel 1 (
     if errorlevel 1 goto :build_failed
 )
 
-:: 4. Assemble clean 3-item folder: NOVA-v2.0.0-win-x64\ (NOVA.exe, python\, web\)
+:: 4. Assemble clean portable folder: NOVA-v3.2.0-win-x64\
 echo.
-echo [4/4] Assembling NOVA-v2.0.0-win-x64\ ...
+echo [4/4] Assembling NOVA-v3.2.0-win-x64\ ...
 if exist "%RELEASE_DIR%" rmdir /s /q "%RELEASE_DIR%"
 mkdir "%RELEASE_DIR%"
 mkdir "%RELEASE_DIR%\python"
@@ -2746,8 +2746,8 @@ exit /b 1
     group: "Kotlin Companion & Build",
     language: "c",
     summary:
-      "Bundled Python helper module placed inside NOVA-v2.0.0-win-x64/python/ for sandboxed folders and PBKDF2 verification.",
-    content: String.raw`"""NOVA Python Helper Bridge (bundled in NOVA-v2.0.0-win-x64/python/)."""
+      "Bundled Python helper module placed inside NOVA-v3.2.0-win-x64/python/ for sandboxed folders and PBKDF2 verification.",
+    content: String.raw`"""NOVA Python Helper Bridge (bundled in NOVA-v3.2.0-win-x64/python/)."""
 import hashlib, hmac, json, os, sys
 from pathlib import Path
 
@@ -2766,7 +2766,7 @@ def main() -> int:
             req = json.loads(line)
             cmd = str(req.get("cmd", "")).lower()
             if cmd == "ping":
-                resp = {"ok": True, "service": "nova-python-bridge", "version": "2.0.0"}
+                resp = {"ok": True, "service": "nova-python-bridge", "version": "3.2.0"}
             else:
                 resp = {"ok": False, "error": f"Unknown command: {cmd}"}
         except Exception as exc:

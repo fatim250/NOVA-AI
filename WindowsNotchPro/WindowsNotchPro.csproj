@@ -11,9 +11,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>NOVA</AssemblyName>
     <RootNamespace>WindowsNotchPro</RootNamespace>
-    <Version>3.1.0</Version>
+    <Version>3.2.0</Version>
+    <AssemblyVersion>3.2.0.0</AssemblyVersion>
+    <FileVersion>3.2.0.0</FileVersion>
+    <InformationalVersion>3.2.0</InformationalVersion>
     <Company>NOVA Systems</Company>
     <Product>NOVA</Product>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
@@ -25,6 +29,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Bundle custom application icon beside the executable -->
+    <None Include="icon.ico" Condition="Exists('icon.ico')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>icon.ico</Link>
+    </None>
     <!-- Bundle compiled native C Win32 engine beside the executable when built -->
     <None Include="native\NotchNative.dll" Condition="Exists('native\NotchNative.dll')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

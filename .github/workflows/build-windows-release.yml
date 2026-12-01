@@ -12,7 +12,9 @@ jobs:
   build-win-x64:
     runs-on: windows-latest
     env:
-      RELEASE_NAME: NOVA-v3.1.0-win-x64
+      RELEASE_VERSION: 3.2.0
+      RELEASE_TAG: v3.2.0
+      RELEASE_NAME: NOVA-v3.2.0-win-x64
 
     steps:
       - name: Checkout repository
@@ -23,10 +25,12 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Build NOVA Bento Web UI -> web/
+      - name: Run Unit Tests & Build NOVA Web UI -> web/
         shell: pwsh
         run: |
           npm install
+          npm test
+          npm run lint
           npm run build
 
       - name: Setup .NET 8 SDK
@@ -39,6 +43,8 @@ jobs:
         run: |
           if (Get-Command gcc.exe -ErrorAction SilentlyContinue) {
             gcc.exe -O2 -shared -DNOTCH_NATIVE_EXPORTS -o WindowsNotchPro\native\NotchNative.dll WindowsNotchPro\native\notch_native.c -luser32 -lcrypt32 -ladvapi32 -lm
+            if ($LASTEXITCODE -ne 0) { throw "Failed to compile NotchNative.dll" }
+            Write-Host "[OK] Compiled WindowsNotchPro\native\NotchNative.dll"
           } else {
             Write-Host "gcc.exe not found; NOVA will use built-in Win32 P/Invoke."
           }
@@ -57,38 +63,71 @@ jobs:
             -p:DebugSymbols=false `
             -o publish_out
 
-      - name: Assemble 3-item portable folder (NOVA.exe + python/ + web/)
+      - name: Assemble Clean Portable Folder & Verify Release Contents
         shell: pwsh
         run: |
           $root = "$env:RELEASE_NAME"
+          if (Test-Path $root) { Remove-Item $root -Recurse -Force }
           New-Item -ItemType Directory -Force -Path "$root\python" | Out-Null
           New-Item -ItemType Directory -Force -Path "$root\web" | Out-Null
 
           Copy-Item "publish_out\NOVA.exe" "$root\NOVA.exe" -Force
+          if (Test-Path "WindowsNotchPro\native\NotchNative.dll") {
+            Copy-Item "WindowsNotchPro\native\NotchNative.dll" "$root\NotchNative.dll" -Force
+          }
+          if (Test-Path "WindowsNotchPro\icon.ico") {
+            Copy-Item "WindowsNotchPro\icon.ico" "$root\icon.ico" -Force
+          }
           Copy-Item "python\*" "$root\python\" -Recurse -Force
           Copy-Item "dist\*" "$root\web\" -Recurse -Force
+
+          # Strip any stray debug symbols or temp build directories
+          Get-ChildItem -Path $root -Recurse -Include *.pdb,*.obj | Remove-Item -Force -ErrorAction SilentlyContinue
+          if (Test-Path "$root\obj") { Remove-Item "$root\obj" -Recurse -Force }
+
+          # Verify required release files exist and no debug clutter remains
+          foreach ($req in @("$root\NOVA.exe", "$root\NotchNative.dll", "$root\icon.ico")) {
+            if (-not (Test-Path $req)) { throw "Missing required release artifact: $req" }
+          }
+          $clutter = Get-ChildItem -Path $root -Recurse -Include *.pdb
+          if ($clutter.Count -gt 0) { throw "Debug .pdb files found in release output!" }
 
           Write-Host "Release folder contents:"
           Get-ChildItem "$root"
           Compress-Archive -Path "$root" -DestinationPath "$root.zip" -Force
 
-      - name: Upload NOVA-v3.1.0-win-x64.zip Artifact
+          $hash = (Get-FileHash "$root.zip" -Algorithm SHA256).Hash
+          "$hash  $root.zip" | Out-File -FilePath "$root.zip.sha256" -Encoding ascii
+          Write-Host "SHA-256 ($root.zip): $hash"
+
+      - name: Upload NOVA-v3.2.0-win-x64.zip Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-v3.1.0-win-x64
-          path: NOVA-v3.1.0-win-x64.zip
+          name: NOVA-v3.2.0-win-x64
+          path: |
+            NOVA-v3.2.0-win-x64.zip
+            NOVA-v3.2.0-win-x64.zip.sha256
 
-      - name: Publish GitHub Release (v3.1.0)
+      - name: Publish GitHub Release (v3.2.0)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v3.1.0"
+          $tag = "$env:RELEASE_TAG"
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "$env:RELEASE_NAME.zip" --clobber
+            gh release upload $tag "$env:RELEASE_NAME.zip" "$env:RELEASE_NAME.zip.sha256" --clobber
+            if (Test-Path "RELEASE_NOTES_v3.2.0.md") {
+              gh release edit $tag --notes-file "RELEASE_NOTES_v3.2.0.md"
+            }
           } else {
-            gh release create $tag "$env:RELEASE_NAME.zip" `
-              --title "NOVA v3.1.0 (Windows x64)" `
-              --notes "Portable Windows 10 & 11 x64 release containing NOVA.exe, python/, and web/. Extract and double-click NOVA.exe."
+            if (Test-Path "RELEASE_NOTES_v3.2.0.md") {
+              gh release create $tag "$env:RELEASE_NAME.zip" "$env:RELEASE_NAME.zip.sha256" `
+                --title "NOVA v3.2.0 (Windows x64)" `
+                --notes-file "RELEASE_NOTES_v3.2.0.md"
+            } else {
+              gh release create $tag "$env:RELEASE_NAME.zip" "$env:RELEASE_NAME.zip.sha256" `
+                --title "NOVA v3.2.0 (Windows x64)" `
+                --notes "Portable Windows 10 & 11 x64 release containing NOVA.exe, NotchNative.dll, icon.ico, python/, and web/. Extract and double-click NOVA.exe."
+            }
           }

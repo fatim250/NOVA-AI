@@ -6,6 +6,8 @@
     <Application.Resources>
         <!-- Obsidian Liquid-Glass Palette -->
         <SolidColorBrush x:Key="ObsidianSurfaceBrush" Color="#F407090F" />
+        <SolidColorBrush x:Key="GlassSurfaceBrush" Color="#E012141C" />
+        <SolidColorBrush x:Key="GlassBorderBrush" Color="#34FFFFFF" />
         <SolidColorBrush x:Key="RailSurfaceBrush" Color="#66000000" />
         <SolidColorBrush x:Key="BentoCardBrush" Color="#11FFFFFF" />
         <SolidColorBrush x:Key="BentoCardElevatedBrush" Color="#18FFFFFF" />
@@ -192,6 +194,12 @@
             <Setter Property="BorderBrush" Value="#6638BDF8" />
             <Setter Property="Foreground" Value="#FFFFFF" />
             <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+
+        <!-- Compact Notch Action Button (used across MainWindow Dynamic Notch bar) -->
+        <Style x:Key="NotchIconButtonStyle" TargetType="Button" BasedOn="{StaticResource NotchPillButtonStyle}">
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="FontSize" Value="11" />
         </Style>
 
         <!-- Compact Chip Button -->

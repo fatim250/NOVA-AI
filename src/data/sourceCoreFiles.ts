@@ -17,14 +17,24 @@ export const SOURCE_CORE_FILES: SourceFileEntry[] = [
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>NOVA</AssemblyName>
     <RootNamespace>WindowsNotchPro</RootNamespace>
-    <Version>2.0.0</Version>
+    <Version>3.2.0</Version>
+    <AssemblyVersion>3.2.0.0</AssemblyVersion>
+    <FileVersion>3.2.0.0</FileVersion>
+    <InformationalVersion>3.2.0</InformationalVersion>
     <Company>NOVA Systems</Company>
     <Product>NOVA</Product>
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Bundle custom application icon beside the executable -->
+    <None Include="icon.ico" Condition="Exists('icon.ico')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>icon.ico</Link>
+    </None>
     <!-- Bundle compiled native C Win32 engine beside the executable when built -->
     <None Include="native\NotchNative.dll" Condition="Exists('native\NotchNative.dll')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -59,7 +69,7 @@ export const SOURCE_CORE_FILES: SourceFileEntry[] = [
       "Per-Monitor V2 DPI awareness, Windows 10 & 11 compatibility GUIDs, and least-privilege asInvoker execution level.",
     content: String.raw`<?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="2.0.0.0" name="WindowsNotchPro.app" />
+  <assemblyIdentity version="3.2.0.0" name="WindowsNotchPro.app" />
 
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>

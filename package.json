@@ -1,7 +1,7 @@
 {
-  "name": "react-example",
+  "name": "nova-windows-notch",
   "private": true,
-  "version": "0.0.0",
+  "version": "3.2.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
