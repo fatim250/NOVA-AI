@@ -61,6 +61,7 @@ public partial class MainWindow : Window
     private string? _pendingPowerAction; // "restart" | "shutdown"
     private int _powerCountdownSec;
     private AlertEntry? _activeDropletAlert;
+    private string _liveVoiceCaption = string.Empty;
 
     public MainWindow(string[]? startupArgs = null)
     {
@@ -108,7 +109,13 @@ public partial class MainWindow : Window
         RenderShelfList();
         RenderTodoList();
         RenderAlertsList();
+        UpdateCaptionsButtonUi();
         SelectTab("Media");
+
+        _lyricsService.LyricsUpdated += () => Dispatcher.BeginInvoke(() => UpdateMediaUi(_mediaService.Latest));
+        _voiceService.HypothesisReceived += OnVoiceHypothesis;
+        _voiceService.FinalTranscriptReceived += OnVoiceFinalTranscript;
+        _voiceService.ListeningStateChanged += OnVoiceListeningStateChanged;
 
         InitializeGpuJango();
         StartDropletIntroMorph();
@@ -241,7 +248,7 @@ public partial class MainWindow : Window
                 : (Brush)Application.Current.Resources["SecondaryInkBrush"];
     }
 
-    private void ShowSpeechBubble(string message, JangoMood? mood = null, bool speak = true)
+    private void ShowSpeechBubble(string message, JangoMood? mood = null, bool speak = true, bool userInitiated = false)
     {
         if (mood.HasValue) SetJangoMood(mood.Value);
         SpeechBubbleText.Text = message;
@@ -250,8 +257,8 @@ public partial class MainWindow : Window
         _bubbleHideTimer.Stop();
         _bubbleHideTimer.Start();
 
-        if (speak && _settingsStore.Current.TtsVoiceEnabled && !_isSystemLocked &&
-            !(_mediaService.IsPlaying && _settingsStore.Current.QuietVoiceDuringMusic))
+        bool allowWhileMusic = userInitiated || !(_mediaService.IsPlaying && _settingsStore.Current.QuietVoiceDuringMusic);
+        if (speak && _settingsStore.Current.TtsVoiceEnabled && !_isSystemLocked && allowWhileMusic)
         {
             SpeakTextAsync(message);
         }
@@ -460,8 +467,8 @@ public partial class MainWindow : Window
             }
         }
 
-        // Poll real Windows SMTC media every 2 seconds
-        if (_tickCount % 2 == 0)
+        // Poll real Windows SMTC media every 1 second while playing (2s when idle) for smooth karaoke & timestamps
+        if (_mediaService.IsPlaying || _tickCount % 2 == 0)
         {
             var media = await _mediaService.PollAsync();
             UpdateMediaUi(media);

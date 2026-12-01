@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -12,6 +13,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 using Windows.Media.Control;
+using Windows.Media.SpeechRecognition;
 
 namespace WindowsNotch.Services;
 
@@ -26,6 +28,7 @@ public sealed class AppSettings
     public int BreakDurationSeconds { get; set; } = 180;
     public bool VoiceAssistantEnabled { get; set; } = true;
     public bool TtsVoiceEnabled { get; set; } = true;
+    public bool LiveCaptionsEnabled { get; set; } = true;
     public bool QuietVoiceDuringMusic { get; set; } = true;
     public bool DuckMediaDuringSpeech { get; set; } = true;
     public bool StandbyPrivacyEnabled { get; set; } = true;
@@ -231,6 +234,29 @@ public static class Win32Native
         keybd_event(vk, 0, KeyEventFKeyUp, UIntPtr.Zero);
     }
 
+    public static void ToggleWindowsVoiceTyping()
+    {
+        const byte vkLWin = 0x5B;
+        const byte vkH = 0x48;
+        keybd_event(vkLWin, 0, 0, UIntPtr.Zero);
+        keybd_event(vkH, 0, 0, UIntPtr.Zero);
+        keybd_event(vkH, 0, KeyEventFKeyUp, UIntPtr.Zero);
+        keybd_event(vkLWin, 0, KeyEventFKeyUp, UIntPtr.Zero);
+    }
+
+    public static void ToggleWindowsLiveCaptions()
+    {
+        const byte vkLWin = 0x5B;
+        const byte vkControl = 0x11;
+        const byte vkL = 0x4C;
+        keybd_event(vkLWin, 0, 0, UIntPtr.Zero);
+        keybd_event(vkControl, 0, 0, UIntPtr.Zero);
+        keybd_event(vkL, 0, 0, UIntPtr.Zero);
+        keybd_event(vkL, 0, KeyEventFKeyUp, UIntPtr.Zero);
+        keybd_event(vkControl, 0, KeyEventFKeyUp, UIntPtr.Zero);
+        keybd_event(vkLWin, 0, KeyEventFKeyUp, UIntPtr.Zero);
+    }
+
     public static void PutPcToSleep()
     {
         try { SetSuspendState(false, false, false); } catch { }
@@ -378,7 +404,16 @@ public sealed class MediaService
             IsPlaying = playing;
 
             double duration = Math.Max(30, timeline.EndTime.TotalSeconds - timeline.StartTime.TotalSeconds);
-            double pos = Math.Clamp(timeline.Position.TotalSeconds - timeline.StartTime.TotalSeconds, 0, duration);
+            double rawPos = timeline.Position.TotalSeconds - timeline.StartTime.TotalSeconds;
+            if (playing && timeline.LastUpdatedTime > DateTimeOffset.MinValue)
+            {
+                var elapsed = (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds;
+                if (elapsed > 0 && elapsed < duration)
+                {
+                    rawPos += elapsed;
+                }
+            }
+            double pos = Math.Clamp(rawPos, 0, duration);
 
             Latest = new MediaSessionSnapshot
             {
@@ -396,6 +431,22 @@ public sealed class MediaService
         {
             return Latest;
         }
+    }
+
+    public async Task SeekAsync(double positionSeconds)
+    {
+        try
+        {
+            _manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var session = _manager?.GetCurrentSession();
+            if (session is not null)
+            {
+                var timeline = session.GetTimelineProperties();
+                var target = timeline.StartTime + TimeSpan.FromSeconds(Math.Max(0, positionSeconds));
+                await session.TryChangePlaybackPositionAsync(target.Ticks);
+            }
+        }
+        catch { }
     }
 
     public async Task TogglePlayPauseAsync()
@@ -568,21 +619,236 @@ public sealed class UpdateService
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repoSlug}/releases/latest");
-            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.4.1");
+            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.4.2");
             using var resp = await Http.SendAsync(req);
-            if (!resp.IsSuccessStatusCode) return (false, "v3.4.1");
+            if (!resp.IsSuccessStatusCode) return (false, "v3.4.2");
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "v3.4.1" : "v3.4.1";
+            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "v3.4.2" : "v3.4.2";
             return (true, tag);
         }
         catch
         {
-            return (false, "v3.4.1");
+            return (false, "v3.4.2");
         }
     }
 }
 
-public sealed class LyricsService { public string CurrentLine { get; set; } = string.Empty; }
+public sealed record LyricLine(double TimeSec, string Text);
+
+/// <summary>
+/// Automatically fetches real synchronized LRC karaoke lyrics (LRCLIB) for the active
+/// Windows SMTC track (Spotify, Chrome, YouTube, Edge, VLC) with clean title normalization.
+/// </summary>
+public sealed class LyricsService
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly Regex LrcTagRegex = new(@"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]", RegexOptions.Compiled);
+    private static readonly Regex NoiseRegex = new(
+        @"\s*[\(\[](?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|lyrics?|audio|hd|4k|visualizer|live|remastered|feat\.?[^\)\]]*)[\)\]]",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private string _loadedKey = string.Empty;
+    private readonly List<LyricLine> _lines = new();
+
+    public string CurrentLine { get; set; } = string.Empty;
+    public bool IsLoading { get; private set; }
+    public bool HasSyncedLyrics { get; private set; }
+    public string StatusNote { get; private set; } = "Auto Captions ON · Ready";
+    public IReadOnlyList<LyricLine> Lines => _lines;
+
+    public event Action? LyricsUpdated;
+
+    public async Task EnsureLoadedAsync(string rawTitle, string rawArtist, double durationSeconds)
+    {
+        var key = $"{rawTitle?.Trim()}|{rawArtist?.Trim()}";
+        if (string.IsNullOrWhiteSpace(rawTitle) || string.Equals(key, _loadedKey, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _loadedKey = key;
+        IsLoading = true;
+        HasSyncedLyrics = false;
+        _lines.Clear();
+        StatusNote = "Syncing live lyrics...";
+        LyricsUpdated?.Invoke();
+
+        try
+        {
+            var (artist, track) = ParseArtistAndTrack(rawTitle, rawArtist);
+            var query = string.IsNullOrWhiteSpace(artist) ? track : $"{artist} {track}";
+
+            using var req = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"https://lrclib.net/api/search?q={Uri.EscapeDataString(query)}");
+            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.4.2");
+
+            using var resp = await Http.SendAsync(req);
+            if (!string.Equals(_loadedKey, key, StringComparison.OrdinalIgnoreCase)) return;
+
+            if (resp.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    string? bestSynced = null;
+                    string? bestPlain = null;
+                    foreach (var item in doc.RootElement.EnumerateArray())
+                    {
+                        var synced = item.TryGetProperty("syncedLyrics", out var s) && s.ValueKind == JsonValueKind.String
+                            ? s.GetString()
+                            : null;
+                        var plain = item.TryGetProperty("plainLyrics", out var p) && p.ValueKind == JsonValueKind.String
+                            ? p.GetString()
+                            : null;
+
+                        if (!string.IsNullOrWhiteSpace(synced))
+                        {
+                            bestSynced = synced;
+                            break;
+                        }
+                        if (bestPlain is null && !string.IsNullOrWhiteSpace(plain))
+                        {
+                            bestPlain = plain;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(bestSynced))
+                    {
+                        ParseSyncedLrc(bestSynced);
+                        HasSyncedLyrics = _lines.Count > 0;
+                        StatusNote = HasSyncedLyrics ? "Karaoke Sync Active · Auto ON" : "Auto Captions Active";
+                    }
+                    else if (!string.IsNullOrWhiteSpace(bestPlain))
+                    {
+                        DistributePlainLyrics(bestPlain, Math.Max(60, durationSeconds));
+                        HasSyncedLyrics = _lines.Count > 0;
+                        StatusNote = HasSyncedLyrics ? "Timed Lyrics · Auto ON" : "Auto Captions Active";
+                    }
+                    else
+                    {
+                        StatusNote = "Live Captions Active (No LRC found)";
+                    }
+                }
+            }
+            else
+            {
+                StatusNote = "Live Captions Active";
+            }
+        }
+        catch
+        {
+            StatusNote = "Live Captions Active (Offline)";
+        }
+        finally
+        {
+            if (string.Equals(_loadedKey, key, StringComparison.OrdinalIgnoreCase))
+            {
+                IsLoading = false;
+                LyricsUpdated?.Invoke();
+            }
+        }
+    }
+
+    public (string PrevLine, string CurrentLine, string NextLine) GetWindowAt(double positionSec)
+    {
+        if (_lines.Count == 0)
+        {
+            CurrentLine = string.Empty;
+            return (string.Empty, string.Empty, string.Empty);
+        }
+
+        int activeIdx = 0;
+        for (int i = 0; i < _lines.Count; i++)
+        {
+            if (positionSec >= _lines[i].TimeSec)
+            {
+                activeIdx = i;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        string prev = activeIdx > 0 ? _lines[activeIdx - 1].Text : string.Empty;
+        string curr = _lines[activeIdx].Text;
+        string next = activeIdx + 1 < _lines.Count ? _lines[activeIdx + 1].Text : string.Empty;
+        CurrentLine = curr;
+        return (prev, curr, next);
+    }
+
+    private void ParseSyncedLrc(string lrc)
+    {
+        _lines.Clear();
+        foreach (var rawLine in lrc.Split('\n'))
+        {
+            var matches = LrcTagRegex.Matches(rawLine);
+            if (matches.Count == 0) continue;
+            var lyricText = LrcTagRegex.Replace(rawLine, string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(lyricText)) continue;
+
+            foreach (Match m in matches)
+            {
+                int min = int.Parse(m.Groups[1].Value);
+                int sec = int.Parse(m.Groups[2].Value);
+                double frac = 0;
+                if (m.Groups[3].Success)
+                {
+                    var f = m.Groups[3].Value;
+                    frac = double.Parse(f) / Math.Pow(10, f.Length);
+                }
+                _lines.Add(new LyricLine(min * 60 + sec + frac, lyricText));
+            }
+        }
+        _lines.Sort((a, b) => a.TimeSec.CompareTo(b.TimeSec));
+    }
+
+    private void DistributePlainLyrics(string plain, double durationSec)
+    {
+        _lines.Clear();
+        var raw = plain.Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .ToList();
+        if (raw.Count == 0) return;
+
+        double step = Math.Max(2.5, (durationSec * 0.92) / raw.Count);
+        for (int i = 0; i < raw.Count; i++)
+        {
+            _lines.Add(new LyricLine(i * step, raw[i]));
+        }
+    }
+
+    private static (string Artist, string Track) ParseArtistAndTrack(string rawTitle, string rawArtist)
+    {
+        var title = NoiseRegex.Replace(rawTitle ?? string.Empty, string.Empty).Trim();
+        int pipeIdx = title.IndexOf('|');
+        if (pipeIdx > 2) title = title[..pipeIdx].Trim();
+
+        var artist = (rawArtist ?? string.Empty).Trim();
+        if (artist.EndsWith("VEVO", StringComparison.OrdinalIgnoreCase))
+            artist = artist[..^4].Trim();
+        if (artist.EndsWith(" - Topic", StringComparison.OrdinalIgnoreCase))
+            artist = artist[..^8].Trim();
+
+        // YouTube titles often format as "Artist - Song Title"
+        var dashIdx = title.IndexOf(" - ", StringComparison.Ordinal);
+        if (dashIdx > 1 && dashIdx < title.Length - 3)
+        {
+            var left = title[..dashIdx].Trim();
+            var right = title[(dashIdx + 3)..].Trim();
+            if (!string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right))
+            {
+                return (left, right);
+            }
+        }
+
+        if (string.Equals(artist, "Unknown Artist", StringComparison.OrdinalIgnoreCase))
+            artist = string.Empty;
+
+        return (artist, title);
+    }
+}
+
 public sealed class NotificationService
 {
     public List<AlertEntry> History { get; } = new();
@@ -621,9 +887,219 @@ public sealed class GestureTrackingService : IDisposable
     public void Dispose() => IsCameraReleased = true;
 }
 
+/// <summary>
+/// Native Windows Voice Live engine:
+/// - Instant COM SAPI.SpVoice talk-back (zero latency, purges previous utterance)
+/// - WinRT SpeechRecognizer continuous dictation with live captions & echo-loop suppression
+/// </summary>
 public sealed class SpeechAndGeminiService : IDisposable
 {
+    private const int SapiSpeakAsyncPurge = 3; // SVSFlagsAsync (1) | SVSFPurgeBeforeSpeak (2)
+
+    private object? _sapiVoice;
+    private Type? _sapiVoiceType;
+    private SpeechRecognizer? _recognizer;
+    private DateTimeOffset _muteMicUntilUtc = DateTimeOffset.MinValue;
+    private string _lastTranscript = string.Empty;
+    private DateTimeOffset _lastTranscriptAtUtc = DateTimeOffset.MinValue;
+
     public bool IsSessionActive { get; private set; }
-    public void StopForLock() => IsSessionActive = false;
-    public void Dispose() => IsSessionActive = false;
+    public bool IsSpeakingNow => DateTimeOffset.UtcNow < _muteMicUntilUtc;
+
+    public event Action<string>? HypothesisReceived;
+    public event Action<string>? FinalTranscriptReceived;
+    public event Action<bool, string>? ListeningStateChanged;
+
+    public SpeechAndGeminiService()
+    {
+        InitSapi();
+    }
+
+    private void InitSapi()
+    {
+        try
+        {
+            _sapiVoiceType = Type.GetTypeFromProgID("SAPI.SpVoice");
+            if (_sapiVoiceType is not null)
+            {
+                _sapiVoice = Activator.CreateInstance(_sapiVoiceType);
+                if (_sapiVoice is not null)
+                {
+                    _sapiVoiceType.InvokeMember("Rate", BindingFlags.SetProperty, null, _sapiVoice, new object[] { 1 });
+                    _sapiVoiceType.InvokeMember("Volume", BindingFlags.SetProperty, null, _sapiVoice, new object[] { 96 });
+                }
+            }
+        }
+        catch
+        {
+            _sapiVoice = null;
+        }
+    }
+
+    public void Speak(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        // Suppress mic recognition while Jango is speaking so speaker audio cannot loop back into the mic
+        int wordCount = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        double estSeconds = Math.Clamp(wordCount * 0.42 + 0.9, 1.4, 9.0);
+        _muteMicUntilUtc = DateTimeOffset.UtcNow.AddSeconds(estSeconds);
+
+        try
+        {
+            if (_sapiVoice is null) InitSapi();
+            if (_sapiVoice is not null && _sapiVoiceType is not null)
+            {
+                _sapiVoiceType.InvokeMember(
+                    "Speak",
+                    BindingFlags.InvokeMethod,
+                    null,
+                    _sapiVoice,
+                    new object[] { text, SapiSpeakAsyncPurge });
+            }
+        }
+        catch
+        {
+            // Ignore audio device contention errors
+        }
+    }
+
+    public void StopSpeaking()
+    {
+        _muteMicUntilUtc = DateTimeOffset.MinValue;
+        try
+        {
+            if (_sapiVoice is not null && _sapiVoiceType is not null)
+            {
+                _sapiVoiceType.InvokeMember(
+                    "Speak",
+                    BindingFlags.InvokeMethod,
+                    null,
+                    _sapiVoice,
+                    new object[] { string.Empty, SapiSpeakAsyncPurge });
+            }
+        }
+        catch { }
+    }
+
+    public async Task<(bool Started, string Message)> StartListeningAsync()
+    {
+        if (IsSessionActive)
+            return (true, "Voice Live already listening.");
+
+        try
+        {
+            CleanupRecognizer();
+            _recognizer = new SpeechRecognizer();
+            var compile = await _recognizer.CompileConstraintsAsync();
+            if (compile.Status != SpeechRecognitionResultStatus.Success)
+            {
+                CleanupRecognizer();
+                return (false, "Speech grammar compile failed");
+            }
+
+            _recognizer.HypothesisGenerated += OnHypothesisGenerated;
+            _recognizer.ContinuousRecognitionSession.ResultGenerated += OnResultGenerated;
+            _recognizer.ContinuousRecognitionSession.Completed += OnSessionCompleted;
+
+            await _recognizer.ContinuousRecognitionSession.StartAsync();
+            IsSessionActive = true;
+            ListeningStateChanged?.Invoke(true, "Listening...");
+            return (true, "Voice Live active");
+        }
+        catch (Exception ex)
+        {
+            CleanupRecognizer();
+            IsSessionActive = false;
+            ListeningStateChanged?.Invoke(false, "Voice Live");
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task StopListeningAsync()
+    {
+        IsSessionActive = false;
+        try
+        {
+            if (_recognizer is not null)
+            {
+                await _recognizer.ContinuousRecognitionSession.StopAsync();
+            }
+        }
+        catch { }
+        CleanupRecognizer();
+        ListeningStateChanged?.Invoke(false, "Voice Live");
+    }
+
+    private void OnHypothesisGenerated(SpeechRecognizer sender, SpeechRecognitionHypothesisGeneratedEventArgs args)
+    {
+        if (!IsSessionActive || IsSpeakingNow) return;
+        var text = args.Hypothesis?.Text?.Trim();
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            HypothesisReceived?.Invoke(text);
+        }
+    }
+
+    private void OnResultGenerated(SpeechContinuousRecognitionSession sender, SpeechContinuousRecognitionResultGeneratedEventArgs args)
+    {
+        if (!IsSessionActive || IsSpeakingNow) return;
+        if (args.Result is null || args.Result.Confidence == SpeechRecognitionConfidence.Rejected) return;
+
+        var text = args.Result.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        // Deduplicate rapid repeated phrases so "hello" never repeats in a loop
+        var now = DateTimeOffset.UtcNow;
+        if (string.Equals(text, _lastTranscript, StringComparison.OrdinalIgnoreCase) &&
+            (now - _lastTranscriptAtUtc).TotalSeconds < 3.5)
+        {
+            return;
+        }
+
+        _lastTranscript = text;
+        _lastTranscriptAtUtc = now;
+        FinalTranscriptReceived?.Invoke(text);
+    }
+
+    private void OnSessionCompleted(SpeechContinuousRecognitionSession sender, SpeechContinuousRecognitionCompletedEventArgs args)
+    {
+        if (IsSessionActive)
+        {
+            IsSessionActive = false;
+            ListeningStateChanged?.Invoke(false, "Voice Live");
+        }
+    }
+
+    private void CleanupRecognizer()
+    {
+        if (_recognizer is null) return;
+        try
+        {
+            _recognizer.HypothesisGenerated -= OnHypothesisGenerated;
+            _recognizer.ContinuousRecognitionSession.ResultGenerated -= OnResultGenerated;
+            _recognizer.ContinuousRecognitionSession.Completed -= OnSessionCompleted;
+            _recognizer.Dispose();
+        }
+        catch { }
+        _recognizer = null;
+    }
+
+    public void StopForLock()
+    {
+        IsSessionActive = false;
+        StopSpeaking();
+        CleanupRecognizer();
+        ListeningStateChanged?.Invoke(false, "Voice Live");
+    }
+
+    public void Dispose()
+    {
+        StopForLock();
+        if (_sapiVoice is not null)
+        {
+            try { Marshal.FinalReleaseComObject(_sapiVoice); } catch { }
+            _sapiVoice = null;
+        }
+    }
 }

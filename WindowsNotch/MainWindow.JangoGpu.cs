@@ -111,7 +111,7 @@ public partial class MainWindow
         e.Handled = true;
         if (e.ClickCount >= 2)
         {
-            ShowSpeechBubble("Aww, appreciate you! Let's have a great session.", JangoMood.Love, speak: true);
+            ShowSpeechBubble("Aww, appreciate you! Let's have a great session.", JangoMood.Love, speak: true, userInitiated: true);
         }
         else
         {
@@ -121,7 +121,7 @@ public partial class MainWindow
                 "All GPU transforms humming smoothly.",
                 "Need a reminder, music, or a quick break?",
             };
-            ShowSpeechBubble(quips[Random.Shared.Next(quips.Length)], JangoMood.Surprised, speak: true);
+            ShowSpeechBubble(quips[Random.Shared.Next(quips.Length)], JangoMood.Surprised, speak: true, userInitiated: true);
         }
     }
 
@@ -159,24 +159,9 @@ public partial class MainWindow
         }
     }
 
-    private static void SpeakTextAsync(string text)
+    private void SpeakTextAsync(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
-        try
-        {
-            var safe = text.Replace("'", "''").Replace("\r", " ").Replace("\n", " ");
-            var psi = new ProcessStartInfo
-            {
-                FileName = "powershell.exe",
-                Arguments = $"-NoProfile -WindowStyle Hidden -Command \"Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{safe}')\"",
-                CreateNoWindow = true,
-                UseShellExecute = false,
-            };
-            Process.Start(psi);
-        }
-        catch
-        {
-            // Silent fallback if SAPI unavailable
-        }
+        _voiceService.Speak(text);
     }
 }

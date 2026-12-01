@@ -84,6 +84,7 @@ public partial class MainWindow
     // ========================================================================
     private void UpdateMediaUi(MediaSessionSnapshot snap)
     {
+        bool captionsOn = _settingsStore.Current.LiveCaptionsEnabled;
         MediaSourceText.Text = $"{snap.SourceApp} · {(snap.IsPlaying ? "Playing" : snap.HasSession ? "Paused" : "Idle")}";
         MediaTitleText.Text = snap.Title;
         MediaArtistText.Text = snap.Artist;
@@ -96,21 +97,117 @@ public partial class MainWindow
         MediaTimeText.Text = $"{FormatSec(snap.PositionSeconds)} / {FormatSec(snap.DurationSeconds)}";
         MediaPlayBtn.Content = snap.IsPlaying ? "⏸ Pause" : "▶ Play";
 
-        if (snap.IsPlaying && string.IsNullOrEmpty(_pendingPowerAction))
+        if (snap.HasSession && captionsOn)
+        {
+            _ = _lyricsService.EnsureLoadedAsync(snap.Title, snap.Artist, snap.DurationSeconds);
+        }
+
+        var (prevLine, currLine, nextLine) = captionsOn
+            ? _lyricsService.GetWindowAt(snap.PositionSeconds)
+            : (string.Empty, string.Empty, string.Empty);
+
+        MediaLyricsStateText.Text = !captionsOn
+            ? "Captions · OFF"
+            : _lyricsService.IsLoading
+                ? "Syncing lyrics..."
+                : _lyricsService.StatusNote;
+
+        if (!captionsOn)
+        {
+            MediaLyricPrevText.Text = string.Empty;
+            MediaLyricCurrentText.Text = "Live captions & synced lyrics are paused.";
+            MediaLyricNextText.Text = "Click CC Captions to turn automatic sync back ON.";
+            MediaCaptionText.Text = "Live Captions: OFF";
+        }
+        else if (!string.IsNullOrWhiteSpace(currLine))
+        {
+            MediaLyricPrevText.Text = prevLine;
+            MediaLyricCurrentText.Text = currLine;
+            MediaLyricNextText.Text = string.IsNullOrWhiteSpace(nextLine)
+                ? $"♪ {snap.Title} — {snap.Artist}"
+                : nextLine;
+            MediaCaptionText.Text = _voiceService.IsSessionActive && !string.IsNullOrWhiteSpace(_liveVoiceCaption)
+                ? $"🎤 {_liveVoiceCaption}"
+                : $"CC · {currLine}";
+        }
+        else if (snap.HasSession)
+        {
+            MediaLyricPrevText.Text = string.Empty;
+            MediaLyricCurrentText.Text = $"♪ {snap.Title}";
+            MediaLyricNextText.Text = _lyricsService.IsLoading
+                ? "Fetching synchronized karaoke lyrics..."
+                : $"{snap.Artist} · {snap.SourceApp} live audio active";
+            MediaCaptionText.Text = _voiceService.IsSessionActive && !string.IsNullOrWhiteSpace(_liveVoiceCaption)
+                ? $"🎤 {_liveVoiceCaption}"
+                : $"CC · {snap.SourceApp}: {snap.Title}";
+        }
+        else
+        {
+            MediaLyricPrevText.Text = string.Empty;
+            MediaLyricCurrentText.Text = "Start playing a song to sync karaoke lyrics automatically.";
+            MediaLyricNextText.Text = "Live captions stay ON automatically for songs and Voice Live.";
+            MediaCaptionText.Text = _voiceService.IsSessionActive && !string.IsNullOrWhiteSpace(_liveVoiceCaption)
+                ? $"🎤 {_liveVoiceCaption}"
+                : "Live Captions: ON · Listening for lyrics & voice";
+        }
+
+        if (_voiceService.IsSessionActive && string.IsNullOrEmpty(_pendingPowerAction))
+        {
+            PrimaryStatusText.Text = _voiceService.IsSpeakingNow ? "Jango Speaking" : "Voice Live · Listening";
+            SecondaryStatusText.Text = string.IsNullOrWhiteSpace(_liveVoiceCaption)
+                ? "Speak naturally — live captions ON"
+                : _liveVoiceCaption;
+        }
+        else if (snap.IsPlaying && string.IsNullOrEmpty(_pendingPowerAction))
         {
             PrimaryStatusText.Text = snap.Title;
-            SecondaryStatusText.Text = $"{snap.Artist} · {snap.SourceApp}";
-            MediaLyricCurrentText.Text = $"♪ {snap.Title} — {snap.Artist}";
-            MediaLyricNextText.Text = "Synced with live Windows SMTC audio session.";
-            MediaCaptionText.Text = $"Live Caption: {snap.SourceApp} audio active";
+            SecondaryStatusText.Text = captionsOn && !string.IsNullOrWhiteSpace(currLine)
+                ? $"♪ {currLine}"
+                : $"{snap.Artist} · {snap.SourceApp}";
         }
         else if (string.IsNullOrEmpty(_pendingPowerAction))
         {
             PrimaryStatusText.Text = "Windows Notch";
             SecondaryStatusText.Text = string.IsNullOrEmpty(_activityService.ActiveSummary)
-                ? "Click to expand · Drop files to pin"
+                ? "Click to expand · Voice & Auto Captions ON"
                 : _activityService.ActiveSummary;
         }
+    }
+
+    private void UpdateCaptionsButtonUi()
+    {
+        bool on = _settingsStore.Current.LiveCaptionsEnabled;
+        MediaCaptionsBtn.Content = on ? "CC Captions: ON" : "CC Captions: OFF";
+        MediaCaptionsBtn.Style = (Style)Application.Current.Resources[on ? "AccentButtonStyle" : "GlassButtonStyle"];
+        ChkLiveCaptions.IsChecked = on;
+    }
+
+    private void MediaCaptionsToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _settingsStore.Current.LiveCaptionsEnabled = !_settingsStore.Current.LiveCaptionsEnabled;
+        _settingsStore.Save();
+        UpdateCaptionsButtonUi();
+        UpdateMediaUi(_mediaService.Latest);
+        ShowSpeechBubble(
+            _settingsStore.Current.LiveCaptionsEnabled
+                ? "Live captions and synced lyrics are now ON."
+                : "Live captions turned OFF.",
+            JangoMood.Happy,
+            speak: false);
+    }
+
+    private void WinLiveCaptions_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        Win32Native.ToggleWindowsLiveCaptions();
+        ShowSpeechBubble("Toggled Windows Live Captions (Win+Ctrl+L).", JangoMood.Happy, speak: false);
+    }
+
+    private void MediaOpenSearch_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        SelectTab("Search");
     }
 
     private static string FormatSec(double sec)
@@ -137,10 +234,18 @@ public partial class MainWindow
         await _mediaService.NextAsync();
     }
 
+    private DateTimeOffset _lastSeekAtUtc = DateTimeOffset.MinValue;
+
     private void MediaProgressSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressSliderEvents) return;
         MediaTimeText.Text = $"{FormatSec(e.NewValue)} / {FormatSec(MediaProgressSlider.Maximum)}";
+        var now = DateTimeOffset.UtcNow;
+        if ((now - _lastSeekAtUtc).TotalMilliseconds >= 250)
+        {
+            _lastSeekAtUtc = now;
+            _ = _mediaService.SeekAsync(e.NewValue);
+        }
     }
 
     // ========================================================================
@@ -401,6 +506,7 @@ public partial class MainWindow
         ChkStartWithWindows.IsChecked = cfg.StartWithWindows;
         ChkHideFullscreen.IsChecked = cfg.HideInFullscreen;
         ChkHealthyBreaks.IsChecked = cfg.HealthyBreaksEnabled;
+        ChkLiveCaptions.IsChecked = cfg.LiveCaptionsEnabled;
         ChkClapControls.IsChecked = cfg.ClapControlsEnabled;
         ChkHandGestures.IsChecked = cfg.HandGesturesEnabled;
         ChkTtsVoice.IsChecked = cfg.TtsVoiceEnabled;
@@ -417,11 +523,14 @@ public partial class MainWindow
         cfg.StartWithWindows = ChkStartWithWindows.IsChecked == true;
         cfg.HideInFullscreen = ChkHideFullscreen.IsChecked == true;
         cfg.HealthyBreaksEnabled = ChkHealthyBreaks.IsChecked == true;
+        cfg.LiveCaptionsEnabled = ChkLiveCaptions.IsChecked == true;
         cfg.ClapControlsEnabled = ChkClapControls.IsChecked == true;
         cfg.HandGesturesEnabled = ChkHandGestures.IsChecked == true;
         cfg.TtsVoiceEnabled = ChkTtsVoice.IsChecked == true;
         Win32Native.SetStartWithWindows(cfg.StartWithWindows);
         _settingsStore.Save();
+        UpdateCaptionsButtonUi();
+        UpdateMediaUi(_mediaService.Latest);
     }
 
     private void LockPc_Click(object sender, RoutedEventArgs e)
@@ -531,8 +640,8 @@ public partial class MainWindow
         UpdateStatusText.Text = "Checking GitHub releases (SHA-256)...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         UpdateStatusText.Text = ok
-            ? $"Latest GitHub Release: {tag} · Current: v3.4.1 (SHA-256 verified)"
-            : "Offline check skipped · Current: v3.4.1";
+            ? $"Latest GitHub Release: {tag} · Current: v3.4.2 (SHA-256 verified)"
+            : "Offline check skipped · Current: v3.4.2";
         PushDropletAlert("Update Check Complete", UpdateStatusText.Text, "Updater");
     }
 
@@ -547,7 +656,7 @@ public partial class MainWindow
         _chatThreads.Add(t1);
 
         var t2 = new ChatThreadVm { Platform = "Telegram", Contact = "Core Eng" };
-        t2.Messages.Add(("Core Eng", "v3.4.1 transparent overlay build verified cleanly.", "10:15", false));
+        t2.Messages.Add(("Core Eng", "v3.4.2 Voice Live + auto captions build verified cleanly.", "10:15", false));
         _chatThreads.Add(t2);
 
         var t3 = new ChatThreadVm { Platform = "Instagram", Contact = "Sara K." };
@@ -774,7 +883,7 @@ public partial class MainWindow
     private void AlertsTestChat_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        PushDropletAlert("Maya Chen · WhatsApp", "Ready for the Windows Notch v3.4.1 demo!", "WhatsApp");
+        PushDropletAlert("Maya Chen · WhatsApp", "Ready for the Windows Notch v3.4.2 demo!", "WhatsApp");
     }
 
     private void RenderAlertsList()
@@ -932,8 +1041,86 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // BOTTOM JANGO QUICK COMMAND BAR
+    // BOTTOM JANGO VOICE LIVE & QUICK COMMAND BAR
     // ========================================================================
+    private async void VoiceLive_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_voiceService.IsSessionActive)
+        {
+            await _voiceService.StopListeningAsync();
+            _liveVoiceCaption = string.Empty;
+            ShowSpeechBubble("Voice Live paused.", JangoMood.Neutral, speak: false);
+            UpdateMediaUi(_mediaService.Latest);
+            return;
+        }
+
+        VoiceLiveBtn.Content = "🎤 Connecting...";
+        var (started, message) = await _voiceService.StartListeningAsync();
+        if (started)
+        {
+            _liveVoiceCaption = "Listening... say hello, play, pause, or add a task";
+            ShowSpeechBubble("Voice Live is listening! Speak anytime.", JangoMood.Happy, speak: true, userInitiated: true);
+            UpdateMediaUi(_mediaService.Latest);
+        }
+        else
+        {
+            // Seamless fallback to Windows Voice Typing (Win+H) into the Ask Jango input
+            Activate();
+            CommandInputBox.Focus();
+            Win32Native.ToggleWindowsVoiceTyping();
+            ShowSpeechBubble(
+                "Opened Windows Voice Typing (Win+H). Speak and press Enter, or enable Online Speech Recognition in Windows Settings.",
+                JangoMood.Surprised,
+                speak: true,
+                userInitiated: true);
+        }
+    }
+
+    private void OnVoiceHypothesis(string partial)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _liveVoiceCaption = partial;
+            if (_settingsStore.Current.LiveCaptionsEnabled)
+            {
+                MediaCaptionText.Text = $"🎤 {partial}";
+            }
+            if (string.IsNullOrEmpty(_pendingPowerAction))
+            {
+                PrimaryStatusText.Text = "Voice Live · Listening";
+                SecondaryStatusText.Text = partial;
+            }
+        });
+    }
+
+    private void OnVoiceFinalTranscript(string transcript)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _liveVoiceCaption = transcript;
+            if (_settingsStore.Current.LiveCaptionsEnabled)
+            {
+                MediaCaptionText.Text = $"🎤 {transcript}";
+            }
+            ExecuteQuickCommand(transcript);
+        });
+    }
+
+    private void OnVoiceListeningStateChanged(bool active, string label)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            VoiceLiveBtn.Content = active ? "🎤 Listening..." : "🎤 Voice Live";
+            VoiceLiveBtn.Style = (Style)Application.Current.Resources[active ? "AccentButtonStyle" : "GlassButtonStyle"];
+            if (!active)
+            {
+                _liveVoiceCaption = string.Empty;
+                UpdateMediaUi(_mediaService.Latest);
+            }
+        });
+    }
+
     private void MoodCycle_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
@@ -965,20 +1152,57 @@ public partial class MainWindow
         CommandInputBox.Clear();
         var lower = text.ToLowerInvariant();
 
-        if (lower.StartsWith("add ") || lower.StartsWith("remind "))
+        if (lower is "hello" or "hi" or "hey" || lower.StartsWith("hello ") || lower.StartsWith("hi ") || lower.StartsWith("hey jango"))
+        {
+            ShowSpeechBubble("Hey! I'm Jango, live and listening. Ask me to control music, set reminders, or toggle captions.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("how are you"))
+        {
+            ShowSpeechBubble("Doing great! Smooth 60 FPS GPU transforms and ready to help.", JangoMood.Love, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("what time") || lower == "time")
+        {
+            ShowSpeechBubble($"It is currently {DateTime.Now:h:mm tt}.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("battery"))
+        {
+            var (pct, charging, _) = _batteryService.Read();
+            ShowSpeechBubble($"Battery is at {pct}% and {(charging ? "charging" : "running on battery")}.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("caption") || lower.Contains("lyrics"))
+        {
+            bool enable = !lower.Contains("off") && !lower.Contains("disable") && !lower.Contains("stop");
+            _settingsStore.Current.LiveCaptionsEnabled = enable;
+            _settingsStore.Save();
+            UpdateCaptionsButtonUi();
+            UpdateMediaUi(_mediaService.Latest);
+            ShowSpeechBubble(enable ? "Live captions and synced lyrics are ON." : "Live captions turned OFF.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("mute") || lower.Contains("unmute"))
+        {
+            Win32Native.SendVirtualKey(Win32Native.VkVolumeMute);
+            ShowSpeechBubble("Toggled system audio mute.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.StartsWith("add ") || lower.StartsWith("remind "))
         {
             AddTodoFromText(text.Substring(text.IndexOf(' ') + 1), null);
             SelectTab("Todo");
+            ShowSpeechBubble("Saved your reminder to the To-do tab.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("previous") || lower.Contains("prev"))
+        {
+            await _mediaService.PreviousAsync();
+            ShowSpeechBubble("Playing previous track.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("play") || lower.Contains("pause"))
         {
             await _mediaService.TogglePlayPauseAsync();
-            ShowSpeechBubble("Toggled media playback.", JangoMood.Happy, speak: true);
+            ShowSpeechBubble("Toggled media playback.", JangoMood.Happy, speak: true, userInitiated: true);
         }
-        else if (lower.Contains("next"))
+        else if (lower.Contains("next") || lower.Contains("skip"))
         {
             await _mediaService.NextAsync();
-            ShowSpeechBubble("Skipped to next track.", JangoMood.Happy, speak: true);
+            ShowSpeechBubble("Skipped to next track.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("lock"))
         {
@@ -997,10 +1221,11 @@ public partial class MainWindow
             SelectTab("Search");
             SearchQueryInput.Text = text[7..].Trim();
             RunMusicSearch();
+            ShowSpeechBubble($"Searching YouTube for {SearchQueryInput.Text}.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else
         {
-            ShowSpeechBubble($"Heard \"{text}\". Try 'add call mom at 5pm', 'play', 'search lofi', 'break', 'privacy', or 'lock'.", JangoMood.Happy, speak: true);
+            ShowSpeechBubble($"Heard \"{text}\". Try 'hello', 'play', 'next', 'captions on', 'add call mom at 5pm', 'search lofi', or 'break'.", JangoMood.Happy, speak: true, userInitiated: true);
         }
     }
 

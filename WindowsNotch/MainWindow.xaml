@@ -203,20 +203,38 @@
                   <Slider x:Name="MediaProgressSlider" Minimum="0" Maximum="180" Value="0" Margin="0,14,0,4" ValueChanged="MediaProgressSlider_ValueChanged"/>
                   <TextBlock x:Name="MediaTimeText" Text="0:00 / 3:00" Foreground="{StaticResource MutedInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
 
-                  <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                  <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                     <Button x:Name="MediaPrevBtn" Content="⏮ Prev" Click="MediaPrev_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0"/>
                     <Button x:Name="MediaPlayBtn" Content="⏯ Play / Pause" Click="MediaPlayPause_Click" Style="{StaticResource AccentButtonStyle}" Margin="0,0,6,0"/>
                     <Button x:Name="MediaNextBtn" Content="Next ⏭" Click="MediaNext_Click" Style="{StaticResource GlassButtonStyle}"/>
                   </StackPanel>
+
+                  <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                    <Button x:Name="MediaCaptionsBtn" Content="CC Captions: ON" Click="MediaCaptionsToggle_Click" Style="{StaticResource AccentButtonStyle}" Padding="9,4" Margin="0,0,6,0" ToolTip="Toggle automatic live captions &amp; synced lyrics"/>
+                    <Button x:Name="WinCaptionsBtn" Content="Win Live Captions" Click="WinLiveCaptions_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" Margin="0,0,6,0" ToolTip="Toggle Windows 11 system-wide Live Captions (Win+Ctrl+L)"/>
+                    <Button x:Name="MediaSearchBtn" Content="YouTube" Click="MediaOpenSearch_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4"/>
+                  </StackPanel>
                 </StackPanel>
 
                 <Border Grid.Column="2" Background="#0DFFFFFF" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="12" Padding="12">
-                  <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="LIVE LYRICS &amp; CAPTIONS" Foreground="{StaticResource MutedInkBrush}" FontSize="10" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="MediaLyricCurrentText" Text="Start playing a song to sync lyrics &amp; equalizer." Foreground="{StaticResource PrimaryInkBrush}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,6"/>
-                    <TextBlock x:Name="MediaLyricNextText" Text="Use the Search tab to discover songs on YouTube." Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" TextWrapping="Wrap"/>
-                    <TextBlock x:Name="MediaCaptionText" Text="Captions: Ready" Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" Margin="0,12,0,0" TextTrimming="CharacterEllipsis"/>
-                  </StackPanel>
+                  <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                      <TextBlock x:Name="MediaLyricsStateText" DockPanel.Dock="Right" Text="Auto Sync · ON" Foreground="{StaticResource AccentCyanBrush}" FontSize="10" FontWeight="SemiBold"/>
+                      <TextBlock Text="SYNCHRONIZED LYRICS" Foreground="{StaticResource MutedInkBrush}" FontSize="10" FontWeight="SemiBold"/>
+                    </DockPanel>
+
+                    <Border DockPanel.Dock="Bottom" BorderBrush="#18FFFFFF" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,8,0,0">
+                      <TextBlock x:Name="MediaCaptionText" Text="Live Captions: ON · Listening for lyrics &amp; voice" Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                    </Border>
+
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock x:Name="MediaLyricPrevText" Text="" Foreground="#7794A3B8" FontSize="11" TextWrapping="Wrap" Margin="4,0,4,5"/>
+                      <Border Background="#2238BDF8" BorderBrush="#3338BDF8" BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,6">
+                        <TextBlock x:Name="MediaLyricCurrentText" Text="Start playing a song to sync karaoke lyrics automatically." Foreground="{StaticResource PrimaryInkBrush}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                      </Border>
+                      <TextBlock x:Name="MediaLyricNextText" Text="Live captions stay ON automatically for songs and Voice Live." Foreground="{StaticResource MutedInkBrush}" FontSize="11" TextWrapping="Wrap" Margin="4,0,4,0"/>
+                    </StackPanel>
+                  </DockPanel>
                 </Border>
               </Grid>
 
@@ -284,6 +302,7 @@
                       <CheckBox x:Name="ChkStartWithWindows" Content="Start with Windows" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
                       <CheckBox x:Name="ChkHideFullscreen" Content="Hide in Fullscreen Apps" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
                       <CheckBox x:Name="ChkHealthyBreaks" Content="Healthy Break Reminders" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
+                      <CheckBox x:Name="ChkLiveCaptions" Content="Live Captions &amp; Synced Lyrics (Auto ON)" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1">
                       <CheckBox x:Name="ChkClapControls" Content="Clap Controls (2=Lock, 3=Restart)" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
@@ -304,7 +323,7 @@
                       <Button x:Name="TestClap2Btn" Content="Test 2-Clap" Click="TestDoubleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,6,0"/>
                       <Button x:Name="TestClap3Btn" Content="Test 3-Clap" Click="TestTripleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3"/>
                     </StackPanel>
-                    <TextBlock x:Name="UpdateStatusText" Text="Windows Notch v3.4.1 · GPU Jango 1.20.1 · SHA-256 ready" Foreground="{StaticResource MutedInkBrush}" FontSize="11" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="UpdateStatusText" Text="Windows Notch v3.4.2 · GPU Jango 1.20.1 · Voice &amp; Auto Captions" Foreground="{StaticResource MutedInkBrush}" FontSize="11" VerticalAlignment="Center"/>
                   </DockPanel>
                 </StackPanel>
               </ScrollViewer>
@@ -428,11 +447,12 @@
             </Grid>
           </Border>
 
-          <!-- BOTTOM JANGO QUICK COMMAND BAR -->
+          <!-- BOTTOM JANGO VOICE & QUICK COMMAND BAR -->
           <DockPanel Grid.Row="2" Margin="0,10,0,0">
+            <Button x:Name="VoiceLiveBtn" DockPanel.Dock="Left" Content="🎤 Voice Live" Click="VoiceLive_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Speak live to Jango (WinRT Speech + SAPI Talk-Back)"/>
             <Button x:Name="MoodCycleBtn" DockPanel.Dock="Left" Content="Mood" Click="MoodCycle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Cycle Jango mood"/>
             <Button x:Name="CommandAskBtn" DockPanel.Dock="Right" Content="Ask Jango" Click="CommandAsk_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
-            <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" ToolTip='Try "add call mom at 5pm", "play", "lock", "break", "privacy"'/>
+            <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" ToolTip='Try "hello", "add call mom at 5pm", "play", "captions", "break", "lock"'/>
           </DockPanel>
         </Grid>
       </Grid>

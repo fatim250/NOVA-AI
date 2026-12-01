@@ -13,9 +13,9 @@ jobs:
   build-win-x64:
     runs-on: windows-latest
     env:
-      RELEASE_VERSION: 3.4.1
-      RELEASE_TAG: v3.4.1
-      RELEASE_NAME: WindowsNotch-v3.4.1-win-x64
+      RELEASE_VERSION: 3.4.2
+      RELEASE_TAG: v3.4.2
+      RELEASE_NAME: WindowsNotch-v3.4.2-win-x64
 
     steps:
       - name: Checkout repository
@@ -39,7 +39,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Publish Single-File Self-Contained WindowsNotch.exe (v3.4.1)
+      - name: Publish Single-File Self-Contained WindowsNotch.exe (v3.4.2)
         shell: pwsh
         run: |
           dotnet publish WindowsNotch\WindowsNotch.csproj `
@@ -53,7 +53,7 @@ jobs:
             -p:DebugSymbols=false `
             -o publish_windows_notch
 
-      - name: Assemble Clean WindowsNotch-v3.4.1-win-x64 Package & SHA-256
+      - name: Assemble Clean WindowsNotch-v3.4.2-win-x64 Package & SHA-256
         shell: pwsh
         run: |
           $root = "$env:RELEASE_NAME"
@@ -90,15 +90,15 @@ jobs:
           "$hash  $root.zip" | Out-File -FilePath "$root.zip.sha256" -Encoding ascii
           Write-Host "SHA-256 ($root.zip): $hash"
 
-      - name: Upload WindowsNotch-v3.4.1-win-x64 Artifact
+      - name: Upload WindowsNotch-v3.4.2-win-x64 Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WindowsNotch-v3.4.1-win-x64
+          name: WindowsNotch-v3.4.2-win-x64
           path: |
-            WindowsNotch-v3.4.1-win-x64.zip
-            WindowsNotch-v3.4.1-win-x64.zip.sha256
+            WindowsNotch-v3.4.2-win-x64.zip
+            WindowsNotch-v3.4.2-win-x64.zip.sha256
 
-      - name: Publish GitHub Release (v3.4.1)
+      - name: Publish GitHub Release (v3.4.2)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,17 +111,17 @@ jobs:
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
-            if (Test-Path "RELEASE_NOTES_v3.4.1.md") {
-              gh release edit $tag --notes-file "RELEASE_NOTES_v3.4.1.md"
+            if (Test-Path "RELEASE_NOTES_v3.4.2.md") {
+              gh release edit $tag --notes-file "RELEASE_NOTES_v3.4.2.md"
             }
           } else {
-            if (Test-Path "RELEASE_NOTES_v3.4.1.md") {
+            if (Test-Path "RELEASE_NOTES_v3.4.2.md") {
               gh release create $tag @assets `
-                --title "Windows Notch v3.4.1 (Windows x64)" `
-                --notes-file "RELEASE_NOTES_v3.4.1.md"
+                --title "Windows Notch v3.4.2 (Windows x64)" `
+                --notes-file "RELEASE_NOTES_v3.4.2.md"
             } else {
               gh release create $tag @assets `
-                --title "Windows Notch v3.4.1 (Windows x64)" `
+                --title "Windows Notch v3.4.2 (Windows x64)" `
                 --notes "Portable Windows 10 & 11 x64 release of Windows Notch (true transparent floating pill fix). Extract and double-click WindowsNotch.exe."
             }
           }
