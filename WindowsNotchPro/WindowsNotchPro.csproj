@@ -14,10 +14,10 @@
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>NOVA</AssemblyName>
     <RootNamespace>WindowsNotchPro</RootNamespace>
-    <Version>3.2.0</Version>
-    <AssemblyVersion>3.2.0.0</AssemblyVersion>
-    <FileVersion>3.2.0.0</FileVersion>
-    <InformationalVersion>3.2.0</InformationalVersion>
+    <Version>3.3.0</Version>
+    <AssemblyVersion>3.3.0.0</AssemblyVersion>
+    <FileVersion>3.3.0.0</FileVersion>
+    <InformationalVersion>3.3.0</InformationalVersion>
     <Company>NOVA Systems</Company>
     <Product>NOVA</Product>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>

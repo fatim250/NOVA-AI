@@ -289,29 +289,30 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.2.0 release metadata: versions, icon.ico, XAML resource parity, and unique C# types", () => {
+test("v3.3.0 release metadata: versions, icon.ico, XAML resource parity, and unique C# types", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotchPro");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.2.0");
+  assert.equal(pkg.version, "3.3.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotchPro.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.2.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.2.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.2.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.3.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.3.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.3.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.2.0.0"'));
+  assert.ok(manifest.includes('version="3.3.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("NOVA-v3.2.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.2.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.2.0.md"));
+  assert.ok(workflow.includes("NOVA-v3.3.0-win-x64"));
+  assert.ok(workflow.includes("WindowsNotch-v1.20.1-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.3.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.3.0.md"));
 
   const buildBat = fs.readFileSync(path.join(winRoot, "build.bat"), "utf8");
-  assert.ok(buildBat.includes('set "VERSION=3.2.0"'));
+  assert.ok(buildBat.includes('set "VERSION=3.3.0"'));
 
   const icoPath = path.join(winRoot, "icon.ico");
   assert.equal(fs.existsSync(icoPath), true, "WindowsNotchPro/icon.ico must exist");
@@ -341,9 +342,9 @@ test("v3.2.0 release metadata: versions, icon.ico, XAML resource parity, and uni
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.2.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.3.0.md")),
     true,
-    "RELEASE_NOTES_v3.2.0.md must exist at repository root"
+    "RELEASE_NOTES_v3.3.0.md must exist at repository root"
   );
 });
 
@@ -428,6 +429,23 @@ test("WindowsNotch Release 1.20.1: native WPF project, MIT LICENSE, and document
   const appCs = fs.readFileSync(path.join(wpfRoot, "App.xaml.cs"), "utf8");
   assert.ok(appCs.includes("RenderOptions.ProcessRenderMode = RenderMode.Default"));
   assert.ok(appCs.includes("SingleInstanceMutexName"));
+
+  const mainCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml.cs"), "utf8");
+  assert.ok(mainCs.includes("InitializeComponent()"));
+  for (const handler of [
+    "NotchShell_MouseEnter",
+    "NotchShell_MouseLeave",
+    "NotchShell_MouseLeftButtonUp",
+    "JangoHost_MouseLeftButtonDown",
+    "TabButton_Click",
+  ]) {
+    assert.ok(mainCs.includes(handler), `Missing XAML event handler in MainWindow.xaml.cs: ${handler}`);
+  }
+
+  const jangoCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.JangoGpu.cs"), "utf8");
+  assert.ok(jangoCs.includes("using WindowsNotch.Services;"));
+  const voiceCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.VoiceAndActions.cs"), "utf8");
+  assert.ok(voiceCs.includes("using WindowsNotch.Services;"));
 
   const appXaml = fs.readFileSync(path.join(wpfRoot, "App.xaml"), "utf8");
   const mainXaml = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml"), "utf8");

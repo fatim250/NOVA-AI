@@ -1,6 +1,7 @@
 using System;
-using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -14,13 +15,14 @@ public enum NotchViewState { Droplet, Collapsed, Peek, Expanded, Hidden }
 
 public partial class MainWindow : Window
 {
-    private const double CollapsedWidth = 340;
+    private const double CollapsedWidth = 396;
     private const double CollapsedHeight = 46;
-    private const double PeekWidth = 440;
-    private const double PeekHeight = 64;
-    private const double ExpandedWidth = 760;
-    private const double ExpandedHeight = 390;
+    private const double PeekWidth = 480;
+    private const double PeekHeight = 56;
+    private const double ExpandedWidth = 700;
+    private const double ExpandedHeight = 360;
 
+    private readonly string[] _startupArgs;
     private readonly SettingsStore _settingsStore = new();
     private readonly MediaService _mediaService = new();
     private readonly LyricsService _lyricsService = new();
@@ -44,19 +46,14 @@ public partial class MainWindow : Window
     private bool _isFullscreenAppActive;
     private IntPtr _hwnd;
 
-    public MainWindow()
+    public MainWindow(string[]? startupArgs = null)
     {
+        _startupArgs = startupArgs ?? Environment.GetCommandLineArgs();
+
         // Release 1.20.1: Enforce hardware GPU rendering with automatic fallback
         RenderOptions.ProcessRenderMode = RenderMode.Default;
 
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
-        Topmost = true;
-        ShowInTaskbar = false;
-        ResizeMode = ResizeMode.NoResize;
-        Width = 48;
-        Height = 48;
+        InitializeComponent();
 
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -74,19 +71,20 @@ public partial class MainWindow : Window
 
         SystemEvents.SessionSwitch += OnSessionSwitch;
 
+        AnchorTopCenter(Width);
         InitializeGpuJango();
         StartDropletIntroMorph();
+        UpdateCompactTelemetry();
 
         _systemTick.Interval = TimeSpan.FromSeconds(1);
         _systemTick.Tick += OnSystemTick;
         _systemTick.Start();
 
-        var args = Environment.GetCommandLineArgs();
-        if (Array.Exists(args, a => string.Equals(a, "--design-qa", StringComparison.OrdinalIgnoreCase)))
+        if (Array.Exists(_startupArgs, a => string.Equals(a, "--design-qa", StringComparison.OrdinalIgnoreCase)))
         {
-            RunDesignQaScreenshotSuite(args);
+            RunDesignQaScreenshotSuite(_startupArgs);
         }
-        else if (Array.Exists(args, a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase)))
+        else if (Array.Exists(_startupArgs, a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase)))
         {
             RunSmokeTestsAndExit();
         }
@@ -94,8 +92,14 @@ public partial class MainWindow : Window
 
     private void StartDropletIntroMorph()
     {
-        AnchorTopCenter(48);
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(320);
+
+        NotchScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
+        NotchScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
+        NotchTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, dur) { EasingFunction = ease });
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(340) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
@@ -123,26 +127,97 @@ public partial class MainWindow : Window
             _ => (CollapsedWidth, CollapsedHeight),
         };
 
+        ExpandedPanel.Visibility = next == NotchViewState.Expanded
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         var dur = TimeSpan.FromMilliseconds(220);
-        var area = SystemParameters.WorkArea;
-        var left = area.Left + (area.Width - w) / 2.0;
 
-        BeginAnimation(WidthProperty, new DoubleAnimation(w, dur) { EasingFunction = ease });
-        BeginAnimation(HeightProperty, new DoubleAnimation(h, dur) { EasingFunction = ease });
-        BeginAnimation(LeftProperty, new DoubleAnimation(left, dur) { EasingFunction = ease });
+        NotchShell.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(w, dur) { EasingFunction = ease });
+        NotchShell.BeginAnimation(FrameworkElement.HeightProperty, new DoubleAnimation(h, dur) { EasingFunction = ease });
     }
 
     private void AnchorTopCenter(double width)
     {
         var area = SystemParameters.WorkArea;
         Left = area.Left + (area.Width - width) / 2.0;
-        Top = area.Top + 8;
+        Top = area.Top + 6;
+    }
+
+    private void UpdateCompactTelemetry()
+    {
+        ClockText.Text = DateTime.Now.ToString("HH:mm");
+        BatteryText.Text = $"{_batteryService.Percent}%";
+    }
+
+    private void NotchShell_MouseEnter(object sender, MouseEventArgs e)
+    {
+        if (_state == NotchViewState.Collapsed)
+        {
+            TransitionTo(NotchViewState.Peek);
+        }
+    }
+
+    private void NotchShell_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_state == NotchViewState.Peek)
+        {
+            TransitionTo(NotchViewState.Collapsed);
+        }
+    }
+
+    private void NotchShell_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_state == NotchViewState.Expanded)
+        {
+            TransitionTo(NotchViewState.Collapsed);
+        }
+        else
+        {
+            TransitionTo(NotchViewState.Expanded);
+        }
+    }
+
+    private void JangoHost_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (e.ClickCount >= 2)
+        {
+            SetJangoMood(JangoMood.Love);
+            SecondaryStatusText.Text = "Jango · Appreciate you!";
+        }
+        else
+        {
+            SetJangoMood(JangoMood.Surprised);
+            SecondaryStatusText.Text = "Jango · Hey! Need a hand?";
+        }
+    }
+
+    private void TabButton_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button btn) return;
+        var tag = btn.Tag?.ToString() ?? "Media";
+        ActiveTabSummaryText.Text = tag switch
+        {
+            "Apps" => "Apps · Open Windows list with instant switch, focus, and hover-to-close controls.",
+            "Shelf" => "Shelf · Persistent drag-and-drop file, folder, and snippet tray under %APPDATA%\\WindowsNotch.",
+            "Control" => "Control · Lock, Sleep, Restart/Shutdown countdowns, local Camera Gestures, Clap Controls, Breaks & SHA-256 Updates.",
+            "Chats" => "Chats · Grouped WhatsApp, Instagram, Telegram, and Messenger threads with quick reply.",
+            "Search" => "Search · Live YouTube search suggestions, in-notch playback, and Up-Next queue.",
+            "Activity" => "Activity · Tracks Claude Code, Terminal, ChatGPT, Claude, and VS Code with live elapsed timers.",
+            "Alerts" => "Alerts · Liquid droplet notification banners with stack view, Snooze, Done, and quick reply.",
+            "Todo" => "To-do · Natural-language reminder parser (e.g. 'call mom at 5pm') saved locally.",
+            _ => "Media · Synchronized karaoke lyrics, YouTube search playback, and live system captions.",
+        };
     }
 
     private void OnSystemTick(object? sender, EventArgs e)
     {
         if (_isSystemLocked) return;
+
+        UpdateCompactTelemetry();
 
         bool fs = Win32Native.IsForegroundWindowFullscreen(_hwnd);
         if (fs != _isFullscreenAppActive)
