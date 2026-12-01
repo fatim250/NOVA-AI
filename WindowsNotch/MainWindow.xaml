@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Windows Notch"
-        Width="720"
-        Height="560"
+        Width="780"
+        Height="580"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -12,101 +12,131 @@
         ResizeMode="NoResize"
         AllowDrop="True">
 
-  <Grid x:Name="RootGrid" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
-    <!-- Smoked-glass Dynamic Island Shell -->
+  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
+    <!-- ================================================================ -->
+    <!-- SMOKED-GLASS DYNAMIC ISLAND SHELL                                -->
+    <!-- ================================================================ -->
     <Border x:Name="NotchShell"
-            Width="396"
-            Height="46"
-            CornerRadius="23"
+            Width="436"
+            Height="48"
+            CornerRadius="24"
             Background="{StaticResource SmokedGlassBrush}"
             BorderBrush="{StaticResource GlassBorderBrush}"
             BorderThickness="1"
+            AllowDrop="True"
             RenderTransformOrigin="0.5,0.0"
+            DragOver="NotchShell_DragOver"
+            Drop="NotchShell_Drop"
             MouseEnter="NotchShell_MouseEnter"
             MouseLeave="NotchShell_MouseLeave"
             MouseLeftButtonUp="NotchShell_MouseLeftButtonUp">
       <Border.Effect>
-        <DropShadowEffect BlurRadius="28" ShadowDepth="8" Opacity="0.55" Color="#000000"/>
+        <DropShadowEffect BlurRadius="30" ShadowDepth="10" Opacity="0.62" Color="#000000"/>
       </Border.Effect>
       <Border.RenderTransform>
         <TransformGroup>
-          <ScaleTransform x:Name="NotchScale" ScaleX="0.22" ScaleY="0.22"/>
-          <TranslateTransform x:Name="NotchTranslate" X="0" Y="-14"/>
+          <ScaleTransform x:Name="NotchScale" ScaleX="0.18" ScaleY="0.22"/>
+          <TranslateTransform x:Name="NotchTranslate" X="0" Y="-16"/>
         </TransformGroup>
       </Border.RenderTransform>
 
       <Grid Margin="14,6">
         <Grid.RowDefinitions>
-          <RowDefinition Height="34"/>
+          <RowDefinition Height="36"/>
           <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Compact Pill Bar -->
+        <!-- COMPACT PILL HEADER ROW -->
         <Grid Grid.Row="0" VerticalAlignment="Center">
           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
 
-          <!-- GPU-Accelerated 3D Jango Companion (Release 1.20.1 BitmapCache) -->
+          <!-- GPU-Accelerated 3D Jango Companion (BitmapCache + CompositionTarget) -->
           <Canvas x:Name="JangoHost"
                   Grid.Column="0"
-                  Width="30"
-                  Height="30"
+                  Width="32"
+                  Height="32"
                   Margin="0,0,10,0"
                   Cursor="Hand"
+                  ToolTip="Click to poke Jango · Double-click for love"
                   MouseLeftButtonDown="JangoHost_MouseLeftButtonDown">
             <Canvas.CacheMode>
               <BitmapCache EnableClearType="False" RenderAtScale="2"/>
             </Canvas.CacheMode>
             <Canvas.RenderTransform>
               <TransformGroup>
-                <ScaleTransform x:Name="JangoBodyScale" ScaleX="1" ScaleY="1" CenterX="15" CenterY="15"/>
+                <ScaleTransform x:Name="JangoBodyScale" ScaleX="1" ScaleY="1" CenterX="16" CenterY="16"/>
                 <TranslateTransform x:Name="JangoBodyOffset" X="0" Y="0"/>
               </TransformGroup>
             </Canvas.RenderTransform>
-            <Ellipse Width="28" Height="28" Canvas.Left="1" Canvas.Top="1">
+            <!-- 3D Glossy Sphere -->
+            <Ellipse x:Name="JangoSphere" Width="30" Height="30" Canvas.Left="1" Canvas.Top="1">
               <Ellipse.Fill>
-                <RadialGradientBrush GradientOrigin="0.34,0.28" Center="0.45,0.45" RadiusX="0.65" RadiusY="0.65">
-                  <GradientStop Color="#67E8F9" Offset="0.0"/>
-                  <GradientStop Color="#0284C7" Offset="0.55"/>
+                <RadialGradientBrush GradientOrigin="0.32,0.26" Center="0.46,0.46" RadiusX="0.68" RadiusY="0.68">
+                  <GradientStop Color="#7DD3FC" Offset="0.0"/>
+                  <GradientStop Color="#0284C7" Offset="0.48"/>
                   <GradientStop Color="#0F172A" Offset="1.0"/>
                 </RadialGradientBrush>
               </Ellipse.Fill>
             </Ellipse>
-            <Canvas x:Name="JangoEyes" Canvas.Left="7" Canvas.Top="10">
-              <Canvas.RenderTransform>
-                <TranslateTransform x:Name="JangoIrisOffset" X="0" Y="0"/>
-              </Canvas.RenderTransform>
-              <Ellipse Width="5" Height="6" Canvas.Left="0" Canvas.Top="0" Fill="#F8FAFC"/>
-              <Ellipse Width="5" Height="6" Canvas.Left="9" Canvas.Top="0" Fill="#F8FAFC"/>
-              <Ellipse Width="2.5" Height="2.5" Canvas.Left="1.5" Canvas.Top="2" Fill="#090D16"/>
-              <Ellipse Width="2.5" Height="2.5" Canvas.Left="10.5" Canvas.Top="2" Fill="#090D16"/>
+            <!-- Specular Highlight -->
+            <Ellipse Width="10" Height="5" Canvas.Left="6" Canvas.Top="4" Fill="#66FFFFFF"/>
+            <!-- Eyebrows -->
+            <Line x:Name="JangoLeftBrow" X1="7" Y1="9" X2="13" Y2="9" Stroke="#E0F2FE" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            <Line x:Name="JangoRightBrow" X1="19" Y1="9" X2="25" Y2="9" Stroke="#E0F2FE" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            <!-- Moving Eyes & Irises -->
+            <Canvas x:Name="JangoEyes" Canvas.Left="7" Canvas.Top="11">
+              <Ellipse Width="6" Height="7" Canvas.Left="0" Canvas.Top="0" Fill="#F8FAFC"/>
+              <Ellipse Width="6" Height="7" Canvas.Left="12" Canvas.Top="0" Fill="#F8FAFC"/>
+              <Canvas>
+                <Canvas.RenderTransform>
+                  <TranslateTransform x:Name="JangoIrisOffset" X="0" Y="0"/>
+                </Canvas.RenderTransform>
+                <Ellipse Width="3" Height="3.5" Canvas.Left="1.5" Canvas.Top="2" Fill="#090D16"/>
+                <Ellipse Width="3" Height="3.5" Canvas.Left="13.5" Canvas.Top="2" Fill="#090D16"/>
+                <Ellipse Width="1.2" Height="1.2" Canvas.Left="2.6" Canvas.Top="2.2" Fill="#FFFFFF"/>
+                <Ellipse Width="1.2" Height="1.2" Canvas.Left="14.6" Canvas.Top="2.2" Fill="#FFFFFF"/>
+              </Canvas>
+              <!-- Blinking Eyelids -->
+              <Rectangle x:Name="JangoLeftLid" Width="6.4" Height="0" Canvas.Left="-0.2" Canvas.Top="0" Fill="#0B3B60"/>
+              <Rectangle x:Name="JangoRightLid" Width="6.4" Height="0" Canvas.Left="11.8" Canvas.Top="0" Fill="#0B3B60"/>
             </Canvas>
+            <!-- Expressive Mouth -->
+            <Path x:Name="JangoMouth" Data="M 12,22 Q 16,25 20,22" Stroke="#E0F2FE" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
           </Canvas>
 
-          <!-- Center Live Summary (Media / Activity / Lyrics) -->
-          <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,8,0">
+          <!-- Live Equalizer Bars (visible while audio plays) -->
+          <StackPanel x:Name="MediaEqPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed">
+            <Border x:Name="EqBar1" Width="3" Height="8" CornerRadius="1.5" Background="{StaticResource AccentCyanBrush}" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
+            <Border x:Name="EqBar2" Width="3" Height="13" CornerRadius="1.5" Background="#7DD3FC" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
+            <Border x:Name="EqBar3" Width="3" Height="10" CornerRadius="1.5" Background="{StaticResource AccentCyanBrush}" VerticalAlignment="Bottom"/>
+          </StackPanel>
+
+          <!-- Center Dynamic Headline -->
+          <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
             <TextBlock x:Name="PrimaryStatusText"
-                       Text="Windows Notch · Ready"
+                       Text="Windows Notch"
                        Foreground="{StaticResource PrimaryInkBrush}"
                        FontFamily="Segoe UI Variable Text, Segoe UI"
                        FontSize="12.5"
                        FontWeight="SemiBold"
                        TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="SecondaryStatusText"
-                       Text="Jango GPU · Release 1.20.1"
+                       Text="Click to expand · Drop files to pin"
                        Foreground="{StaticResource MutedInkBrush}"
                        FontFamily="Segoe UI Variable Text, Segoe UI"
                        FontSize="10.5"
                        TextTrimming="CharacterEllipsis"/>
           </StackPanel>
 
-          <!-- Right Compact Clock & Battery -->
-          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <!-- Right Compact Battery, Clock & Collapse -->
+          <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
             <TextBlock x:Name="BatteryText"
-                       Text="84%"
+                       Text="100%"
                        Foreground="{StaticResource AccentEmeraldBrush}"
                        FontFamily="Cascadia Mono, Consolas"
                        FontSize="11.5"
@@ -119,37 +149,340 @@
                        FontSize="12.5"
                        FontWeight="SemiBold"
                        VerticalAlignment="Center"/>
+            <Button x:Name="CollapseBtn"
+                    Content="▲"
+                    Visibility="Collapsed"
+                    Click="CollapseBtn_Click"
+                    Style="{StaticResource GlassButtonStyle}"
+                    Padding="7,2"
+                    Margin="10,0,0,0"
+                    FontSize="9.5"
+                    ToolTip="Collapse Notch"/>
           </StackPanel>
         </Grid>
 
-        <!-- Expanded 9-Tab Control Panel -->
-        <Grid x:Name="ExpandedPanel" Grid.Row="1" Visibility="Collapsed" Margin="0,12,0,4">
+        <!-- ============================================================ -->
+        <!-- EXPANDED 9-TAB SMOKED-GLASS CONTROL PANEL                    -->
+        <!-- ============================================================ -->
+        <Grid x:Name="ExpandedPanel" Grid.Row="1" Visibility="Collapsed" Margin="0,10,0,4">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
 
-          <UniformGrid Grid.Row="0" Columns="9" Margin="0,0,0,10">
-            <Button Content="Media" Tag="Media" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#1AFFFFFF" Foreground="#F4F6FA" BorderThickness="0"/>
-            <Button Content="Apps" Tag="Apps" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#12FFFFFF" Foreground="#CBD5E1" BorderThickness="0"/>
-            <Button Content="Shelf" Tag="Shelf" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#12FFFFFF" Foreground="#CBD5E1" BorderThickness="0"/>
-            <Button Content="Control" Tag="Control" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#12FFFFFF" Foreground="#CBD5E1" BorderThickness="0"/>
-            <Button Content="Chats" Tag="Chats" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#12FFFFFF" Foreground="#CBD5E1" BorderThickness="0"/>
-            <Button Content="Search" Tag="Search" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#12FFFFFF" Foreground="#CBD5E1" BorderThickness="0"/>
-            <Button Content="Activity" Tag="Activity" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#12FFFFFF" Foreground="#CBD5E1" BorderThickness="0"/>
-            <Button Content="Alerts" Tag="Alerts" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#12FFFFFF" Foreground="#CBD5E1" BorderThickness="0"/>
-            <Button Content="To-do" Tag="Todo" Click="TabButton_Click" Margin="2" Padding="4,5" Background="#12FFFFFF" Foreground="#CBD5E1" BorderThickness="0"/>
-          </UniformGrid>
+          <!-- 9-Tab Single-Row Navigation -->
+          <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
+            <Button x:Name="TabBtnMedia" Content="Media" Tag="Media" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            <Button x:Name="TabBtnApps" Content="Apps" Tag="Apps" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            <Button x:Name="TabBtnShelf" Content="Shelf" Tag="Shelf" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            <Button x:Name="TabBtnControl" Content="Control" Tag="Control" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            <Button x:Name="TabBtnChats" Content="Chats" Tag="Chats" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            <Button x:Name="TabBtnSearch" Content="Search" Tag="Search" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            <Button x:Name="TabBtnActivity" Content="Activity" Tag="Activity" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            <Button x:Name="TabBtnAlerts" Content="Alerts" Tag="Alerts" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            <Button x:Name="TabBtnTodo" Content="To-do" Tag="Todo" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+          </StackPanel>
 
-          <Border Grid.Row="1" Background="#14FFFFFF" CornerRadius="14" Padding="14">
-            <TextBlock x:Name="ActiveTabSummaryText"
-                       Text="Media · Synchronized karaoke lyrics, YouTube search playback, and system captions active."
-                       Foreground="{StaticResource PrimaryInkBrush}"
-                       TextWrapping="Wrap"
-                       FontSize="12.5"/>
+          <!-- TAB CONTENT HOST -->
+          <Border Grid.Row="1" Background="#0DFFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1" CornerRadius="16" Padding="14">
+            <Grid>
+              <!-- 1. MEDIA TAB -->
+              <Grid x:Name="TabMedia" Visibility="Visible">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="1.1*"/>
+                  <ColumnDefinition Width="12"/>
+                  <ColumnDefinition Width="0.9*"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                  <TextBlock x:Name="MediaSourceText" Text="Windows Media · Live SMTC" Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="MediaTitleText" Text="No active media session" Foreground="{StaticResource PrimaryInkBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,2" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="MediaArtistText" Text="Play Spotify, Chrome, YouTube, or search a track" Foreground="{StaticResource MutedInkBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+
+                  <Slider x:Name="MediaProgressSlider" Minimum="0" Maximum="180" Value="0" Margin="0,14,0,4" ValueChanged="MediaProgressSlider_ValueChanged"/>
+                  <TextBlock x:Name="MediaTimeText" Text="0:00 / 3:00" Foreground="{StaticResource MutedInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
+
+                  <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                    <Button x:Name="MediaPrevBtn" Content="⏮ Prev" Click="MediaPrev_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0"/>
+                    <Button x:Name="MediaPlayBtn" Content="⏯ Play / Pause" Click="MediaPlayPause_Click" Style="{StaticResource AccentButtonStyle}" Margin="0,0,6,0"/>
+                    <Button x:Name="MediaNextBtn" Content="Next ⏭" Click="MediaNext_Click" Style="{StaticResource GlassButtonStyle}"/>
+                  </StackPanel>
+                </StackPanel>
+
+                <Border Grid.Column="2" Background="#0DFFFFFF" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="12" Padding="12">
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="LIVE LYRICS &amp; CAPTIONS" Foreground="{StaticResource MutedInkBrush}" FontSize="10" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="MediaLyricCurrentText" Text="Start playing a song to sync lyrics &amp; equalizer." Foreground="{StaticResource PrimaryInkBrush}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,6"/>
+                    <TextBlock x:Name="MediaLyricNextText" Text="Use the Search tab to discover songs on YouTube." Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="MediaCaptionText" Text="Captions: Ready" Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" Margin="0,12,0,0" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+
+              <!-- 2. APPS TAB -->
+              <Grid x:Name="TabApps" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                  <Button x:Name="AppsRefreshBtn" DockPanel.Dock="Right" Content="Refresh" Click="AppsRefresh_Click" Style="{StaticResource GlassButtonStyle}" Padding="10,4"/>
+                  <TextBlock x:Name="AppsCountText" Text="Open Windows · Click to focus, × to close" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" VerticalAlignment="Center"/>
+                </DockPanel>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                  <StackPanel x:Name="AppsListPanel"/>
+                </ScrollViewer>
+              </Grid>
+
+              <!-- 3. SHELF TAB -->
+              <Grid x:Name="TabShelf" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <Border x:Name="ShelfDropBorder" Grid.Row="0" AllowDrop="True" Drop="NotchShell_Drop" Background="#1238BDF8" BorderBrush="#4438BDF8" BorderThickness="1" CornerRadius="10" Padding="10,7" Margin="0,0,0,8">
+                  <DockPanel>
+                    <Button x:Name="ShelfPinBtn" DockPanel.Dock="Right" Content="Pin Note" Click="ShelfPin_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
+                    <TextBox x:Name="ShelfQuickInput" DockPanel.Dock="Right" Width="180" Style="{StaticResource GlassInputStyle}" ToolTip="Type a note or drop files onto the notch"/>
+                    <TextBlock Text="Drop files, folders, or text here — saved across restarts" Foreground="{StaticResource SecondaryInkBrush}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                  </DockPanel>
+                </Border>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                  <StackPanel x:Name="ShelfListPanel"/>
+                </ScrollViewer>
+              </Grid>
+
+              <!-- 4. CONTROL TAB -->
+              <ScrollViewer x:Name="PanelControl" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <!-- Cancellable Power Countdown Banner -->
+                  <Border x:Name="PowerCountdownBanner" Visibility="Collapsed" Background="#33FBBF24" BorderBrush="#66FBBF24" BorderThickness="1" CornerRadius="10" Padding="10,7" Margin="0,0,0,8">
+                    <DockPanel>
+                      <Button x:Name="CancelCountdownBtn" DockPanel.Dock="Right" Content="Cancel Now" Click="CancelCountdown_Click" Style="{StaticResource DangerButtonStyle}"/>
+                      <TextBlock x:Name="PowerCountdownText" Text="Restarting in 10s..." Foreground="#FEF3C7" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                    </DockPanel>
+                  </Border>
+
+                  <!-- Power & Screen Actions -->
+                  <WrapPanel Margin="0,0,0,8">
+                    <Button x:Name="LockPcBtn" Content="Lock PC" Click="LockPc_Click" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6"/>
+                    <Button x:Name="SleepPcBtn" Content="Sleep" Click="SleepPc_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
+                    <Button x:Name="RestartBtn" Content="Restart (10s)" Click="RestartCountdown_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
+                    <Button x:Name="ShutdownBtn" Content="Shutdown (10s)" Click="ShutdownCountdown_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
+                    <Button x:Name="StartBreakBtn" Content="Start Break" Click="StartBreakNow_Click" Style="{StaticResource AccentButtonStyle}" Margin="0,0,6,6"/>
+                    <Button x:Name="PrivacyBtn" Content="Privacy (Ctrl+Alt+P)" Click="PrivacyScreen_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
+                    <Button x:Name="CheckUpdateBtn" Content="Check Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
+                  </WrapPanel>
+
+                  <Grid Margin="0,2,0,8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                      <CheckBox x:Name="ChkStartWithWindows" Content="Start with Windows" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
+                      <CheckBox x:Name="ChkHideFullscreen" Content="Hide in Fullscreen Apps" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
+                      <CheckBox x:Name="ChkHealthyBreaks" Content="Healthy Break Reminders" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                      <CheckBox x:Name="ChkClapControls" Content="Clap Controls (2=Lock, 3=Restart)" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
+                      <CheckBox x:Name="ChkHandGestures" Content="Local Hand Gestures (Never uploads)" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
+                      <CheckBox x:Name="ChkTtsVoice" Content="Jango Voice Talk-Back" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
+                    </StackPanel>
+                  </Grid>
+
+                  <!-- Volume + Quick Clap Tests + Update Status -->
+                  <DockPanel Margin="0,2,0,6">
+                    <Button x:Name="MuteBtn" DockPanel.Dock="Left" Content="Mute" Click="MuteToggle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="VolumeValueText" DockPanel.Dock="Right" Text="72%" Foreground="{StaticResource SecondaryInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="72" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged"/>
+                  </DockPanel>
+
+                  <DockPanel Margin="0,4,0,0">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                      <Button x:Name="TestClap2Btn" Content="Test 2-Clap" Click="TestDoubleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,6,0"/>
+                      <Button x:Name="TestClap3Btn" Content="Test 3-Clap" Click="TestTripleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3"/>
+                    </StackPanel>
+                    <TextBlock x:Name="UpdateStatusText" Text="Windows Notch v3.4.0 · GPU Jango 1.20.1 · SHA-256 ready" Foreground="{StaticResource MutedInkBrush}" FontSize="11" VerticalAlignment="Center"/>
+                  </DockPanel>
+                </StackPanel>
+              </ScrollViewer>
+
+              <!-- 5. CHATS TAB -->
+              <Grid x:Name="TabChats" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="0.42*"/>
+                  <ColumnDefinition Width="10"/>
+                  <ColumnDefinition Width="0.58*"/>
+                </Grid.ColumnDefinitions>
+                <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                  <StackPanel x:Name="ChatsThreadPanel"/>
+                </ScrollViewer>
+                <Grid Grid.Column="2">
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                  </Grid.RowDefinitions>
+                  <TextBlock x:Name="ChatActiveHeaderText" Grid.Row="0" Text="WhatsApp · Quick Reply" Foreground="{StaticResource PrimaryInkBrush}" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,6"/>
+                  <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,0,6">
+                    <StackPanel x:Name="ChatMessagesPanel"/>
+                  </ScrollViewer>
+                  <DockPanel Grid.Row="2">
+                    <Button x:Name="ChatSendBtn" DockPanel.Dock="Right" Content="Reply" Click="ChatSend_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
+                    <TextBox x:Name="ChatReplyInput" Style="{StaticResource GlassInputStyle}" KeyDown="ChatReplyInput_KeyDown"/>
+                  </DockPanel>
+                </Grid>
+              </Grid>
+
+              <!-- 6. SEARCH TAB -->
+              <Grid x:Name="TabSearch" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                  <Button x:Name="SearchGoBtn" DockPanel.Dock="Right" Content="Search YouTube" Click="SearchGo_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
+                  <TextBox x:Name="SearchQueryInput" Style="{StaticResource GlassInputStyle}" KeyDown="SearchQueryInput_KeyDown"/>
+                </DockPanel>
+                <TextBlock x:Name="SearchStatusText" Grid.Row="1" Text="Type an artist or song to search and open or queue" Foreground="{StaticResource MutedInkBrush}" FontSize="11" Margin="0,0,0,6"/>
+                <Grid Grid.Row="2">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="0.68*"/>
+                    <ColumnDefinition Width="10"/>
+                    <ColumnDefinition Width="0.32*"/>
+                  </Grid.ColumnDefinitions>
+                  <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="SearchResultsPanel"/>
+                  </ScrollViewer>
+                  <Border Grid.Column="2" Background="#0DFFFFFF" CornerRadius="10" Padding="8">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Top" Text="UP NEXT QUEUE" Foreground="{StaticResource MutedInkBrush}" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                      <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="SearchQueuePanel"/>
+                      </ScrollViewer>
+                    </DockPanel>
+                  </Border>
+                </Grid>
+              </Grid>
+
+              <!-- 7. ACTIVITY TAB -->
+              <Grid x:Name="TabActivity" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                  <Button x:Name="ActivityRefreshBtn" DockPanel.Dock="Right" Content="Scan Windows" Click="ActivityRefresh_Click" Style="{StaticResource GlassButtonStyle}" Padding="10,4"/>
+                  <TextBlock x:Name="ActivitySummaryText" Text="Tracking VS Code, Terminal, Claude Code, ChatGPT &amp; Claude" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" VerticalAlignment="Center"/>
+                </DockPanel>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                  <StackPanel x:Name="ActivityListPanel"/>
+                </ScrollViewer>
+              </Grid>
+
+              <!-- 8. ALERTS TAB -->
+              <Grid x:Name="TabAlerts" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="AlertsTestUsbBtn" Content="+ USB" Click="AlertsTestUsb_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,4,0"/>
+                    <Button x:Name="AlertsTestBatBtn" Content="+ Battery" Click="AlertsTestBattery_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,4,0"/>
+                    <Button x:Name="AlertsTestChatBtn" Content="+ Ping" Click="AlertsTestChat_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,6,0"/>
+                    <Button x:Name="AlertsClearBtn" Content="Clear" Click="AlertsClear_Click" Style="{StaticResource DangerButtonStyle}" Padding="8,3"/>
+                  </StackPanel>
+                  <TextBlock x:Name="AlertsSummaryText" Text="Notification History" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" VerticalAlignment="Center"/>
+                </DockPanel>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                  <StackPanel x:Name="AlertsListPanel"/>
+                </ScrollViewer>
+              </Grid>
+
+              <!-- 9. TO-DO TAB -->
+              <Grid x:Name="TabTodo" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                  <Button x:Name="TodoAddBtn" DockPanel.Dock="Right" Content="Add Task" Click="TodoAdd_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
+                  <TextBox x:Name="TodoInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="TodoInputBox_KeyDown" ToolTip='Try "call mom at 5pm" or "stretch in 15m"'/>
+                </DockPanel>
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                  <TextBlock Text="Quick:" Foreground="{StaticResource MutedInkBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                  <Button Content="15m" Tag="15m" Click="TodoQuickChip_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,2" Margin="0,0,4,0"/>
+                  <Button Content="1h" Tag="1h" Click="TodoQuickChip_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,2" Margin="0,0,4,0"/>
+                  <Button Content="Tonight" Tag="tonight" Click="TodoQuickChip_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,2" Margin="0,0,4,0"/>
+                  <Button Content="Tomorrow" Tag="tomorrow" Click="TodoQuickChip_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,2"/>
+                </StackPanel>
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                  <StackPanel x:Name="TodoListPanel"/>
+                </ScrollViewer>
+              </Grid>
+            </Grid>
           </Border>
+
+          <!-- BOTTOM JANGO QUICK COMMAND BAR -->
+          <DockPanel Grid.Row="2" Margin="0,10,0,0">
+            <Button x:Name="MoodCycleBtn" DockPanel.Dock="Left" Content="Mood" Click="MoodCycle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Cycle Jango mood"/>
+            <Button x:Name="CommandAskBtn" DockPanel.Dock="Right" Content="Ask Jango" Click="CommandAsk_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
+            <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" ToolTip='Try "add call mom at 5pm", "play", "lock", "break", "privacy"'/>
+          </DockPanel>
         </Grid>
       </Grid>
     </Border>
-  </Grid>
+
+    <!-- ================================================================ -->
+    <!-- FLOATING JANGO SPEECH BUBBLE                                     -->
+    <!-- ================================================================ -->
+    <Border x:Name="SpeechBubbleBorder"
+            Visibility="Collapsed"
+            MaxWidth="420"
+            Margin="0,8,0,0"
+            Padding="14,8"
+            CornerRadius="16"
+            Background="#EB0D121B"
+            BorderBrush="{StaticResource GlassBorderBrush}"
+            BorderThickness="1">
+      <DockPanel>
+        <Button x:Name="CloseBubbleBtn" DockPanel.Dock="Right" Content="×" Click="CloseBubble_Click" Style="{StaticResource GlassButtonStyle}" Padding="6,1" Margin="8,0,0,0"/>
+        <TextBlock x:Name="SpeechBubbleText" Text="Hello!" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
+      </DockPanel>
+    </Border>
+
+    <!-- ================================================================ -->
+    <!-- LIQUID DROPLET NOTIFICATION BANNER                               -->
+    <!-- ================================================================ -->
+    <Border x:Name="DropletBannerBorder"
+            Visibility="Collapsed"
+            Width="412"
+            Margin="0,8,0,0"
+            Padding="14,10"
+            CornerRadius="20"
+            Background="#F00B1018"
+            BorderBrush="{StaticResource AccentBorderBrush}"
+            BorderThickness="1">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.55" Color="#000000"/>
+      </Border.Effect>
+      <StackPanel>
+        <DockPanel>
+          <Button x:Name="DropletDismissBtn" DockPanel.Dock="Right" Content="×" Click="DropletDismiss_Click" Style="{StaticResource GlassButtonStyle}" Padding="6,1"/>
+          <TextBlock x:Name="DropletSourceText" Text="Windows Notch" Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock x:Name="DropletTitleText" Text="Notification" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12.5" FontWeight="SemiBold" Margin="0,3,0,2"/>
+        <TextBlock x:Name="DropletBodyText" Text="Details..." Foreground="{StaticResource SecondaryInkBrush}" FontSize="11.5" TextWrapping="Wrap"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+          <Button x:Name="DropletSnoozeBtn" Content="Snooze 10m" Click="DropletSnooze_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,3" Margin="0,0,6,0"/>
+          <Button x:Name="DropletDoneBtn" Content="Done" Click="DropletDone_Click" Style="{StaticResource AccentButtonStyle}" Padding="10,3"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </StackPanel>
 </Window>

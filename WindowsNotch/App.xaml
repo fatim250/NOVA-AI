@@ -3,13 +3,138 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnMainWindowClose">
   <Application.Resources>
-    <SolidColorBrush x:Key="SmokedGlassBrush" Color="#E60D0F14"/>
-    <SolidColorBrush x:Key="GlassBorderBrush" Color="#29FFFFFF"/>
+    <SolidColorBrush x:Key="SmokedGlassBrush" Color="#EB0A0D13"/>
+    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#12FFFFFF"/>
+    <SolidColorBrush x:Key="CardSurfaceHoverBrush" Color="#1FFFFFFF"/>
+    <SolidColorBrush x:Key="InputSurfaceBrush" Color="#6604060A"/>
+    <SolidColorBrush x:Key="GlassBorderBrush" Color="#24FFFFFF"/>
+    <SolidColorBrush x:Key="AccentBorderBrush" Color="#6638BDF8"/>
     <SolidColorBrush x:Key="PrimaryInkBrush" Color="#F4F6FA"/>
-    <SolidColorBrush x:Key="MutedInkBrush" Color="#9BA3B4"/>
+    <SolidColorBrush x:Key="SecondaryInkBrush" Color="#CBD5E1"/>
+    <SolidColorBrush x:Key="MutedInkBrush" Color="#8E98AB"/>
     <SolidColorBrush x:Key="AccentCyanBrush" Color="#38BDF8"/>
+    <SolidColorBrush x:Key="AccentCyanBgBrush" Color="#3338BDF8"/>
     <SolidColorBrush x:Key="AccentEmeraldBrush" Color="#34D399"/>
+    <SolidColorBrush x:Key="AccentEmeraldBgBrush" Color="#2E34D399"/>
     <SolidColorBrush x:Key="AccentAmberBrush" Color="#FBBF24"/>
     <SolidColorBrush x:Key="AccentRoseBrush" Color="#FB7185"/>
+    <SolidColorBrush x:Key="AccentRoseBgBrush" Color="#33FB7185"/>
+
+    <!-- Smoked Glass Rounded Action Button -->
+    <Style x:Key="GlassButtonStyle" TargetType="Button">
+      <Setter Property="Background" Value="{StaticResource CardSurfaceBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource PrimaryInkBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource GlassBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="10,5"/>
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bg"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="10"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bg" Property="Background" Value="{StaticResource CardSurfaceHoverBrush}"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Bg" Property="Opacity" Value="0.82"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Primary Accent Action Button -->
+    <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource GlassButtonStyle}">
+      <Setter Property="Background" Value="{StaticResource AccentCyanBgBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}"/>
+      <Setter Property="Foreground" Value="#E0F2FE"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <!-- Danger / Lock Button -->
+    <Style x:Key="DangerButtonStyle" TargetType="Button" BasedOn="{StaticResource GlassButtonStyle}">
+      <Setter Property="Background" Value="{StaticResource AccentRoseBgBrush}"/>
+      <Setter Property="BorderBrush" Value="#55FB7185"/>
+      <Setter Property="Foreground" Value="#FFE4E6"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <!-- Compact Tab Pill Button -->
+    <Style x:Key="TabPillStyle" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{StaticResource MutedInkBrush}"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="9,5"/>
+      <Setter Property="Margin" Value="0,0,3,0"/>
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="TabBg"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="10"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="TabBg" Property="Background" Value="#14FFFFFF"/>
+                <Setter Property="Foreground" Value="{StaticResource PrimaryInkBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Dark Smoked TextBox -->
+    <Style x:Key="GlassInputStyle" TargetType="TextBox">
+      <Setter Property="Background" Value="{StaticResource InputSurfaceBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource PrimaryInkBrush}"/>
+      <Setter Property="CaretBrush" Value="{StaticResource AccentCyanBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource GlassBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="10">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="2,0"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Dark CheckBox Toggle -->
+    <Style x:Key="GlassCheckStyle" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{StaticResource SecondaryInkBrush}"/>
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="Margin" Value="0,3"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
   </Application.Resources>
 </Application>

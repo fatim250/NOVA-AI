@@ -1,20 +1,24 @@
 using System;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using WindowsNotch.Services;
 
 namespace WindowsNotch;
 
 /// <summary>
-/// Voice assistant coordination, healthy break & privacy standby orchestration,
+/// Fullscreen Healthy Break overlay (blocking normal close with emergency hold),
+/// fullscreen Privacy & Standby clock overlay (Ctrl+Alt+P / idle),
 /// plus Design-QA screenshot & smoke-test CLI hooks.
 /// </summary>
 public partial class MainWindow
 {
-    private bool _privacyScreenActive;
-    private bool _healthyBreakActive;
+    private Window? _privacyWindow;
+    private Window? _breakWindow;
     private int _activeUsageSeconds;
 
     private void TickHealthyBreakAndStandby()
@@ -22,12 +26,12 @@ public partial class MainWindow
         var idleSec = Win32Native.GetUserIdleSeconds();
         var cfg = _settingsStore.Current;
 
-        if (cfg.StandbyPrivacyEnabled && !_privacyScreenActive && !_isFullscreenAppActive && idleSec >= cfg.StandbyIdleSeconds)
+        if (cfg.StandbyPrivacyEnabled && _privacyWindow is null && !_isFullscreenAppActive && !_mediaService.IsPlaying && idleSec >= cfg.StandbyIdleSeconds)
         {
             TogglePrivacyScreen();
         }
 
-        if (cfg.HealthyBreaksEnabled && !_healthyBreakActive)
+        if (cfg.HealthyBreaksEnabled && _breakWindow is null)
         {
             if (idleSec >= 180)
             {
@@ -36,11 +40,14 @@ public partial class MainWindow
             else if (idleSec < 30)
             {
                 _activeUsageSeconds++;
-                if (_activeUsageSeconds >= cfg.BreakIntervalMinutes * 60)
+                if (_activeUsageSeconds == (cfg.BreakIntervalMinutes * 60) - 60)
                 {
-                    _healthyBreakActive = true;
+                    PushDropletAlert("Healthy Break in 1 Minute", "Wrap up your current line — eye rest starts in 60 seconds.", "Breaks");
+                }
+                else if (_activeUsageSeconds >= cfg.BreakIntervalMinutes * 60)
+                {
                     _activeUsageSeconds = 0;
-                    _notificationService.Enqueue("Healthy Break", "Time to stretch, hydrate, and rest your eyes.", "Breaks");
+                    LaunchHealthyBreakOverlay();
                 }
             }
         }
@@ -49,18 +56,209 @@ public partial class MainWindow
     public void TogglePrivacyScreen()
     {
         if (_isSystemLocked || _isFullscreenAppActive) return;
-        _privacyScreenActive = !_privacyScreenActive;
+
+        if (_privacyWindow is not null)
+        {
+            _privacyWindow.Close();
+            _privacyWindow = null;
+            return;
+        }
+
+        var win = new Window
+        {
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            WindowState = WindowState.Maximized,
+            Topmost = true,
+            ShowInTaskbar = false,
+            Background = new SolidColorBrush(Color.FromArgb(238, 6, 9, 15)),
+            Cursor = Cursors.None,
+        };
+
+        var clock = new TextBlock
+        {
+            Text = DateTime.Now.ToString("HH:mm"),
+            Foreground = Brushes.White,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+            FontSize = 112,
+            FontWeight = FontWeights.Light,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var date = new TextBlock
+        {
+            Text = DateTime.Now.ToString("dddd, MMMM d"),
+            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            FontSize = 20,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        var hint = new TextBlock
+        {
+            Text = "Privacy Standby · Move mouse or press any key to resume",
+            Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 32, 0, 0),
+        };
+
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        stack.Children.Add(clock);
+        stack.Children.Add(date);
+        stack.Children.Add(hint);
+        win.Content = stack;
+
+        var armedAt = Environment.TickCount64 + 450;
+        var tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        tick.Tick += (_, _) =>
+        {
+            clock.Text = DateTime.Now.ToString("HH:mm");
+            date.Text = DateTime.Now.ToString("dddd, MMMM d");
+        };
+        tick.Start();
+
+        void Dismiss()
+        {
+            if (Environment.TickCount64 < armedAt) return;
+            tick.Stop();
+            _privacyWindow = null;
+            win.Close();
+        }
+
+        win.MouseMove += (_, _) => Dismiss();
+        win.MouseDown += (_, _) => Dismiss();
+        win.KeyDown += (_, _) => Dismiss();
+        win.Closed += (_, _) => { tick.Stop(); _privacyWindow = null; };
+
+        _privacyWindow = win;
+        win.Show();
+    }
+
+    public void LaunchHealthyBreakOverlay()
+    {
+        if (_isSystemLocked || _breakWindow is not null) return;
+
+        int remaining = Math.Max(30, _settingsStore.Current.BreakDurationSeconds);
+        bool allowClose = false;
+
+        var win = new Window
+        {
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            WindowState = WindowState.Maximized,
+            Topmost = true,
+            ShowInTaskbar = false,
+            Background = new SolidColorBrush(Color.FromArgb(242, 7, 11, 18)),
+        };
+
+        var timerText = new TextBlock
+        {
+            Text = FormatSec(remaining),
+            Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+            FontSize = 86,
+            FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var cueTitle = new TextBlock
+        {
+            Text = "20-20-20 Eye Rest · Stretch & Hydrate",
+            Foreground = Brushes.White,
+            FontSize = 22,
+            FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 12, 0, 6),
+        };
+        var cueBody = new TextBlock
+        {
+            Text = "Look 20 feet away, roll your shoulders back, and drink a glass of water.",
+            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            FontSize = 14,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+
+        var emergencyBtn = new Button
+        {
+            Content = "Hold 2s for Emergency Dismiss",
+            Style = (Style)Application.Current.Resources["DangerButtonStyle"],
+            Padding = new Thickness(16, 8, 16, 8),
+            Margin = new Thickness(0, 34, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+
+        var holdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
+        holdTimer.Tick += (_, _) =>
+        {
+            holdTimer.Stop();
+            allowClose = true;
+            win.Close();
+        };
+        emergencyBtn.PreviewMouseLeftButtonDown += (_, _) =>
+        {
+            emergencyBtn.Content = "Holding... (release to keep resting)";
+            holdTimer.Start();
+        };
+        emergencyBtn.PreviewMouseLeftButtonUp += (_, _) =>
+        {
+            holdTimer.Stop();
+            emergencyBtn.Content = "Hold 2s for Emergency Dismiss";
+        };
+
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        stack.Children.Add(timerText);
+        stack.Children.Add(cueTitle);
+        stack.Children.Add(cueBody);
+        stack.Children.Add(emergencyBtn);
+        win.Content = stack;
+
+        var countdown = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        countdown.Tick += (_, _) =>
+        {
+            remaining--;
+            if (remaining <= 0)
+            {
+                countdown.Stop();
+                allowClose = true;
+                win.Close();
+            }
+            else
+            {
+                timerText.Text = FormatSec(remaining);
+            }
+        };
+        countdown.Start();
+
+        // Block casual Alt+F4 / Esc dismiss unless completed or emergency hold held
+        win.Closing += (_, ev) =>
+        {
+            if (!allowClose) ev.Cancel = true;
+            else
+            {
+                countdown.Stop();
+                holdTimer.Stop();
+                _breakWindow = null;
+            }
+        };
+
+        _breakWindow = win;
+        win.Show();
     }
 
     private void StopPrivacyAndBreakForLock()
     {
-        _privacyScreenActive = false;
-        _healthyBreakActive = false;
+        if (_privacyWindow is not null)
+        {
+            try { _privacyWindow.Close(); } catch { }
+            _privacyWindow = null;
+        }
+        if (_breakWindow is not null)
+        {
+            try { _breakWindow.Hide(); } catch { }
+            _breakWindow = null;
+        }
     }
 
     /// <summary>
-    /// --design-qa CLI hook: captures PNG screenshots of every notch state and Jango mood
-    /// for visual regression testing.
+    /// --design-qa CLI hook: captures PNG screenshots of notch states and Jango moods.
     /// </summary>
     private void RunDesignQaScreenshotSuite(string[] args)
     {

@@ -289,62 +289,51 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.3.0 release metadata: versions, icon.ico, XAML resource parity, and unique C# types", () => {
+test("v3.4.0 release metadata: WindowsNotch v3.4.0 workflow, icon.ico, and release notes parity", () => {
   const repoRoot = process.cwd();
-  const winRoot = path.join(repoRoot, "WindowsNotchPro");
+  const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.3.0");
+  assert.equal(pkg.version, "3.4.0");
 
-  const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotchPro.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.3.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.3.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.3.0.0</FileVersion>"));
+  const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
+  assert.ok(csproj.includes("<Version>3.4.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.4.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.4.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
+  assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.3.0.0"'));
+  assert.ok(manifest.includes('version="3.4.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("NOVA-v3.3.0-win-x64"));
-  assert.ok(workflow.includes("WindowsNotch-v1.20.1-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.3.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.3.0.md"));
-
-  const buildBat = fs.readFileSync(path.join(winRoot, "build.bat"), "utf8");
-  assert.ok(buildBat.includes('set "VERSION=3.3.0"'));
+  assert.ok(workflow.includes("WindowsNotch-v3.4.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.4.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.4.0.md"));
+  assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
 
   const icoPath = path.join(winRoot, "icon.ico");
-  assert.equal(fs.existsSync(icoPath), true, "WindowsNotchPro/icon.ico must exist");
+  assert.equal(fs.existsSync(icoPath), true, "WindowsNotch/icon.ico must exist");
   const icoBuf = fs.readFileSync(icoPath);
   assert.equal(icoBuf.readUInt16LE(0), 0);
   assert.equal(icoBuf.readUInt16LE(2), 1);
   assert.ok(icoBuf.readUInt16LE(4) >= 3);
 
-  // Ensure every StaticResource referenced by MainWindow.xaml exists in App.xaml
-  const appXaml = fs.readFileSync(path.join(winRoot, "App.xaml"), "utf8");
-  const mainXaml = fs.readFileSync(path.join(winRoot, "MainWindow.xaml"), "utf8");
-  const definedKeys = new Set([...appXaml.matchAll(/x:Key="([^"]+)"/g)].map((m) => m[1]));
-  const usedKeys = new Set([...mainXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()));
-  for (const key of usedKeys) {
-    assert.equal(definedKeys.has(key), true, `Missing XAML StaticResource key in App.xaml: ${key}`);
-  }
-
-  // Ensure NotchSettings is declared exactly once across Services/*.cs (no CS0101 conflict)
-  const servicesDir = path.join(winRoot, "Services");
+  // Ensure legacy WindowsNotchPro still has no duplicate NotchSettings CS0101
+  const proServicesDir = path.join(repoRoot, "WindowsNotchPro", "Services");
   let notchSettingsCount = 0;
-  for (const file of fs.readdirSync(servicesDir)) {
+  for (const file of fs.readdirSync(proServicesDir)) {
     if (!file.endsWith(".cs")) continue;
-    const content = fs.readFileSync(path.join(servicesDir, file), "utf8");
+    const content = fs.readFileSync(path.join(proServicesDir, file), "utf8");
     const matches = content.match(/\bclass\s+NotchSettings\b/g);
     if (matches) notchSettingsCount += matches.length;
   }
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.3.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.4.0.md")),
     true,
-    "RELEASE_NOTES_v3.3.0.md must exist at repository root"
+    "RELEASE_NOTES_v3.4.0.md must exist at repository root"
   );
 });
 
@@ -402,16 +391,19 @@ test("clapDetector: classifies 2 claps, 3 claps, rejects echoes/applause, and ho
   assert.equal(classifier.evaluate(8100), null);
 });
 
-test("WindowsNotch Release 1.20.1: native WPF project, MIT LICENSE, and documentation exist and match", () => {
+test("WindowsNotch v3.4.0: native WPF 9-tab UI, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
   const repoRoot = process.cwd();
   const wpfRoot = path.join(repoRoot, "WindowsNotch");
   const expectedFiles = [
     "WindowsNotch.csproj",
+    "app.manifest",
+    "icon.ico",
     "App.xaml",
     "App.xaml.cs",
     "MainWindow.xaml",
     "MainWindow.xaml.cs",
     "MainWindow.JangoGpu.cs",
+    "MainWindow.Tabs.cs",
     "MainWindow.VoiceAndActions.cs",
     "Services/CoreServices.cs",
   ];
@@ -423,36 +415,51 @@ test("WindowsNotch Release 1.20.1: native WPF project, MIT LICENSE, and document
     );
   }
 
-  const csproj = fs.readFileSync(path.join(wpfRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>1.20.1</Version>"));
-
   const appCs = fs.readFileSync(path.join(wpfRoot, "App.xaml.cs"), "utf8");
   assert.ok(appCs.includes("RenderOptions.ProcessRenderMode = RenderMode.Default"));
   assert.ok(appCs.includes("SingleInstanceMutexName"));
 
-  const mainCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml.cs"), "utf8");
-  assert.ok(mainCs.includes("InitializeComponent()"));
-  for (const handler of [
-    "NotchShell_MouseEnter",
-    "NotchShell_MouseLeave",
-    "NotchShell_MouseLeftButtonUp",
-    "JangoHost_MouseLeftButtonDown",
-    "TabButton_Click",
-  ]) {
-    assert.ok(mainCs.includes(handler), `Missing XAML event handler in MainWindow.xaml.cs: ${handler}`);
-  }
+  // Combine all MainWindow partial classes to verify every single XAML event handler exists!
+  const allCodeBehind = [
+    "MainWindow.xaml.cs",
+    "MainWindow.JangoGpu.cs",
+    "MainWindow.Tabs.cs",
+    "MainWindow.VoiceAndActions.cs",
+  ]
+    .map((f) => fs.readFileSync(path.join(wpfRoot, f), "utf8"))
+    .join("\n");
 
-  const jangoCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.JangoGpu.cs"), "utf8");
-  assert.ok(jangoCs.includes("using WindowsNotch.Services;"));
-  const voiceCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.VoiceAndActions.cs"), "utf8");
-  assert.ok(voiceCs.includes("using WindowsNotch.Services;"));
+  assert.ok(allCodeBehind.includes("InitializeComponent()"));
 
   const appXaml = fs.readFileSync(path.join(wpfRoot, "App.xaml"), "utf8");
   const mainXaml = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml"), "utf8");
+
+  // 1. Verify every StaticResource in MainWindow.xaml AND App.xaml exists in App.xaml
   const definedKeys = new Set([...appXaml.matchAll(/x:Key="([^"]+)"/g)].map((m) => m[1]));
-  const usedKeys = new Set([...mainXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()));
+  const usedKeys = new Set([
+    ...[...mainXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()),
+    ...[...appXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()),
+  ]);
   for (const key of usedKeys) {
     assert.equal(definedKeys.has(key), true, `Missing StaticResource key in WindowsNotch/App.xaml: ${key}`);
+  }
+
+  // 2. Verify EVERY event handler bound in MainWindow.xaml is implemented in MainWindow.*.cs
+  const eventAttrRegex = /\b(?:Click|KeyDown|ValueChanged|Drop|DragOver|MouseEnter|MouseLeave|MouseLeftButtonUp|MouseLeftButtonDown)="([A-Za-z0-9_]+)"/g;
+  const boundHandlers = new Set([...mainXaml.matchAll(eventAttrRegex)].map((m) => m[1]));
+  assert.ok(boundHandlers.size >= 20, "Expected full set of 9-tab XAML event handlers");
+  for (const handler of boundHandlers) {
+    const methodRegex = new RegExp(`\\bvoid\\s+${handler}\\s*\\(`);
+    assert.equal(
+      methodRegex.test(allCodeBehind),
+      true,
+      `Missing C# event handler method for MainWindow.xaml binding: ${handler}`
+    );
+  }
+
+  // 3. Verify all 9 tabs exist in MainWindow.xaml
+  for (const tabTag of ["Media", "Apps", "Shelf", "Control", "Chats", "Search", "Activity", "Alerts", "Todo"]) {
+    assert.ok(mainXaml.includes(`Tag="${tabTag}"`), `Missing tab button for ${tabTag}`);
   }
 
   assert.equal(fs.existsSync(path.join(repoRoot, "LICENSE")), true);

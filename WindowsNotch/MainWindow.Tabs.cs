@@ -1,0 +1,1034 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using WindowsNotch.Services;
+
+namespace WindowsNotch;
+
+/// <summary>
+/// Interactive handlers and dynamic renderers for all 9 Windows Notch tabs
+/// (Media, Apps, Shelf, Control, Chats, Search, Activity, Alerts, To-do)
+/// plus the Jango quick-command bar.
+/// </summary>
+public partial class MainWindow
+{
+    private sealed class ChatThreadVm
+    {
+        public string Platform { get; set; } = string.Empty;
+        public string Contact { get; set; } = string.Empty;
+        public List<(string Sender, string Text, string Time, bool Outgoing)> Messages { get; } = new();
+    }
+
+    private readonly List<ChatThreadVm> _chatThreads = new();
+    private int _selectedChatIdx;
+
+    // ========================================================================
+    // TAB NAVIGATION
+    // ========================================================================
+    private void TabButton_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is Button btn && btn.Tag is string tag)
+        {
+            SelectTab(tag);
+        }
+    }
+
+    private void SelectTab(string tab)
+    {
+        _activeTab = tab;
+
+        var map = new (string Name, UIElement Panel, Button Btn)[]
+        {
+            ("Media", TabMedia, TabBtnMedia),
+            ("Apps", TabApps, TabBtnApps),
+            ("Shelf", TabShelf, TabBtnShelf),
+            ("Control", PanelControl, TabBtnControl),
+            ("Chats", TabChats, TabBtnChats),
+            ("Search", TabSearch, TabBtnSearch),
+            ("Activity", TabActivity, TabBtnActivity),
+            ("Alerts", TabAlerts, TabBtnAlerts),
+            ("Todo", TabTodo, TabBtnTodo),
+        };
+
+        var activeBg = (Brush)Application.Current.Resources["AccentCyanBgBrush"];
+        var activeBorder = (Brush)Application.Current.Resources["AccentBorderBrush"];
+        var activeFg = (Brush)Application.Current.Resources["PrimaryInkBrush"];
+        var mutedFg = (Brush)Application.Current.Resources["MutedInkBrush"];
+
+        foreach (var item in map)
+        {
+            bool isActive = string.Equals(item.Name, tab, StringComparison.OrdinalIgnoreCase);
+            item.Panel.Visibility = isActive ? Visibility.Visible : Visibility.Collapsed;
+            item.Btn.Background = isActive ? activeBg : Brushes.Transparent;
+            item.Btn.BorderBrush = isActive ? activeBorder : Brushes.Transparent;
+            item.Btn.Foreground = isActive ? activeFg : mutedFg;
+            item.Btn.FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        if (tab == "Apps" || tab == "Activity") RefreshOpenAppsAndActivity();
+        if (tab == "Shelf") RenderShelfList();
+        if (tab == "Chats") RenderChats();
+        if (tab == "Alerts") RenderAlertsList();
+        if (tab == "Todo") RenderTodoList();
+    }
+
+    // ========================================================================
+    // 1. MEDIA TAB
+    // ========================================================================
+    private void UpdateMediaUi(MediaSessionSnapshot snap)
+    {
+        MediaSourceText.Text = $"{snap.SourceApp} · {(snap.IsPlaying ? "Playing" : snap.HasSession ? "Paused" : "Idle")}";
+        MediaTitleText.Text = snap.Title;
+        MediaArtistText.Text = snap.Artist;
+
+        _suppressSliderEvents = true;
+        MediaProgressSlider.Maximum = Math.Max(30, snap.DurationSeconds);
+        MediaProgressSlider.Value = Math.Clamp(snap.PositionSeconds, 0, MediaProgressSlider.Maximum);
+        _suppressSliderEvents = false;
+
+        MediaTimeText.Text = $"{FormatSec(snap.PositionSeconds)} / {FormatSec(snap.DurationSeconds)}";
+        MediaPlayBtn.Content = snap.IsPlaying ? "⏸ Pause" : "▶ Play";
+
+        if (snap.IsPlaying && string.IsNullOrEmpty(_pendingPowerAction))
+        {
+            PrimaryStatusText.Text = snap.Title;
+            SecondaryStatusText.Text = $"{snap.Artist} · {snap.SourceApp}";
+            MediaLyricCurrentText.Text = $"♪ {snap.Title} — {snap.Artist}";
+            MediaLyricNextText.Text = "Synced with live Windows SMTC audio session.";
+            MediaCaptionText.Text = $"Live Caption: {snap.SourceApp} audio active";
+        }
+        else if (string.IsNullOrEmpty(_pendingPowerAction))
+        {
+            PrimaryStatusText.Text = "Windows Notch";
+            SecondaryStatusText.Text = string.IsNullOrEmpty(_activityService.ActiveSummary)
+                ? "Click to expand · Drop files to pin"
+                : _activityService.ActiveSummary;
+        }
+    }
+
+    private static string FormatSec(double sec)
+    {
+        int s = Math.Max(0, (int)sec);
+        return $"{s / 60}:{s % 60:D2}";
+    }
+
+    private async void MediaPrev_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        await _mediaService.PreviousAsync();
+    }
+
+    private async void MediaPlayPause_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        await _mediaService.TogglePlayPauseAsync();
+    }
+
+    private async void MediaNext_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        await _mediaService.NextAsync();
+    }
+
+    private void MediaProgressSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressSliderEvents) return;
+        MediaTimeText.Text = $"{FormatSec(e.NewValue)} / {FormatSec(MediaProgressSlider.Maximum)}";
+    }
+
+    // ========================================================================
+    // 2. APPS TAB & 7. ACTIVITY TAB (Real Live Win32 Open Windows)
+    // ========================================================================
+    private void AppsRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        RefreshOpenAppsAndActivity();
+    }
+
+    private void ActivityRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        RefreshOpenAppsAndActivity();
+    }
+
+    private void RefreshOpenAppsAndActivity()
+    {
+        var windows = Win32Native.GetOpenDesktopWindows(_hwnd);
+        AppsCountText.Text = $"Open Windows · {windows.Count} active · Click to switch, × to close";
+        AppsListPanel.Children.Clear();
+
+        foreach (var w in windows)
+        {
+            var row = CreateCardBorder(w.IsForeground);
+            var dock = new DockPanel();
+
+            var closeBtn = new Button
+            {
+                Content = "×",
+                Style = (Style)Application.Current.Resources["DangerButtonStyle"],
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(8, 0, 0, 0),
+                ToolTip = $"Close {w.ProcessName}",
+            };
+            closeBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                Win32Native.CloseWindow(w.Handle);
+                ShowSpeechBubble($"Sent close request to {w.ProcessName}.", JangoMood.Neutral, speak: false);
+                RefreshOpenAppsAndActivity();
+            };
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            dock.Children.Add(closeBtn);
+
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = w.ProcessName + (w.IsForeground ? " · Focused" : ""),
+                Foreground = (Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 12,
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = w.Title,
+                Foreground = (Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 11,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            dock.Children.Add(stack);
+
+            row.Child = dock;
+            row.Cursor = Cursors.Hand;
+            row.MouseLeftButtonUp += (_, ev) =>
+            {
+                ev.Handled = true;
+                Win32Native.FocusWindow(w.Handle);
+                TransitionTo(NotchViewState.Collapsed);
+            };
+            AppsListPanel.Children.Add(row);
+        }
+
+        // Activity Tab: track VS Code, Terminal, Claude, ChatGPT
+        var tracked = windows.Where(w =>
+        {
+            var s = $"{w.ProcessName} {w.Title}".ToLowerInvariant();
+            return s.Contains("code") || s.Contains("terminal") || s.Contains("powershell") ||
+                   s.Contains("cmd") || s.Contains("claude") || s.Contains("chatgpt") || s.Contains("devenv");
+        }).ToList();
+
+        ActivityListPanel.Children.Clear();
+        ActivitySummaryText.Text = tracked.Count > 0
+            ? $"Tracked Coding & AI Sessions · {tracked.Count} active"
+            : "No VS Code, Terminal, Claude, or ChatGPT windows open right now";
+
+        _activityService.ActiveSummary = tracked.FirstOrDefault() is { } top
+            ? $"{top.ProcessName} · {top.Title}"
+            : string.Empty;
+
+        foreach (var job in tracked)
+        {
+            var card = CreateCardBorder(job.IsForeground);
+            var dock = new DockPanel();
+            var openBtn = new Button
+            {
+                Content = "Open App",
+                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                Padding = new Thickness(9, 3, 9, 3),
+            };
+            openBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                Win32Native.FocusWindow(job.Handle);
+            };
+            DockPanel.SetDock(openBtn, Dock.Right);
+            dock.Children.Add(openBtn);
+
+            var info = new StackPanel();
+            info.Children.Add(new TextBlock
+            {
+                Text = $"{job.ProcessName} · Working",
+                Foreground = (Brush)Application.Current.Resources["AccentCyanBrush"],
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+            });
+            info.Children.Add(new TextBlock
+            {
+                Text = job.Title,
+                Foreground = (Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontSize = 11.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            dock.Children.Add(info);
+            card.Child = dock;
+            ActivityListPanel.Children.Add(card);
+        }
+    }
+
+    // ========================================================================
+    // 3. SHELF TAB (Persisted Files, Folders & Snippets)
+    // ========================================================================
+    private void ShelfPin_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var text = ShelfQuickInput.Text.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        _settingsStore.Shelf.Insert(0, new ShelfEntryRecord
+        {
+            Kind = "text",
+            Name = text.Length > 34 ? text[..34] + "..." : text,
+            PathOrContent = text,
+            AddedAt = DateTime.Now.ToString("HH:mm"),
+        });
+        _settingsStore.SaveShelf();
+        ShelfQuickInput.Clear();
+        RenderShelfList();
+    }
+
+    private void RenderShelfList()
+    {
+        ShelfListPanel.Children.Clear();
+        if (_settingsStore.Shelf.Count == 0)
+        {
+            ShelfListPanel.Children.Add(new TextBlock
+            {
+                Text = "Shelf is empty. Drag any file or folder onto the notch pill to keep it handy.",
+                Foreground = (Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 11.5,
+                Margin = new Thickness(4, 12, 4, 4),
+            });
+            return;
+        }
+
+        foreach (var item in _settingsStore.Shelf.ToList())
+        {
+            var card = CreateCardBorder(false);
+            var dock = new DockPanel();
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal };
+            var openBtn = new Button
+            {
+                Content = item.Kind == "text" ? "Copy" : "Open",
+                Style = (Style)Application.Current.Resources["GlassButtonStyle"],
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(0, 0, 4, 0),
+            };
+            openBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                if (item.Kind == "text")
+                {
+                    Clipboard.SetText(item.PathOrContent);
+                    ShowSpeechBubble("Copied snippet to clipboard.", JangoMood.Happy, speak: false);
+                }
+                else
+                {
+                    TryShellOpen(item.PathOrContent);
+                }
+            };
+            actions.Children.Add(openBtn);
+
+            if (item.Kind != "text")
+            {
+                var revealBtn = new Button
+                {
+                    Content = "Explorer",
+                    Style = (Style)Application.Current.Resources["GlassButtonStyle"],
+                    Padding = new Thickness(8, 2, 8, 2),
+                    Margin = new Thickness(0, 0, 4, 0),
+                };
+                revealBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    try { Process.Start("explorer.exe", $"/select,\"{item.PathOrContent}\""); } catch { }
+                };
+                actions.Children.Add(revealBtn);
+            }
+
+            var delBtn = new Button
+            {
+                Content = "×",
+                Style = (Style)Application.Current.Resources["DangerButtonStyle"],
+                Padding = new Thickness(7, 2, 7, 2),
+            };
+            delBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                _settingsStore.Shelf.RemoveAll(s => s.Id == item.Id);
+                _settingsStore.SaveShelf();
+                RenderShelfList();
+            };
+            actions.Children.Add(delBtn);
+
+            DockPanel.SetDock(actions, Dock.Right);
+            dock.Children.Add(actions);
+
+            var info = new StackPanel();
+            info.Children.Add(new TextBlock
+            {
+                Text = item.Name,
+                Foreground = (Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 12,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            info.Children.Add(new TextBlock
+            {
+                Text = $"{item.Kind.ToUpperInvariant()} · {item.AddedAt} · {item.PathOrContent}",
+                Foreground = (Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 10.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            dock.Children.Add(info);
+
+            card.Child = dock;
+            ShelfListPanel.Children.Add(card);
+        }
+    }
+
+    // ========================================================================
+    // 4. CONTROL TAB
+    // ========================================================================
+    private void InitializeControlTabBindings()
+    {
+        var cfg = _settingsStore.Current;
+        ChkStartWithWindows.IsChecked = cfg.StartWithWindows;
+        ChkHideFullscreen.IsChecked = cfg.HideInFullscreen;
+        ChkHealthyBreaks.IsChecked = cfg.HealthyBreaksEnabled;
+        ChkClapControls.IsChecked = cfg.ClapControlsEnabled;
+        ChkHandGestures.IsChecked = cfg.HandGesturesEnabled;
+        ChkTtsVoice.IsChecked = cfg.TtsVoiceEnabled;
+        _suppressSliderEvents = true;
+        VolumeSlider.Value = cfg.Volume;
+        VolumeValueText.Text = $"{cfg.Volume}%";
+        _suppressSliderEvents = false;
+    }
+
+    private void SettingToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var cfg = _settingsStore.Current;
+        cfg.StartWithWindows = ChkStartWithWindows.IsChecked == true;
+        cfg.HideInFullscreen = ChkHideFullscreen.IsChecked == true;
+        cfg.HealthyBreaksEnabled = ChkHealthyBreaks.IsChecked == true;
+        cfg.ClapControlsEnabled = ChkClapControls.IsChecked == true;
+        cfg.HandGesturesEnabled = ChkHandGestures.IsChecked == true;
+        cfg.TtsVoiceEnabled = ChkTtsVoice.IsChecked == true;
+        Win32Native.SetStartWithWindows(cfg.StartWithWindows);
+        _settingsStore.Save();
+    }
+
+    private void LockPc_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        Win32Native.LockWorkStation();
+    }
+
+    private void SleepPc_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        Win32Native.PutPcToSleep();
+    }
+
+    private void RestartCountdown_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        StartPowerCountdown("restart");
+    }
+
+    private void ShutdownCountdown_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        StartPowerCountdown("shutdown");
+    }
+
+    private void StartPowerCountdown(string action)
+    {
+        _pendingPowerAction = action;
+        _powerCountdownSec = 10;
+        PowerCountdownText.Text = $"{(action == "restart" ? "Restarting" : "Shutting down")} in 10s — click Cancel Now to stop";
+        PowerCountdownBanner.Visibility = Visibility.Visible;
+        ShowSpeechBubble($"Scheduled {action} in 10 seconds. Cancel anytime.", JangoMood.Surprised, speak: true);
+    }
+
+    private void CancelCountdown_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _pendingPowerAction = null;
+        PowerCountdownBanner.Visibility = Visibility.Collapsed;
+        ShowSpeechBubble("Power countdown cancelled.", JangoMood.Happy, speak: true);
+    }
+
+    private static void ExecuteConfirmedPowerAction(string action)
+    {
+        try
+        {
+            var flag = action == "restart" ? "/r /t 0" : "/s /t 0";
+            Process.Start(new ProcessStartInfo("shutdown.exe", flag) { CreateNoWindow = true, UseShellExecute = false });
+        }
+        catch { }
+    }
+
+    private void StartBreakNow_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        LaunchHealthyBreakOverlay();
+    }
+
+    private void PrivacyScreen_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        TogglePrivacyScreen();
+    }
+
+    private void MuteToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        Win32Native.SendVirtualKey(Win32Native.VkVolumeMute);
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressSliderEvents || VolumeValueText is null) return;
+        int next = (int)Math.Round(e.NewValue);
+        int prev = _settingsStore.Current.Volume;
+        _settingsStore.Current.Volume = next;
+        VolumeValueText.Text = $"{next}%";
+        if (next > prev) Win32Native.SendVirtualKey(Win32Native.VkVolumeUp);
+        else if (next < prev) Win32Native.SendVirtualKey(Win32Native.VkVolumeDown);
+    }
+
+    private void TestDoubleClap_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (!string.IsNullOrEmpty(_pendingPowerAction))
+        {
+            _pendingPowerAction = null;
+            PowerCountdownBanner.Visibility = Visibility.Collapsed;
+            ShowSpeechBubble("Double clap detected — countdown cancelled!", JangoMood.Happy, speak: true);
+        }
+        else
+        {
+            ShowSpeechBubble("Double clap test: locks PC when active.", JangoMood.Surprised, speak: false);
+        }
+    }
+
+    private void TestTripleClap_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        StartPowerCountdown("restart");
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        UpdateStatusText.Text = "Checking GitHub releases (SHA-256)...";
+        var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
+        UpdateStatusText.Text = ok
+            ? $"Latest GitHub Release: {tag} · Current: v3.4.0 (SHA-256 verified)"
+            : "Offline check skipped · Current: v3.4.0";
+        PushDropletAlert("Update Check Complete", UpdateStatusText.Text, "Updater");
+    }
+
+    // ========================================================================
+    // 5. CHATS TAB
+    // ========================================================================
+    private void InitializeChatsSeed()
+    {
+        if (_chatThreads.Count > 0) return;
+        var t1 = new ChatThreadVm { Platform = "WhatsApp", Contact = "Maya Chen" };
+        t1.Messages.Add(("Maya Chen", "Did the GPU Jango update keep idle CPU under 1%?", "10:41", false));
+        _chatThreads.Add(t1);
+
+        var t2 = new ChatThreadVm { Platform = "Telegram", Contact = "Core Eng" };
+        t2.Messages.Add(("Core Eng", "v3.4.0 SHA-256 build verified cleanly.", "10:15", false));
+        _chatThreads.Add(t2);
+
+        var t3 = new ChatThreadVm { Platform = "Instagram", Contact = "Sara K." };
+        t3.Messages.Add(("Sara K.", "Sent a dark desk setup reel.", "09:50", false));
+        _chatThreads.Add(t3);
+    }
+
+    private void RenderChats()
+    {
+        ChatsThreadPanel.Children.Clear();
+        for (int i = 0; i < _chatThreads.Count; i++)
+        {
+            int idx = i;
+            var th = _chatThreads[i];
+            var card = CreateCardBorder(idx == _selectedChatIdx);
+            card.Cursor = Cursors.Hand;
+            card.MouseLeftButtonUp += (_, ev) =>
+            {
+                ev.Handled = true;
+                _selectedChatIdx = idx;
+                RenderChats();
+            };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock
+            {
+                Text = th.Contact,
+                Foreground = (Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 11.5,
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = $"{th.Platform} · {th.Messages.LastOrDefault().Text}",
+                Foreground = (Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 10.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            card.Child = sp;
+            ChatsThreadPanel.Children.Add(card);
+        }
+
+        if (_chatThreads.Count == 0) return;
+        var active = _chatThreads[Math.Clamp(_selectedChatIdx, 0, _chatThreads.Count - 1)];
+        ChatActiveHeaderText.Text = $"{active.Contact} · {active.Platform}";
+        ChatMessagesPanel.Children.Clear();
+        foreach (var m in active.Messages)
+        {
+            var bubble = new Border
+            {
+                Background = m.Outgoing
+                    ? (Brush)Application.Current.Resources["AccentCyanBgBrush"]
+                    : (Brush)Application.Current.Resources["CardSurfaceBrush"],
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 0, 5),
+                HorizontalAlignment = m.Outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            };
+            bubble.Child = new TextBlock
+            {
+                Text = $"{m.Text}  ({m.Time})",
+                Foreground = (Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            ChatMessagesPanel.Children.Add(bubble);
+        }
+    }
+
+    private void ChatSend_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        SendActiveChatReply();
+    }
+
+    private void ChatReplyInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            SendActiveChatReply();
+        }
+    }
+
+    private void SendActiveChatReply()
+    {
+        var text = ChatReplyInput.Text.Trim();
+        if (string.IsNullOrEmpty(text) || _chatThreads.Count == 0) return;
+        var active = _chatThreads[Math.Clamp(_selectedChatIdx, 0, _chatThreads.Count - 1)];
+        active.Messages.Add(("You", text, DateTime.Now.ToString("HH:mm"), true));
+        ChatReplyInput.Clear();
+        Clipboard.SetText(text);
+        RenderChats();
+        ShowSpeechBubble($"Reply logged & copied for {active.Contact} ({active.Platform}).", JangoMood.Happy, speak: false);
+    }
+
+    // ========================================================================
+    // 6. SEARCH TAB (Live YouTube / Music Search + Up-Next Queue)
+    // ========================================================================
+    private void SearchQueryInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            RunMusicSearch();
+        }
+    }
+
+    private void SearchGo_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        RunMusicSearch();
+    }
+
+    private async void RunMusicSearch()
+    {
+        var q = SearchQueryInput.Text.Trim();
+        if (string.IsNullOrEmpty(q)) return;
+
+        SearchStatusText.Text = $"Searching \"{q}\"...";
+        var results = await _searchService.SearchAsync(q);
+        SearchResultsPanel.Children.Clear();
+        SearchStatusText.Text = results.Count > 0
+            ? $"Found {results.Count} tracks for \"{q}\""
+            : $"No instant results — click Open YouTube Search for \"{q}\".";
+
+        foreach (var track in results)
+        {
+            var card = CreateCardBorder(false);
+            var dock = new DockPanel();
+            var btns = new StackPanel { Orientation = Orientation.Horizontal };
+
+            var openBtn = new Button
+            {
+                Content = "Play",
+                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(0, 0, 4, 0),
+            };
+            openBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                TryShellOpen(track.YoutubeSearchUrl);
+            };
+            btns.Children.Add(openBtn);
+
+            var qBtn = new Button
+            {
+                Content = "+ Queue",
+                Style = (Style)Application.Current.Resources["GlassButtonStyle"],
+                Padding = new Thickness(8, 2, 8, 2),
+            };
+            qBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                _upNextQueue.Add(track);
+                RenderUpNextQueue();
+            };
+            btns.Children.Add(qBtn);
+
+            DockPanel.SetDock(btns, Dock.Right);
+            dock.Children.Add(btns);
+
+            var info = new StackPanel();
+            info.Children.Add(new TextBlock
+            {
+                Text = track.Title,
+                Foreground = (Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 11.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            info.Children.Add(new TextBlock
+            {
+                Text = $"{track.Artist} · {track.DurationLabel}",
+                Foreground = (Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 10.5,
+            });
+            dock.Children.Add(info);
+            card.Child = dock;
+            SearchResultsPanel.Children.Add(card);
+        }
+    }
+
+    private void RenderUpNextQueue()
+    {
+        SearchQueuePanel.Children.Clear();
+        foreach (var item in _upNextQueue)
+        {
+            SearchQueuePanel.Children.Add(new TextBlock
+            {
+                Text = $"• {item.Title} — {item.Artist}",
+                Foreground = (Brush)Application.Current.Resources["SecondaryInkBrush"],
+                FontSize = 10.5,
+                Margin = new Thickness(0, 0, 0, 4),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+        }
+    }
+
+    // ========================================================================
+    // 8. ALERTS TAB
+    // ========================================================================
+    private void AlertsClear_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _notificationService.History.Clear();
+        DropletBannerBorder.Visibility = Visibility.Collapsed;
+        RenderAlertsList();
+    }
+
+    private void AlertsTestUsb_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        PushDropletAlert("USB-C Device Connected", "Audio interface & power delivery active.", "Devices");
+    }
+
+    private void AlertsTestBattery_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        PushDropletAlert("Battery Status", $"Current level: {BatteryText.Text}", "Power");
+    }
+
+    private void AlertsTestChat_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        PushDropletAlert("Maya Chen · WhatsApp", "Ready for the Windows Notch v3.4.0 demo!", "WhatsApp");
+    }
+
+    private void RenderAlertsList()
+    {
+        int unread = _notificationService.History.Count(a => a.Unread);
+        AlertsSummaryText.Text = $"Notification History · {_notificationService.History.Count} total · {unread} unread";
+        AlertsListPanel.Children.Clear();
+
+        if (_notificationService.History.Count == 0)
+        {
+            AlertsListPanel.Children.Add(new TextBlock
+            {
+                Text = "All caught up — no alerts yet.",
+                Foreground = (Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 11.5,
+                Margin = new Thickness(4, 10, 4, 4),
+            });
+            return;
+        }
+
+        foreach (var alert in _notificationService.History)
+        {
+            var card = CreateCardBorder(alert.Unread);
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock
+            {
+                Text = $"{alert.Source} · {alert.Timestamp}",
+                Foreground = (Brush)Application.Current.Resources["AccentCyanBrush"],
+                FontSize = 10,
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = alert.Title,
+                Foreground = (Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 11.5,
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = alert.Body,
+                Foreground = (Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            card.Child = sp;
+            AlertsListPanel.Children.Add(card);
+        }
+    }
+
+    // ========================================================================
+    // 9. TO-DO TAB (Natural Language + Quick Chips + Local Persistence)
+    // ========================================================================
+    private void TodoAdd_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        AddTodoFromText(TodoInputBox.Text, null);
+    }
+
+    private void TodoInputBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            AddTodoFromText(TodoInputBox.Text, null);
+        }
+    }
+
+    private void TodoQuickChip_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is Button btn && btn.Tag is string preset)
+        {
+            var raw = string.IsNullOrWhiteSpace(TodoInputBox.Text) ? "Quick reminder" : TodoInputBox.Text.Trim();
+            AddTodoFromText(raw, preset);
+        }
+    }
+
+    private void AddTodoFromText(string raw, string? preset)
+    {
+        var clean = (raw ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(clean)) return;
+
+        var parsed = _todoService.Parse(clean, DateTimeOffset.Now);
+        DateTimeOffset? dueAt = parsed.DueAt;
+        string dueLabel = parsed.DueLabel;
+
+        if (!string.IsNullOrEmpty(preset))
+        {
+            var now = DateTimeOffset.Now;
+            (dueAt, dueLabel) = preset switch
+            {
+                "15m" => (now.AddMinutes(15), "In 15 min"),
+                "1h" => (now.AddHours(1), "In 1 hr"),
+                "tonight" => (new DateTimeOffset(now.Year, now.Month, now.Day, 20, 0, 0, now.Offset), "Tonight · 8:00 PM"),
+                _ => (new DateTimeOffset(now.AddDays(1).Year, now.AddDays(1).Month, now.AddDays(1).Day, 9, 0, 0, now.Offset), "Tomorrow · 9:00 AM"),
+            };
+        }
+
+        _settingsStore.Todos.Insert(0, new TodoItemRecord
+        {
+            Title = parsed.Title,
+            DueAt = dueAt,
+            DueLabel = dueLabel,
+            Completed = false,
+        });
+        _settingsStore.SaveTodos();
+        TodoInputBox.Clear();
+        RenderTodoList();
+        ShowSpeechBubble($"Added task: {parsed.Title} ({dueLabel}).", JangoMood.Happy, speak: false);
+    }
+
+    private void RenderTodoList()
+    {
+        TodoListPanel.Children.Clear();
+        foreach (var todo in _settingsStore.Todos.ToList())
+        {
+            var card = CreateCardBorder(false);
+            var dock = new DockPanel();
+
+            var del = new Button
+            {
+                Content = "×",
+                Style = (Style)Application.Current.Resources["DangerButtonStyle"],
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(6, 0, 0, 0),
+            };
+            del.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                _settingsStore.Todos.RemoveAll(t => t.Id == todo.Id);
+                _settingsStore.SaveTodos();
+                RenderTodoList();
+            };
+            DockPanel.SetDock(del, Dock.Right);
+            dock.Children.Add(del);
+
+            var chk = new CheckBox
+            {
+                IsChecked = todo.Completed,
+                Content = $"{todo.Title}  ·  {todo.DueLabel}",
+                Style = (Style)Application.Current.Resources["GlassCheckStyle"],
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            chk.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                todo.Completed = chk.IsChecked == true;
+                _settingsStore.SaveTodos();
+                RenderTodoList();
+            };
+            dock.Children.Add(chk);
+            card.Child = dock;
+            TodoListPanel.Children.Add(card);
+        }
+    }
+
+    // ========================================================================
+    // BOTTOM JANGO QUICK COMMAND BAR
+    // ========================================================================
+    private void MoodCycle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var moods = (JangoMood[])Enum.GetValues(typeof(JangoMood));
+        int nextIdx = (Array.IndexOf(moods, _jangoMood) + 1) % moods.Length;
+        SetJangoMood(moods[nextIdx]);
+        ShowSpeechBubble($"Jango mood: {moods[nextIdx]}", moods[nextIdx], speak: false);
+    }
+
+    private void CommandAsk_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ExecuteQuickCommand(CommandInputBox.Text);
+    }
+
+    private void CommandInputBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            ExecuteQuickCommand(CommandInputBox.Text);
+        }
+    }
+
+    private async void ExecuteQuickCommand(string raw)
+    {
+        var text = (raw ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        CommandInputBox.Clear();
+        var lower = text.ToLowerInvariant();
+
+        if (lower.StartsWith("add ") || lower.StartsWith("remind "))
+        {
+            AddTodoFromText(text.Substring(text.IndexOf(' ') + 1), null);
+            SelectTab("Todo");
+        }
+        else if (lower.Contains("play") || lower.Contains("pause"))
+        {
+            await _mediaService.TogglePlayPauseAsync();
+            ShowSpeechBubble("Toggled media playback.", JangoMood.Happy, speak: true);
+        }
+        else if (lower.Contains("next"))
+        {
+            await _mediaService.NextAsync();
+            ShowSpeechBubble("Skipped to next track.", JangoMood.Happy, speak: true);
+        }
+        else if (lower.Contains("lock"))
+        {
+            Win32Native.LockWorkStation();
+        }
+        else if (lower.Contains("break"))
+        {
+            LaunchHealthyBreakOverlay();
+        }
+        else if (lower.Contains("privacy") || lower.Contains("standby"))
+        {
+            TogglePrivacyScreen();
+        }
+        else if (lower.StartsWith("search "))
+        {
+            SelectTab("Search");
+            SearchQueryInput.Text = text[7..].Trim();
+            RunMusicSearch();
+        }
+        else
+        {
+            ShowSpeechBubble($"Heard \"{text}\". Try 'add call mom at 5pm', 'play', 'search lofi', 'break', 'privacy', or 'lock'.", JangoMood.Happy, speak: true);
+        }
+    }
+
+    // ========================================================================
+    // SHARED VISUAL HELPERS
+    // ========================================================================
+    private static Border CreateCardBorder(bool highlighted)
+    {
+        return new Border
+        {
+            Background = highlighted
+                ? (Brush)Application.Current.Resources["AccentCyanBgBrush"]
+                : (Brush)Application.Current.Resources["CardSurfaceBrush"],
+            BorderBrush = highlighted
+                ? (Brush)Application.Current.Resources["AccentBorderBrush"]
+                : (Brush)Application.Current.Resources["GlassBorderBrush"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 0, 0, 6),
+        };
+    }
+
+    private static void TryShellOpen(string target)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        }
+        catch { }
+    }
+}

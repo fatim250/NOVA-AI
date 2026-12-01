@@ -634,11 +634,13 @@ async function startServer() {
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
       "WindowsNotch/WindowsNotch.csproj",
+      "WindowsNotch/app.manifest",
       "WindowsNotch/App.xaml",
       "WindowsNotch/App.xaml.cs",
       "WindowsNotch/MainWindow.xaml",
       "WindowsNotch/MainWindow.xaml.cs",
       "WindowsNotch/MainWindow.JangoGpu.cs",
+      "WindowsNotch/MainWindow.Tabs.cs",
       "WindowsNotch/MainWindow.VoiceAndActions.cs",
       "WindowsNotch/Services/CoreServices.cs",
     ];

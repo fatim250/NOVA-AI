@@ -7,7 +7,7 @@ using System.Windows.Media;
 namespace WindowsNotch;
 
 /// <summary>
-/// Single-instance WPF entry point with GPU hardware acceleration (Release 1.20.1).
+/// Single-instance WPF entry point with GPU hardware acceleration (v3.4.0 / Jango GPU 1.20.1).
 /// Supports --design-qa and --smoke-test CLI arguments.
 /// </summary>
 public partial class App : Application
@@ -17,7 +17,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        // Release 1.20.1: Enforce hardware-accelerated WPF composition pipeline
+        // Hardware-accelerated WPF composition pipeline
         RenderOptions.ProcessRenderMode = RenderMode.Default;
 
         var isAutomationRun = Array.Exists(e.Args, a =>
@@ -29,7 +29,6 @@ public partial class App : Application
             _instanceMutex = new Mutex(true, SingleInstanceMutexName, out var createdNew);
             if (!createdNew)
             {
-                // Single-instance guard: exit quietly when another instance is active
                 Shutdown(0);
                 return;
             }
