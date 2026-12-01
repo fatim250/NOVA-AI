@@ -1,1925 +1,1575 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
-  Bell,
   Code2,
-  Download,
-  FileText,
-  Folder,
-  History,
-  Volume2,
-  VolumeX,
-  X,
+  Coffee,
+  EyeOff,
+  FileCode2,
+  FolderOpen,
+  Globe,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Music2,
+  Sparkles,
+  Terminal,
+  Unlock,
 } from "lucide-react";
-import type {
-  AuditCategory,
-  AuditEvent,
-  DesktopApp,
-  GroundingSource,
-  MemoryInteraction,
-  NotchAIResponse,
-  RecycledFolder,
-  SandboxRoot,
-  SongTrack,
-  VaultState,
-  VirtualFolder,
-} from "./types/notch";
-import { DesktopSimulator } from "./components/DesktopSimulator";
-import { MemoryBufferView } from "./components/MemoryBufferView";
-import { AuditLogView } from "./components/AuditLogView";
-import { SourceCodeView, downloadWindowsNotchZip } from "./components/SourceCodeView";
-import { SecurityVaultModal } from "./components/SecurityVaultModal";
-import type { LiveVoiceStatus, OrbState } from "./components/DynamicNotch";
-import type { NotchSubView } from "./components/NotchBentoSubViews";
+import { WindowsNotchIsland } from "./components/WindowsNotchIsland";
+import { DropletNotifications } from "./components/DropletNotifications";
+import { HealthyBreakOverlay } from "./components/HealthyBreakOverlay";
+import { PrivacyStandbyOverlay } from "./components/PrivacyStandbyOverlay";
+import { NativeArchitectureDrawer } from "./components/NativeArchitectureDrawer";
 import { LiveVoiceSession, mergeTranscriptSegment } from "./utils/liveVoiceClient";
+import { LocalMicrophoneClapMonitor } from "./utils/clapDetector";
+import { buildQuickScheduleMs, parseNaturalLanguageTodo } from "./utils/todoParser";
 import {
-  cosineSimilarity,
-  generateSyntheticVoiceprint,
-  hashPassphrasePBKDF2,
-  sealCredentialEnvelope,
-  sha256ShortHex,
-  verifyPassphrasePBKDF2,
-} from "./utils/cryptoVault";
-import {
-  MEMORY_WINDOW_SIZE,
-  appendMemoryInteraction,
-  deriveMemorySummary,
-} from "./utils/memoryBuffer";
-import { isProtectedSystemProcess, validateSandboxedFolder } from "./utils/sandboxEngine";
-import {
-  fetchNotchSettings,
-  loadLocalNotchSettings,
-  persistNotchSettings,
-  readSystemAppearanceSignals,
-  resolveAutoGlassFinish,
-  type GlassFinish,
-  type NotchSettings,
-  type WindowAppearanceContext,
-} from "./utils/settingsStore";
-import {
-  NotificationService,
-  type NotchNotificationInput,
-  type NotificationSnapshot,
-} from "./utils/notificationService";
+  createInitialTodos,
+  DEFAULT_WINDOWS_NOTCH_SETTINGS,
+  INITIAL_ACTIVITY_JOBS,
+  INITIAL_ALERTS,
+  INITIAL_CHATS,
+  INITIAL_MEDIA_TRACKS,
+  INITIAL_OPEN_APPS,
+  INITIAL_SHELF_ITEMS,
+  INITIAL_USER_MEMORY,
+  loadLocalSection,
+  saveLocalSection,
+} from "./utils/windowsNotchStore";
+import type {
+  ChatConversation,
+  DesktopWindowApp,
+  DropletAlertItem,
+  JangoMood,
+  MediaTrackItem,
+  NotchState,
+  NotchTabId,
+  PendingChatConfirmation,
+  PowerCountdownState,
+  ShelfEntry,
+  TodoTaskItem,
+  TrackedActivityJob,
+  UserMemoryProfile,
+  WindowsNotchSettings,
+} from "./types/windowsNotch";
 
-type OverlayPanel = "memory" | "audit" | "source" | null;
-
-const INITIAL_FOLDERS: VirtualFolder[] = [
-  { id: "f-1", name: "Design Specs", root: "Desktop", createdAt: "09:14", itemCount: 4 },
-  { id: "f-2", name: "Release Notes", root: "Desktop", createdAt: "10:02", itemCount: 2 },
-  { id: "f-3", name: "Contracts 2026", root: "Documents", createdAt: "Yesterday", itemCount: 7 },
-  { id: "f-4", name: "Installers", root: "Downloads", createdAt: "Yesterday", itemCount: 3 },
-];
-
-const INITIAL_APPS: DesktopApp[] = [
-  {
-    id: "chrome",
-    name: "Google Chrome",
-    processName: "chrome.exe",
-    isOpen: false,
-    windowTitle: "Google Chrome — New Tab",
-    browserUrl: "https://www.google.com",
-    previewLines: [
-      "https://www.google.com",
-      "Ready — Ask the assistant to open any site or search right here.",
-    ],
-    x: 30,
-    y: 30,
-    zIndex: 2,
-  },
-  {
-    id: "vscode",
-    name: "VS Code",
-    processName: "Code.exe",
-    isOpen: false,
-    windowTitle: "Visual Studio Code — WindowsNotchPro",
-    previewLines: [
-      "[DllImport(\"NotchNative.dll\", CallingConvention = CallingConvention.Cdecl)]",
-      "private static extern int notch_set_window_rounded_corners(IntPtr hwnd, int pref);",
-      "// .NET 8 WPF · Per-Monitor V2 DPI · CompanionServer active",
-    ],
-    x: 40,
-    y: 40,
-    zIndex: 1,
-  },
-  {
-    id: "notepad",
-    name: "Notepad",
-    processName: "notepad.exe",
-    isOpen: false,
-    windowTitle: "Notepad — Meeting Notes.txt",
-    previewLines: [
-      "Q4 Launch Checklist",
-      "- Verify PBKDF2 200k vault derivation",
-      "- Run build.bat for standalone WindowsNotchPro.exe",
-    ],
-    x: 60,
-    y: 60,
-    zIndex: 1,
-  },
-  {
-    id: "calculator",
-    name: "Calculator",
-    processName: "CalculatorApp.exe",
-    isOpen: false,
-    windowTitle: "Calculator — Standard",
-    previewLines: ["Memory: 0", "200,000 × PBKDF2-HMAC-SHA256", "Result: 0.00"],
-    x: 80,
-    y: 80,
-    zIndex: 1,
-  },
-  {
-    id: "terminal",
-    name: "Terminal",
-    processName: "WindowsTerminal.exe",
-    isOpen: false,
-    windowTitle: "Windows Terminal — PowerShell 7",
-    previewLines: [
-      "PS C:\\WindowsNotchPro> .\\build.bat",
-      "[OK] dist\\WindowsNotchPro.exe + dist\\NotchNative.dll ready",
-    ],
-    x: 100,
-    y: 100,
-    zIndex: 1,
-  },
-  {
-    id: "edge",
-    name: "Edge",
-    processName: "msedge.exe",
-    isOpen: false,
-    windowTitle: "Microsoft Edge — Architecture Docs",
-    previewLines: [
-      "https://learn.microsoft.com/windows/win32/secauthn/credential-providers",
-      "ICredentialProvider · Named Pipe DACL SDDL reference",
-    ],
-    x: 120,
-    y: 120,
-    zIndex: 1,
-  },
-];
+function nowClock(): string {
+  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
 
 export default function App() {
-  const [activeOverlay, setActiveOverlay] = useState<OverlayPanel>(null);
-  const [explorerOpen, setExplorerOpen] = useState(false);
-  const [vaultModalOpen, setVaultModalOpen] = useState(false);
+  // Core Notch State Machine: droplet -> collapsed -> peek -> expanded -> hidden
+  const [notchState, setNotchState] = useState<NotchState>("droplet");
+  const [activeTab, setActiveTab] = useState<NotchTabId>("media");
+  const [jangoMood, setJangoMood] = useState<JangoMood>("happy");
+  const [speechBubble, setSpeechBubble] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // Assistant Identity (defaults to NOVA; user can rename or clear anytime) & Bento UI State
-  const [assistantName, setAssistantName] = useState("NOVA");
-  const [focusedAppId, setFocusedAppId] = useState<string | null>(null);
-  const [notchExpanded, setNotchExpanded] = useState(false);
-  const [activeNotchView, setActiveNotchView] = useState<NotchSubView>("bento");
-  const [orbState, setOrbState] = useState<OrbState>("idle");
-  const [liveStatus, setLiveStatus] = useState<LiveVoiceStatus>("disconnected");
-  const [liveInputTranscript, setLiveInputTranscript] = useState("");
-  const [liveOutputTranscript, setLiveOutputTranscript] = useState("");
-  // Persisted Notch Settings (Glass Finish, Notifications, TTS Mute)
-  const [notchSettings, setNotchSettings] = useState<NotchSettings>(() =>
-    loadLocalNotchSettings()
+  // Desktop environment state
+  const [desktopLocked, setDesktopLocked] = useState(false);
+  const [fullscreenAppActive, setFullscreenAppActive] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [usbDeviceConnected, setUsbDeviceConnected] = useState(true);
+  const [updateStatus, setUpdateStatus] = useState("Release 1.20.1 · Up to date (SHA-256 verified)");
+
+  // Persisted local sections (mirroring %APPDATA%\WindowsNotch)
+  const [settings, setSettings] = useState<WindowsNotchSettings>(() =>
+    loadLocalSection("settings", DEFAULT_WINDOWS_NOTCH_SETTINGS)
   );
-  const ttsMuted = notchSettings.ttsMuted;
-
-  const notificationServiceRef = useRef<NotificationService | null>(null);
-  if (!notificationServiceRef.current) {
-    notificationServiceRef.current = new NotificationService({
-      enabled: notchSettings.notificationsEnabled,
-    });
-  }
-  const [notifSnapshot, setNotifSnapshot] = useState<NotificationSnapshot>(() =>
-    notificationServiceRef.current!.getSnapshot()
+  const [shelfItems, setShelfItems] = useState<ShelfEntry[]>(() =>
+    loadLocalSection("shelf", INITIAL_SHELF_ITEMS)
+  );
+  const [todos, setTodos] = useState<TodoTaskItem[]>(() =>
+    loadLocalSection("todos", createInitialTodos())
+  );
+  const [userMemory, setUserMemory] = useState<UserMemoryProfile>(() =>
+    loadLocalSection("memory", INITIAL_USER_MEMORY)
   );
 
-  const [inputValue, setInputValue] = useState("");
-  const [lastReply, setLastReply] = useState(
-    "Ready. Click Mic for real-time voice, open Chrome, play a song, or give me a name whenever you like."
-  );
-  const [lastResolvedRef, setLastResolvedRef] = useState("");
-  const [lastSources, setLastSources] = useState<GroundingSource[]>([]);
-  const [lastError, setLastError] = useState<string | null>(null);
-  const [retryableError, setRetryableError] = useState(false);
+  // Live desktop collections
+  const [apps, setApps] = useState<DesktopWindowApp[]>(INITIAL_OPEN_APPS);
+  const [conversations, setConversations] = useState<ChatConversation[]>(INITIAL_CHATS);
+  const [activityJobs, setActivityJobs] = useState<TrackedActivityJob[]>(INITIAL_ACTIVITY_JOBS);
+  const [alerts, setAlerts] = useState<DropletAlertItem[]>(INITIAL_ALERTS);
+  const [activeBanners, setActiveBanners] = useState<DropletAlertItem[]>([]);
 
-  // Desktop Simulator State
-  const [isLocked, setIsLocked] = useState(false);
-  const [folders, setFolders] = useState<VirtualFolder[]>(INITIAL_FOLDERS);
-  const [recycledFolders, setRecycledFolders] = useState<RecycledFolder[]>([]);
-  const [apps, setApps] = useState<DesktopApp[]>(INITIAL_APPS);
-  const [cursorPos, setCursorPos] = useState({ x: 56, y: 52 });
-  const [clickRipple, setClickRipple] = useState<{ x: number; y: number; id: number } | null>(null);
-  const [isPatrolling, setIsPatrolling] = useState(false);
-  const [airMouseEnabled, setAirMouseEnabled] = useState(false);
-  const [volume, setVolume] = useState(64);
-
-  // In-Notch Song Search & Playback State
-  const [currentTrack, setCurrentTrack] = useState<SongTrack | null>(null);
-  const [isTrackPlaying, setIsTrackPlaying] = useState(false);
-  const [trackProgress, setTrackProgress] = useState(0);
-  const [songResults, setSongResults] = useState<SongTrack[]>([]);
-
-  // 20-Turn Sliding Window Short-Term Memory
-  const [memoryEntries, setMemoryEntries] = useState<MemoryInteraction[]>([]);
-  const [totalMemoryRecorded, setTotalMemoryRecorded] = useState(0);
-
-  // Structured Audit Log (audit.jsonl)
-  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([
-    {
-      id: "audit-boot",
-      timestamp: new Date().toISOString(),
-      category: "system",
-      event: "notch_initialized",
-      status: "allowed",
-      detail: "Per-Monitor V2 DPI · DWM rounded corners · 20-turn sliding memory buffer ready",
-      actor: "notch_ai",
-      prevHash: "0000000000000000",
-      entryHash: "4e9b21a7c3d018f2",
-    },
-  ]);
-
-  // Security Vault State (initialized with real PBKDF2-HMAC-SHA256 hash of demo passphrase "notch-2026")
-  const [vault, setVault] = useState<VaultState>({
-    passphraseConfigured: true,
-    passphraseSaltHex: "",
-    passphraseHashHex: "deriving...",
-    pbkdf2Iterations: 200_000,
-    windowsAccount: ".\\Alex",
-    dpapiBlobPreview: "DPAPI-V1::initializing...",
-    voiceprintEnrolled: true,
-    voiceprintVector: generateSyntheticVoiceprint("owner"),
-    voiceprintThreshold: 0.82,
-    voiceprintEnrolledAt: "Session Init",
-    failedAttempts: 0,
-    lockoutUntil: null,
-    captureIntruderSnapshot: true,
-    lastIntruderSnapshotAt: null,
-  });
-
-  const liveSessionRef = useRef<LiveVoiceSession | null>(null);
-  const liveInputAccRef = useRef<string>("");
-  const liveOutputAccRef = useRef<string>("");
-  const lastPromptRef = useRef<string>("");
+  // Media state + HTML5 audio engine
+  const [tracks, setTracks] = useState<MediaTrackItem[]>(INITIAL_MEDIA_TRACKS);
+  const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
+  const [queue, setQueue] = useState<MediaTrackItem[]>([]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [progressSec, setProgressSec] = useState(14);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const patrolTimerRef = useRef<number | null>(null);
-  const browserHideTimerRef = useRef<number | null>(null);
-  const lastHashRef = useRef<string>("4e9b21a7c3d018f2");
 
-  useEffect(() => {
-    const audio = new Audio();
-    audio.preload = "none";
-    audio.ontimeupdate = () => {
-      if (audio.duration && Number.isFinite(audio.duration)) {
-        setTrackProgress((audio.currentTime / audio.duration) * 100);
+  // Power countdown, Healthy Breaks & One-Time Postpone
+  const [powerCountdown, setPowerCountdown] = useState<PowerCountdownState | null>(null);
+  const [breakActive, setBreakActive] = useState(false);
+  const [breakSecondsLeft, setBreakSecondsLeft] = useState(180);
+  const [breakWarningVisible, setBreakWarningVisible] = useState(false);
+  const [breakWarningSeconds, setBreakWarningSeconds] = useState(60);
+  const [breakPostponedOnce, setBreakPostponedOnce] = useState(false);
+
+  // Clap detector
+  const [clapLevel, setClapLevel] = useState(0);
+  const [clapListening, setClapListening] = useState(false);
+  const clapMonitorRef = useRef<LocalMicrophoneClapMonitor | null>(null);
+
+  // Voice AI & Confirm-Before-Send
+  const [voiceStatus, setVoiceStatus] = useState<
+    "connecting" | "live" | "speaking" | "disconnected"
+  >("disconnected");
+  const [liveUserCaption, setLiveUserCaption] = useState("");
+  const [liveAssistantCaption, setLiveAssistantCaption] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [pendingChatConfirm, setPendingChatConfirm] =
+    useState<PendingChatConfirmation | null>(null);
+  const liveSessionRef = useRef<LiveVoiceSession | null>(null);
+
+  // Activity / idle tracking refs
+  const lastInteractionRef = useRef<number>(Date.now());
+  const bubbleTimerRef = useRef<number | null>(null);
+
+  const currentTrack = tracks[currentTrackIndex] ?? INITIAL_MEDIA_TRACKS[0];
+
+  // Persist local sections
+  useEffect(() => saveLocalSection("settings", settings), [settings]);
+  useEffect(() => saveLocalSection("shelf", shelfItems), [shelfItems]);
+  useEffect(() => saveLocalSection("todos", todos), [todos]);
+  useEffect(() => saveLocalSection("memory", userMemory), [userMemory]);
+
+  // Helper: speak text + show Jango speech bubble
+  const sayAsJango = useCallback(
+    (text: string, mood?: JangoMood, durationMs = 5600) => {
+      if (mood) setJangoMood(mood);
+      setSpeechBubble(text);
+      if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+      bubbleTimerRef.current = window.setTimeout(() => setSpeechBubble(""), durationMs);
+
+      if (
+        settings.ttsEnabled &&
+        !desktopLocked &&
+        !(isPlaying && settings.quietVoiceDuringMusic) &&
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window
+      ) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.rate = 1.03;
+          utter.pitch = 1.04;
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // Ignore unavailable speech synth
+        }
       }
-    };
-    audio.onended = () => {
-      setIsTrackPlaying(false);
-      setTrackProgress(100);
-    };
-    audio.onerror = () => {
-      setIsTrackPlaying(false);
-    };
-    audioRef.current = audio;
-
-    return () => {
-      liveSessionRef.current?.stop();
-      if (browserHideTimerRef.current) {
-        window.clearTimeout(browserHideTimerRef.current);
-      }
-      audio.pause();
-      audio.src = "";
-    };
-  }, []);
-
-  useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.volume = Math.max(0, Math.min(1, volume / 100));
-    }
-  }, [volume]);
-
-  // Subscribe to queued NotificationService & hydrate persisted backend settings on mount
-  useEffect(() => {
-    const svc = notificationServiceRef.current;
-    if (!svc) return;
-    const unsub = svc.subscribe(setNotifSnapshot);
-    return () => {
-      unsub();
-      svc.dispose();
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void fetchNotchSettings().then((remote) => {
-      if (!active || !remote) return;
-      // Preserve local preference if already stored; hydrate otherwise
-      const local = loadLocalNotchSettings();
-      const hasLocal =
-        typeof window !== "undefined" && Boolean(window.localStorage?.getItem("nova.notch.settings.v1"));
-      const merged = hasLocal ? local : remote;
-      setNotchSettings(merged);
-      notificationServiceRef.current?.setEnabled(merged.notificationsEnabled);
-      if (hasLocal) {
-        void persistNotchSettings(merged);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const updateSettings = useCallback((patch: Partial<NotchSettings>) => {
-    setNotchSettings((prev) => {
-      const next = { ...prev, ...patch };
-      if (typeof patch.notificationsEnabled === "boolean") {
-        notificationServiceRef.current?.setEnabled(patch.notificationsEnabled);
-      }
-      void persistNotchSettings(next);
-      return next;
-    });
-  }, []);
-
-  const hasInitializedAutoFinishRef = useRef(false);
-  const [appearanceTick, setAppearanceTick] = useState(0);
-
-  // Listen to live OS / Windows appearance media queries (Light/Dark, High Contrast, Reduced Transparency)
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const queries = [
-      window.matchMedia("(prefers-color-scheme: light)"),
-      window.matchMedia("(prefers-contrast: more)"),
-      window.matchMedia("(forced-colors: active)"),
-      window.matchMedia("(prefers-reduced-transparency: reduce)"),
-    ];
-    const onAppearanceChange = () => setAppearanceTick((n) => n + 1);
-    for (const mq of queries) {
-      mq.addEventListener("change", onAppearanceChange);
-    }
-    return () => {
-      for (const mq of queries) {
-        mq.removeEventListener("change", onAppearanceChange);
-      }
-    };
-  }, []);
-
-  const hasOpenWindow = explorerOpen || apps.some((a) => a.isOpen);
-  const windowAppearanceContext: WindowAppearanceContext = isLocked
-    ? "locked"
-    : isTrackPlaying
-    ? "media"
-    : focusedAppId === "chrome" || focusedAppId === "edge"
-    ? "browser"
-    : hasOpenWindow
-    ? "app"
-    : "desktop";
-
-  // Automatically adapt & persist glass finish whenever OS or window appearance changes
-  useEffect(() => {
-    if (!notchSettings.autoGlassFinish) {
-      hasInitializedAutoFinishRef.current = true;
-      return;
-    }
-    const signals = readSystemAppearanceSignals(windowAppearanceContext);
-    const resolved = resolveAutoGlassFinish(signals);
-    const isInitialMount = !hasInitializedAutoFinishRef.current;
-    hasInitializedAutoFinishRef.current = true;
-
-    if (resolved.finish !== notchSettings.glassFinish) {
-      updateSettings({ glassFinish: resolved.finish });
-      if (!isInitialMount) {
-        notificationServiceRef.current?.enqueue({
-          title: `Glass finish: ${resolved.finish}`,
-          body: `${resolved.reason} Saved to settings.`,
-          source: "Appearance",
-          severity: "info",
-          durationMs: 3200,
-        });
-      }
-    }
-  }, [
-    notchSettings.autoGlassFinish,
-    notchSettings.glassFinish,
-    windowAppearanceContext,
-    appearanceTick,
-    updateSettings,
-  ]);
-
-  const handleChangeGlassFinish = useCallback(
-    (finish: GlassFinish) => {
-      updateSettings({ glassFinish: finish, autoGlassFinish: false });
-      notificationServiceRef.current?.enqueue({
-        title: `Glass finish: ${finish}`,
-        body: "Saved to settings and applied to the Dynamic Notch surface.",
-        source: "Appearance",
-        severity: "info",
-        durationMs: 3200,
-      });
     },
-    [updateSettings]
+    [settings.ttsEnabled, settings.quietVoiceDuringMusic, isPlaying, desktopLocked]
   );
 
-  const handleToggleAutoGlassFinish = useCallback(() => {
-    if (notchSettings.autoGlassFinish) {
-      updateSettings({ autoGlassFinish: false });
+  // Helper: enqueue liquid droplet alert
+  const pushDropletAlert = useCallback((alert: DropletAlertItem) => {
+    setAlerts((prev) => [alert, ...prev].slice(0, 30));
+    setActiveBanners((prev) => [alert, ...prev.filter((b) => b.id !== alert.id)].slice(0, 4));
+    window.setTimeout(() => {
+      setActiveBanners((prev) => prev.filter((b) => b.id !== alert.id));
+    }, 6500);
+  }, []);
+
+  // Boot sequence: liquid droplet -> frosted smoked-glass pill
+  useEffect(() => {
+    const morphTimer = window.setTimeout(() => {
+      setNotchState("collapsed");
+      const hour = new Date().getHours();
+      const greeting =
+        hour < 12
+          ? `Good morning, ${userMemory.name}. Ready when you are.`
+          : hour < 18
+          ? `Good afternoon, ${userMemory.name}. Jango is running on GPU transforms.`
+          : `Good evening, ${userMemory.name}. Quiet focus mode is ready.`;
+      setSpeechBubble(greeting);
+      bubbleTimerRef.current = window.setTimeout(() => setSpeechBubble(""), 5000);
+    }, 460);
+    return () => window.clearTimeout(morphTimer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Fullscreen hide synchronization
+  useEffect(() => {
+    if (desktopLocked) {
+      setNotchState("hidden");
       return;
     }
-    const resolved = resolveAutoGlassFinish(readSystemAppearanceSignals(windowAppearanceContext));
-    updateSettings({ autoGlassFinish: true, glassFinish: resolved.finish });
-    notificationServiceRef.current?.enqueue({
-      title: `Glass finish: ${resolved.finish}`,
-      body: `Auto appearance enabled. ${resolved.reason}`,
-      source: "Appearance",
-      severity: "info",
-      durationMs: 3200,
-    });
-  }, [notchSettings.autoGlassFinish, windowAppearanceContext, updateSettings]);
+    if (fullscreenAppActive && settings.hideInFullscreen) {
+      setNotchState("hidden");
+    } else if (notchState === "hidden") {
+      setNotchState("collapsed");
+    }
+  }, [fullscreenAppActive, settings.hideInFullscreen, desktopLocked, notchState]);
 
-  const handleNotify = useCallback((input: NotchNotificationInput) => {
-    notificationServiceRef.current?.enqueue(input);
-  }, []);
-
-  const handleDismissNotification = useCallback(() => {
-    notificationServiceRef.current?.dismissCurrent();
-  }, []);
-
-  // Initialize real PBKDF2 hash & DPAPI envelope on mount
+  // Inactivity tracking -> Jango gets sleepy + optional privacy standby
   useEffect(() => {
+    const touch = () => {
+      lastInteractionRef.current = Date.now();
+      setJangoMood((m) => (m === "sleepy" ? "neutral" : m));
+    };
+    window.addEventListener("pointermove", touch, { passive: true });
+    window.addEventListener("keydown", touch);
+
+    const idleCheck = window.setInterval(() => {
+      if (desktopLocked || breakActive || privacyOpen || fullscreenAppActive) return;
+      const idleSec = (Date.now() - lastInteractionRef.current) / 1000;
+      if (idleSec >= 65 && !isPlaying) {
+        setJangoMood("sleepy");
+      }
+      if (
+        settings.standbyPrivacyEnabled &&
+        idleSec >= settings.standbyIdleSeconds &&
+        !isPlaying
+      ) {
+        setPrivacyOpen(true);
+      }
+    }, 5000);
+
+    return () => {
+      window.removeEventListener("pointermove", touch);
+      window.removeEventListener("keydown", touch);
+      window.clearInterval(idleCheck);
+    };
+  }, [
+    desktopLocked,
+    breakActive,
+    privacyOpen,
+    fullscreenAppActive,
+    isPlaying,
+    settings.standbyPrivacyEnabled,
+    settings.standbyIdleSeconds,
+  ]);
+
+  // Global keyboard shortcut: Ctrl+Alt+P for Privacy Standby
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        if (!desktopLocked && !fullscreenAppActive) {
+          setPrivacyOpen((v) => !v);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [desktopLocked, fullscreenAppActive]);
+
+  // Real HTML5 audio playback + volume ducking during voice AI speech
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const baseVolume = settings.muted ? 0 : settings.volume / 100;
+    const duckFactor =
+      settings.duckMediaDuringSpeech && voiceStatus === "speaking" ? 0.22 : 1;
+    audio.volume = Math.max(0, Math.min(1, baseVolume * duckFactor));
+  }, [settings.volume, settings.muted, settings.duckMediaDuringSpeech, voiceStatus]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (currentTrack.previewUrl) {
+      if (audio.src !== currentTrack.previewUrl) {
+        audio.src = currentTrack.previewUrl;
+      }
+      if (isPlaying) {
+        audio.play().catch(() => {});
+      } else {
+        audio.pause();
+      }
+    } else {
+      audio.pause();
+    }
+  }, [currentTrack.previewUrl, isPlaying]);
+
+  // Smooth progress timer for synchronized karaoke lyrics & Up-Next queue advancement
+  useEffect(() => {
+    if (!isPlaying) return;
+    const id = window.setInterval(() => {
+      setProgressSec((prev) => {
+        if (prev + 1 >= currentTrack.durationSec) {
+          if (queue.length > 0) {
+            const [nextQueued, ...rest] = queue;
+            setQueue(rest);
+            setTracks((list) => {
+              const existingIdx = list.findIndex((t) => t.id === nextQueued.id);
+              if (existingIdx >= 0) {
+                setCurrentTrackIndex(existingIdx);
+                return list;
+              }
+              setCurrentTrackIndex(list.length);
+              return [...list, nextQueued];
+            });
+          } else {
+            setCurrentTrackIndex((idx) => (idx + 1) % tracks.length);
+          }
+          return 0;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isPlaying, currentTrack.durationSec, queue, tracks.length]);
+
+  // Activity job elapsed timer
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setActivityJobs((prev) =>
+        prev.map((job) =>
+          job.status === "working" ? { ...job, elapsedSec: job.elapsedSec + 1 } : job
+        )
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Power countdown timer
+  useEffect(() => {
+    if (!powerCountdown) return;
+    const id = window.setInterval(() => {
+      setPowerCountdown((curr) => {
+        if (!curr) return null;
+        if (curr.secondsLeft <= 1) {
+          if (curr.action === "restart") {
+            sayAsJango("Restart countdown completed. Locking workspace session.", "surprised");
+            setDesktopLocked(true);
+          } else {
+            sayAsJango("Shutdown countdown completed. Entering standby.", "sleepy");
+            setDesktopLocked(true);
+          }
+          return null;
+        }
+        return { ...curr, secondsLeft: curr.secondsLeft - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [powerCountdown, sayAsJango]);
+
+  // Break warning 1-minute countdown -> launches break overlay
+  useEffect(() => {
+    if (!breakWarningVisible) return;
+    const id = window.setInterval(() => {
+      setBreakWarningSeconds((s) => {
+        if (s <= 1) {
+          setBreakWarningVisible(false);
+          setBreakSecondsLeft(settings.breakDurationSeconds);
+          setBreakActive(true);
+          setBreakPostponedOnce(false);
+          return 60;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [breakWarningVisible, settings.breakDurationSeconds]);
+
+  // Active Healthy Break countdown
+  useEffect(() => {
+    if (!breakActive) return;
+    const id = window.setInterval(() => {
+      setBreakSecondsLeft((s) => {
+        if (s <= 1) {
+          setBreakActive(false);
+          sayAsJango("Break complete! Great job resting your eyes and shoulders.", "happy");
+          return settings.breakDurationSeconds;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [breakActive, settings.breakDurationSeconds, sayAsJango]);
+
+  // Lock screen isolation: stop mic, voice live, claps, break, privacy cleanly
+  const handleLockPc = useCallback(() => {
+    liveSessionRef.current?.stop();
+    liveSessionRef.current = null;
+    clapMonitorRef.current?.stop();
+    setClapListening(false);
+    setPowerCountdown(null);
+    setBreakActive(false);
+    setBreakWarningVisible(false);
+    setPrivacyOpen(false);
+    setDesktopLocked(true);
+  }, []);
+
+  // Clap sequence handler (2 claps = lock or cancel countdown, 3 claps = restart countdown)
+  const handleClapAction = useCallback(
+    (action: "lock_or_cancel" | "restart_countdown") => {
+      if (desktopLocked) return;
+      if (action === "lock_or_cancel") {
+        if (powerCountdown) {
+          setPowerCountdown(null);
+          sayAsJango("Double clap detected — power countdown cancelled.", "happy");
+        } else {
+          sayAsJango("Double clap detected — locking desktop.", "surprised");
+          window.setTimeout(() => handleLockPc(), 450);
+        }
+      } else {
+        setPowerCountdown({ action: "restart", secondsLeft: 10 });
+        sayAsJango("Triple clap detected — restart countdown started (10s).", "surprised");
+      }
+    },
+    [desktopLocked, powerCountdown, sayAsJango, handleLockPc]
+  );
+
+  // Sync optional local Web Audio clap monitor cleanly
+  useEffect(() => {
+    if (!settings.clapControlsEnabled || desktopLocked || isPlaying || voiceStatus !== "disconnected") {
+      clapMonitorRef.current?.stop();
+      setClapListening(false);
+      setClapLevel(0);
+      return;
+    }
+    const monitor = new LocalMicrophoneClapMonitor();
+    clapMonitorRef.current = monitor;
     let active = true;
-    (async () => {
-      const hashed = await hashPassphrasePBKDF2("notch-2026");
-      const blob = await sealCredentialEnvelope(".\\Alex", "demo-windows-session-secret");
-      if (!active) return;
-      setVault((prev) => ({
-        ...prev,
-        passphraseSaltHex: hashed.saltHex,
-        passphraseHashHex: hashed.hashHex,
-        pbkdf2Iterations: hashed.iterations,
-        dpapiBlobPreview: blob,
-      }));
-    })();
+    monitor
+      .start({
+        isSuppressed: () => desktopLocked || isPlaying || voiceStatus !== "disconnected",
+        onLevel: (lvl) => setClapLevel(lvl),
+        onAction: (action) =>
+          handleClapAction(action === "double_clap" ? "lock_or_cancel" : "restart_countdown"),
+      })
+      .then((ok) => {
+        if (active) setClapListening(ok);
+      })
+      .catch(() => {
+        if (active) setClapListening(false);
+      });
+
     return () => {
       active = false;
+      monitor.stop();
     };
+  }, [settings.clapControlsEnabled, desktopLocked, isPlaying, voiceStatus, handleClapAction]);
+
+  // Actions
+  const handleFocusApp = useCallback(
+    (id: string) => {
+      setApps((prev) =>
+        prev.map((a) => ({
+          ...a,
+          isFocused: a.id === id,
+        }))
+      );
+      const found = apps.find((a) => a.id === id);
+      if (found) {
+        sayAsJango(`Switched to ${found.name}.`, "neutral", 3200);
+      }
+    },
+    [apps, sayAsJango]
+  );
+
+  const handleCloseApp = useCallback(
+    (id: string) => {
+      const target = apps.find((a) => a.id === id);
+      setApps((prev) => {
+        const remaining = prev.filter((a) => a.id !== id);
+        if (remaining.length > 0 && !remaining.some((r) => r.isFocused)) {
+          remaining[0] = { ...remaining[0], isFocused: true };
+        }
+        return remaining;
+      });
+      if (target) {
+        sayAsJango(`Closed ${target.name}.`, "neutral", 3000);
+      }
+    },
+    [apps, sayAsJango]
+  );
+
+  const handlePlayTrack = useCallback((track: MediaTrackItem) => {
+    setTracks((prev) => {
+      const idx = prev.findIndex((t) => t.id === track.id);
+      if (idx >= 0) {
+        setCurrentTrackIndex(idx);
+        return prev;
+      }
+      setCurrentTrackIndex(prev.length);
+      return [...prev, track];
+    });
+    setProgressSec(0);
+    setIsPlaying(true);
+    setActiveTab("media");
   }, []);
 
-  // Keep-awake autonomous mouse patrol loop
-  useEffect(() => {
-    if (!isPatrolling || isLocked) {
-      if (patrolTimerRef.current) {
-        window.clearInterval(patrolTimerRef.current);
-        patrolTimerRef.current = null;
-      }
-      return;
-    }
-    const waypoints = [
-      { x: 34, y: 42 },
-      { x: 68, y: 42 },
-      { x: 64, y: 66 },
-      { x: 38, y: 64 },
-    ];
-    let idx = 0;
-    patrolTimerRef.current = window.setInterval(() => {
-      idx = (idx + 1) % waypoints.length;
-      setCursorPos(waypoints[idx]);
-    }, 1800);
-    return () => {
-      if (patrolTimerRef.current) {
-        window.clearInterval(patrolTimerRef.current);
-        patrolTimerRef.current = null;
-      }
-    };
-  }, [isPatrolling, isLocked]);
-
-  const appendAudit = useCallback(
-    async (
-      category: AuditCategory,
-      event: string,
-      status: AuditEvent["status"],
-      detail: string,
-      actor = "notch_ai"
-    ) => {
-      const timestamp = new Date().toISOString();
-      const prevHash = lastHashRef.current;
-      const entryHash = await sha256ShortHex(
-        `${timestamp}|${category}|${event}|${status}|${detail}|${prevHash}`
+  const handleSendChatReply = useCallback(
+    (conversationId: string, text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId
+            ? {
+                ...c,
+                unreadCount: 0,
+                messages: [
+                  ...c.messages,
+                  {
+                    id: `out-${Date.now()}`,
+                    sender: "You",
+                    text: clean,
+                    timestamp: nowClock(),
+                    outgoing: true,
+                  },
+                ],
+              }
+            : c
+        )
       );
-      lastHashRef.current = entryHash;
-      setAuditEvents((prev) => [
-        {
-          id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          timestamp,
-          category,
-          event,
-          status,
-          detail,
-          actor,
-          prevHash,
-          entryHash,
-        },
-        ...prev,
-      ]);
     },
     []
   );
 
-  const speakTalkBack = useCallback(
-    (text: string) => {
-      if (ttsMuted || typeof window === "undefined" || !("speechSynthesis" in window)) {
-        setOrbState(isLocked ? "locked" : "idle");
-        return;
-      }
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.rate = 1.04;
-        utterance.pitch = 1.0;
-        utterance.onstart = () => setOrbState("speaking");
-        utterance.onend = () => setOrbState(isLocked ? "locked" : "idle");
-        utterance.onerror = () => setOrbState(isLocked ? "locked" : "idle");
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        setOrbState(isLocked ? "locked" : "idle");
-      }
+  const handleAddTodo = useCallback(
+    (rawInput: string, preset?: "15m" | "1h" | "tonight" | "tomorrow") => {
+      const parsed = parseNaturalLanguageTodo(rawInput);
+      const quick = preset ? buildQuickScheduleMs(preset) : null;
+      const newTodo: TodoTaskItem = {
+        id: `todo-${Date.now()}`,
+        title: parsed.title,
+        rawInput,
+        dueAtMs: quick ? quick.dueAtMs : parsed.dueAtMs,
+        dueLabel: quick ? quick.dueLabel : parsed.dueLabel,
+        completed: false,
+        createdAtMs: Date.now(),
+      };
+      setTodos((prev) => [newTodo, ...prev]);
+      sayAsJango(`Added reminder: ${newTodo.title} (${newTodo.dueLabel}).`, "happy");
     },
-    [ttsMuted, isLocked]
+    [sayAsJango]
   );
 
-  const recordToMemory = useCallback(
-    (
-      userInput: string,
-      action: NotchAIResponse["action"],
-      assistantReply: string,
-      outcome: MemoryInteraction["outcome"],
-      meta?: { target?: string; newName?: string; root?: SandboxRoot; resolvedReference?: string }
-    ) => {
-      setMemoryEntries((prev) => {
-        const res = appendMemoryInteraction(
-          prev,
-          {
-            timestamp: new Date().toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-            }),
-            userInput,
-            action,
-            target: meta?.target,
-            newName: meta?.newName,
-            root: meta?.root,
-            resolvedReference: meta?.resolvedReference || undefined,
-            assistantReply,
-            outcome,
-          },
-          totalMemoryRecorded
-        );
-        setTotalMemoryRecorded(res.totalRecorded);
-        return res.entries;
-      });
-    },
-    [totalMemoryRecorded]
-  );
+  // Voice Live Session toggle (Gemini 3.8 Live)
+  const handleToggleVoiceLive = useCallback(() => {
+    if (voiceStatus !== "disconnected") {
+      liveSessionRef.current?.stop();
+      liveSessionRef.current = null;
+      setVoiceStatus("disconnected");
+      setLiveUserCaption("");
+      setLiveAssistantCaption("");
+      return;
+    }
 
-  const handleAttempt2FAUnlock = useCallback(
-    async (
-      passphrase: string,
-      speakerMode: "owner" | "impostor"
-    ): Promise<{ ok: boolean; message: string; similarity: number }> => {
-      const now = Date.now();
-      if (vault.lockoutUntil && vault.lockoutUntil > now) {
-        const secs = Math.ceil((vault.lockoutUntil - now) / 1000);
-        const msg = `Rate-limited for ${secs}s after repeated failed attempts.`;
-        await appendAudit("security", "unlock_blocked_lockout", "blocked", msg, "session0_service");
-        return { ok: false, message: msg, similarity: 0 };
-      }
-
-      const probeVec = generateSyntheticVoiceprint(
-        speakerMode === "owner" ? "owner_verify" : "impostor"
-      );
-      const similarity = cosineSimilarity(vault.voiceprintVector, probeVec);
-      const voiceOk = vault.voiceprintEnrolled && similarity >= vault.voiceprintThreshold;
-      const passOk = await verifyPassphrasePBKDF2(
-        passphrase,
-        vault.passphraseSaltHex,
-        vault.passphraseHashHex
-      );
-
-      if (passOk && voiceOk) {
-        setVault((prev) => ({ ...prev, failedAttempts: 0, lockoutUntil: null }));
-        setIsLocked(false);
-        setOrbState("idle");
-        const okMsg = `Unlocked via Session-0 Named Pipe (voice similarity ${similarity.toFixed(2)}).`;
-        setLastReply(okMsg);
-        speakTalkBack("Welcome back. Workstation unlocked with two-factor voice verification.");
-        await appendAudit("security", "unlock_2fa_success", "allowed", okMsg, "session0_service");
-        return { ok: true, message: okMsg, similarity };
-      }
-
-      const nextFailures = vault.failedAttempts + 1;
-      const reason = !passOk
-        ? "Passphrase mismatch"
-        : `Voiceprint impostor rejected (${similarity.toFixed(2)} < ${vault.voiceprintThreshold.toFixed(2)})`;
-
-      if (nextFailures >= 3) {
-        const lockoutUntil = now + 60_000;
-        setVault((prev) => ({
+    const session = new LiveVoiceSession({
+      onStatusChange: (st) => {
+        setVoiceStatus(st);
+        if (st === "speaking") setJangoMood("happy");
+      },
+      onInputTranscript: (delta) => {
+        setLiveUserCaption((prev) => mergeTranscriptSegment(prev, delta));
+      },
+      onOutputTranscript: (delta) => {
+        setLiveAssistantCaption((prev) => mergeTranscriptSegment(prev, delta));
+      },
+      onTurnComplete: () => {
+        setUserMemory((prev) => ({
           ...prev,
-          failedAttempts: 0,
-          lockoutUntil,
-          lastIntruderSnapshotAt: prev.captureIntruderSnapshot
-            ? new Date().toLocaleTimeString()
-            : prev.lastIntruderSnapshotAt,
-        }));
-        const lockMsg = `${reason}. 3 failed attempts — locked out for 60 seconds.`;
-        await appendAudit(
-          "security",
-          "unlock_brute_force_lockout",
-          "blocked",
-          `${lockMsg}${vault.captureIntruderSnapshot ? " Intruder webcam snapshot captured." : ""}`,
-          "session0_service"
-        );
-        speakTalkBack("Access denied. Three failed attempts triggered a sixty second security lockout.");
-        return { ok: false, message: lockMsg, similarity };
-      }
-
-      setVault((prev) => ({ ...prev, failedAttempts: nextFailures }));
-      const failMsg = `${reason} (${nextFailures}/3 attempts).`;
-      await appendAudit("security", "unlock_2fa_failed", "blocked", failMsg, "session0_service");
-      speakTalkBack(reason);
-      return { ok: false, message: failMsg, similarity };
-    },
-    [vault, appendAudit, speakTalkBack]
-  );
-
-  const handleEmergencyStop = useCallback(() => {
-    setIsPatrolling(false);
-    setAirMouseEnabled(false);
-    const msg = "Emergency stop engaged. Mouse patrol and Air-Mouse halted.";
-    setLastReply(msg);
-    setLastResolvedRef("");
-    appendAudit("mouse", "emergency_stop", "warning", msg);
-    speakTalkBack(msg);
-  }, [appendAudit, speakTalkBack]);
-
-  const handleTriggerGesture = useCallback(
-    (gesture: "Pointing_Up" | "Closed_Fist" | "Thumb_Up" | "Thumb_Down") => {
-      if (gesture === "Pointing_Up") {
-        const nx = 22 + Math.round(Math.random() * 58);
-        const ny = 24 + Math.round(Math.random() * 50);
-        setCursorPos({ x: nx, y: ny });
-        setLastReply(`Air-Mouse Pointing_Up tracked with EMA smoothing to (${nx}%, ${ny}%).`);
-        appendAudit("mouse", "gesture_pointing_up", "allowed", `EMA cursor -> (${nx}%, ${ny}%)`);
-      } else if (gesture === "Thumb_Up") {
-        setVolume((v) => Math.min(100, v + 10));
-        setLastReply("Gesture Thumb_Up detected. System volume raised.");
-        appendAudit("mouse", "gesture_thumb_up", "allowed", "Volume +10%");
-      } else if (gesture === "Thumb_Down") {
-        setVolume((v) => Math.max(0, v - 10));
-        setLastReply("Gesture Thumb_Down detected. System volume lowered.");
-        appendAudit("mouse", "gesture_thumb_down", "allowed", "Volume -10%");
-      } else if (gesture === "Closed_Fist") {
-        setAirMouseEnabled(false);
-        setIsPatrolling(false);
-        setIsLocked(true);
-        setOrbState("locked");
-        setLastReply("Gesture Closed_Fist detected. Workstation locked; Session-0 voice active.");
-        appendAudit("security", "gesture_closed_fist_lock", "allowed", "LockWorkStation()");
-        speakTalkBack("Workstation locked via Closed Fist gesture.");
-      }
-    },
-    [appendAudit, speakTalkBack]
-  );
-
-  const playTrackInNotch = useCallback(
-    async (track: SongTrack) => {
-      const audio = audioRef.current;
-      if (!audio) return;
-      try {
-        audio.pause();
-        audio.src = track.previewUrl;
-        audio.currentTime = 0;
-        audio.volume = Math.max(0, Math.min(1, volume / 100));
-        setCurrentTrack(track);
-        setTrackProgress(0);
-        await audio.play();
-        setIsTrackPlaying(true);
-        await appendAudit(
-          "system",
-          "notch_song_play",
-          "allowed",
-          `${track.title} — ${track.artist}`
-        );
-      } catch {
-        setIsTrackPlaying(false);
-        setLastError("Browser blocked autoplay. Click Play on the Notch player to start audio.");
-      }
-    },
-    [volume, appendAudit]
-  );
-
-  const handleTogglePlayPause = useCallback(async () => {
-    const audio = audioRef.current;
-    if (!audio || !currentTrack) return;
-    if (isTrackPlaying) {
-      audio.pause();
-      setIsTrackPlaying(false);
-    } else {
-      try {
-        await audio.play();
-        setIsTrackPlaying(true);
-      } catch {
-        setIsTrackPlaying(false);
-      }
-    }
-  }, [currentTrack, isTrackPlaying]);
-
-  const handleStopTrack = useCallback(() => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.pause();
-      audio.currentTime = 0;
-      audio.src = "";
-    }
-    setIsTrackPlaying(false);
-    setTrackProgress(0);
-    setCurrentTrack(null);
-    appendAudit("system", "notch_song_stop", "allowed", "Stopped in-Notch audio playback");
-  }, [appendAudit]);
-
-  const handleNextTrack = useCallback(() => {
-    if (songResults.length === 0) return;
-    const idx = currentTrack ? songResults.findIndex((t) => t.id === currentTrack.id) : -1;
-    const next = songResults[(idx + 1) % songResults.length];
-    if (next) void playTrackInNotch(next);
-  }, [songResults, currentTrack, playTrackInNotch]);
-
-  const handlePrevTrack = useCallback(() => {
-    if (songResults.length === 0) return;
-    const idx = currentTrack ? songResults.findIndex((t) => t.id === currentTrack.id) : 0;
-    const prev = songResults[(idx - 1 + songResults.length) % songResults.length];
-    if (prev) void playTrackInNotch(prev);
-  }, [songResults, currentTrack, playTrackInNotch]);
-
-  const handleSearchSongsDirect = useCallback(
-    async (query: string) => {
-      try {
-        const res = await fetch(`/api/music/search?q=${encodeURIComponent(query)}`);
-        const data = await res.json();
-        const tracks: SongTrack[] = Array.isArray(data?.tracks) ? data.tracks : [];
-        setSongResults(tracks);
-        if (tracks.length > 0) {
-          await playTrackInNotch(tracks[0]);
-          setLastReply(`Playing ${tracks[0].title} by ${tracks[0].artist} in NOVA Media.`);
-          await appendAudit("system", "notch_song_search", "allowed", `Direct search "${query}" -> ${tracks[0].title}`);
-        }
-      } catch {
-        setLastError("Could not reach song catalog right now.");
-      }
-    },
-    [playTrackInNotch, appendAudit]
-  );
-
-  const handleToggleKeepAwake = useCallback(() => {
-    setIsPatrolling((prev) => {
-      const next = !prev;
-      const msg = next
-        ? "Coffee Keep-Awake enabled — autonomous mouse patrol active."
-        : "Coffee Keep-Awake disabled — mouse patrol stopped.";
-      setLastReply(msg);
-      appendAudit("mouse", next ? "coffee_keep_awake_on" : "coffee_keep_awake_off", "allowed", msg);
-      handleNotify({
-        title: next ? "Keep-Awake Active" : "Keep-Awake Stopped",
-        body: next ? "Autonomous mouse patrol is keeping your PC awake." : "Cursor patrol paused.",
-        source: "Coffee",
-        severity: next ? "success" : "info",
-        durationMs: 3600,
-      });
-      return next;
-    });
-  }, [appendAudit, handleNotify]);
-
-  const handleToggleAirMouse = useCallback(() => {
-    setAirMouseEnabled((prev) => {
-      const next = !prev;
-      const msg = next ? "MediaPipe Air-Mouse enabled." : "MediaPipe Air-Mouse disabled.";
-      setLastReply(msg);
-      appendAudit("mouse", next ? "air_mouse_enabled" : "air_mouse_disabled", "allowed", msg);
-      return next;
-    });
-  }, [appendAudit]);
-
-  const handleOpenAppWindow = useCallback(
-    (appId: string) => {
-      const target = apps.find((a) => a.id === appId);
-      if (!target) return;
-      setApps((prev) => prev.map((a) => (a.id === appId ? { ...a, isOpen: true } : a)));
-      if (appId === "chrome" || appId === "edge") {
-        setFocusedAppId(appId);
-        setNotchExpanded(false);
-      }
-      appendAudit("app", "app_open", "allowed", `Launched ${target.processName} from System Monitor`);
-    },
-    [apps, appendAudit]
-  );
-
-  const handleAttemptProtectedProcess = useCallback(
-    (procName: string) => {
-      const msg = `Blocked: ${procName} is a protected critical Windows process and cannot be terminated.`;
-      setLastReply(msg);
-      appendAudit("app", "app_close_protected", "blocked", msg);
-      handleNotify({
-        title: "Protected Process Guard",
-        body: msg,
-        source: "Security",
-        severity: "security",
-      });
-      speakTalkBack(msg);
-    },
-    [appendAudit, handleNotify, speakTalkBack]
-  );
-
-  const handleNavigateChrome = useCallback(
-    (queryOrUrl: string) => {
-      const trimmed = queryOrUrl.trim();
-      const isUrl = /^https?:\/\//i.test(trimmed) || /^[a-z0-9-]+(\.[a-z]{2,})/i.test(trimmed);
-      const formattedUrl = isUrl
-        ? trimmed.startsWith("http")
-          ? trimmed
-          : `https://${trimmed}`
-        : `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
-
-      setApps((prev) =>
-        prev.map((a) =>
-          a.id === "chrome"
-            ? {
-                ...a,
-                isOpen: true,
-                browserUrl: formattedUrl,
-                windowTitle: `Google Chrome — ${trimmed}`,
-                previewLines: [
-                  formattedUrl,
-                  isUrl
-                    ? `Loaded ${formattedUrl} inside Chrome.`
-                    : `Google Search results for "${trimmed}"`,
-                  "Sandboxed Chrome launcher active (shell=False)",
-                ],
-              }
-            : a
-        )
-      );
-      setFocusedAppId("chrome");
-      appendAudit("app", "chrome_navigate", "allowed", formattedUrl);
-    },
-    [appendAudit]
-  );
-
-  const executeNotchIntent = useCallback(
-    async (rawPrompt: string, parsed: NotchAIResponse) => {
-      const refNote = parsed.resolvedReference?.trim() ?? "";
-      setLastResolvedRef(refNote);
-      setLastSources(Array.isArray(parsed.sources) ? parsed.sources : []);
-      setLastError(null);
-      setRetryableError(false);
-
-      if (refNote) {
-        await appendAudit("memory", "relative_reference_resolved", "allowed", refNote);
-      }
-
-      switch (parsed.action) {
-        case "folder_create": {
-          const check = validateSandboxedFolder(parsed.target, parsed.root);
-          if (!check.allowed) {
-            const msg = check.reason ?? "Folder creation blocked by sandbox policy.";
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "folder_create", msg, "blocked", {
-              target: parsed.target,
-              resolvedReference: refNote,
-            });
-            await appendAudit("folder", "folder_create", "blocked", msg);
-            speakTalkBack(msg);
-            return;
-          }
-          const exists = folders.some(
-            (f) =>
-              f.root === check.normalizedRoot &&
-              f.name.toLowerCase() === check.sanitizedName.toLowerCase()
-          );
-          if (exists) {
-            const msg = `Folder "${check.sanitizedName}" already exists in ${check.normalizedRoot}.`;
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "folder_create", msg, "blocked", {
-              target: check.sanitizedName,
-              root: check.normalizedRoot,
-              resolvedReference: refNote,
-            });
-            speakTalkBack(msg);
-            return;
-          }
-          const created: VirtualFolder = {
-            id: `f-${Date.now()}`,
-            name: check.sanitizedName,
-            root: check.normalizedRoot,
-            createdAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            itemCount: 0,
-          };
-          setFolders((prev) => [created, ...prev]);
-          setExplorerOpen(true);
-          const reply =
-            parsed.spokenReply ||
-            `Created folder ${check.sanitizedName} in ${check.normalizedRoot}.`;
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "folder_create", reply, "executed", {
-            target: check.sanitizedName,
-            root: check.normalizedRoot,
-            resolvedReference: refNote,
-          });
-          await appendAudit(
-            "folder",
-            "folder_create",
-            "allowed",
-            `${check.normalizedRoot}\\${check.sanitizedName}`
-          );
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "folder_rename": {
-          const oldCheck = validateSandboxedFolder(parsed.target, parsed.root);
-          const newCheck = validateSandboxedFolder(parsed.newName, parsed.root);
-          if (!oldCheck.allowed || !newCheck.allowed) {
-            const msg = oldCheck.reason || newCheck.reason || "Rename blocked by sandbox.";
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "folder_rename", msg, "blocked", {
-              target: parsed.target,
-              newName: parsed.newName,
-              resolvedReference: refNote,
-            });
-            await appendAudit("folder", "folder_rename", "blocked", msg);
-            speakTalkBack(msg);
-            return;
-          }
-          const targetFolder = folders.find(
-            (f) => f.name.toLowerCase() === oldCheck.sanitizedName.toLowerCase()
-          );
-          if (!targetFolder) {
-            const msg = `Could not find folder "${oldCheck.sanitizedName}" in approved roots.`;
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "folder_rename", msg, "blocked", {
-              target: oldCheck.sanitizedName,
-              resolvedReference: refNote,
-            });
-            speakTalkBack(msg);
-            return;
-          }
-          setFolders((prev) =>
-            prev.map((f) =>
-              f.id === targetFolder.id ? { ...f, name: newCheck.sanitizedName } : f
-            )
-          );
-          setExplorerOpen(true);
-          const reply =
-            parsed.spokenReply ||
-            `Renamed ${targetFolder.name} to ${newCheck.sanitizedName} in ${targetFolder.root}.`;
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "folder_rename", reply, "executed", {
-            target: targetFolder.name,
-            newName: newCheck.sanitizedName,
-            root: targetFolder.root,
-            resolvedReference: refNote,
-          });
-          await appendAudit(
-            "folder",
-            "folder_rename",
-            "allowed",
-            `${targetFolder.root}\\${targetFolder.name} -> ${newCheck.sanitizedName}`
-          );
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "folder_delete": {
-          const check = validateSandboxedFolder(parsed.target, parsed.root);
-          if (!check.allowed) {
-            const msg = check.reason ?? "Folder delete blocked by sandbox policy.";
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "folder_delete", msg, "blocked", {
-              target: parsed.target,
-              resolvedReference: refNote,
-            });
-            await appendAudit("folder", "folder_delete", "blocked", msg);
-            speakTalkBack(msg);
-            return;
-          }
-          const match = folders.find(
-            (f) => f.name.toLowerCase() === check.sanitizedName.toLowerCase()
-          );
-          if (!match) {
-            const msg = `Folder "${check.sanitizedName}" was not found.`;
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "folder_delete", msg, "blocked", {
-              target: check.sanitizedName,
-              resolvedReference: refNote,
-            });
-            speakTalkBack(msg);
-            return;
-          }
-          setFolders((prev) => prev.filter((f) => f.id !== match.id));
-          setRecycledFolders((prev) => [
+          recentConversations: [
+            ...prev.recentConversations.slice(-8),
             {
-              id: match.id,
-              name: match.name,
-              originalRoot: match.root,
-              deletedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+              role: "assistant",
+              text: "Completed live voice turn.",
+              timestamp: nowClock(),
             },
-            ...prev,
-          ]);
-          setExplorerOpen(true);
-          const reply =
-            parsed.spokenReply || `Moved ${match.name} to the Recycle Bin via send2trash.`;
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "folder_delete", reply, "executed", {
-            target: match.name,
-            root: match.root,
-            resolvedReference: refNote,
-          });
-          await appendAudit(
-            "folder",
-            "folder_soft_delete",
-            "allowed",
-            `Recycle Bin <- ${match.root}\\${match.name}`
-          );
-          speakTalkBack(reply);
-          return;
-        }
+          ],
+        }));
+      },
+      onError: (msg) => {
+        sayAsJango(msg, "sad", 6000);
+        setVoiceStatus("disconnected");
+      },
+    });
+    liveSessionRef.current = session;
+    const contextNote = `User is ${userMemory.name}. Hobbies: ${userMemory.hobbies.join(
+      ", "
+    )}. Open apps: ${apps.map((a) => a.name).join(", ")}. Active todos: ${todos
+      .filter((t) => !t.completed)
+      .map((t) => `${t.title} (${t.dueLabel})`)
+      .join("; ")}.`;
+    void session.start(contextNote);
+  }, [voiceStatus, userMemory, apps, todos, sayAsJango]);
 
-        case "app_open": {
-          const query = (parsed.target ?? "").trim().toLowerCase();
-          const isBrowserAlias =
-            query.includes("chrome") || query === "browser" || query === "web browser";
-          const match = isBrowserAlias
-            ? apps.find((a) => a.id === "chrome")
-            : apps.find(
-                (a) =>
-                  a.name.toLowerCase().includes(query) ||
-                  a.processName.toLowerCase().includes(query) ||
-                  query.includes(a.name.toLowerCase())
-              );
-          if (!match) {
-            const msg = `Application "${parsed.target || "unknown"}" is not in the approved launcher allowlist.`;
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "app_open", msg, "blocked", {
-              target: parsed.target,
-              resolvedReference: refNote,
-            });
-            await appendAudit("app", "app_open", "blocked", msg);
-            speakTalkBack(msg);
-            return;
-          }
-          if (match.id === "chrome" && (parsed.url || parsed.searchQuery)) {
-            handleNavigateChrome(parsed.url || parsed.searchQuery || "");
-          } else {
-            setApps((prev) => prev.map((a) => (a.id === match.id ? { ...a, isOpen: true } : a)));
-          }
-          if (match.id === "chrome" || match.id === "edge") {
-            setFocusedAppId(match.id);
-            if (browserHideTimerRef.current) {
-              window.clearTimeout(browserHideTimerRef.current);
-            }
-            // Collapse cleanly after showing confirmation so browser tabs are 100% unobstructed
-            browserHideTimerRef.current = window.setTimeout(() => {
-              setNotchExpanded(false);
-            }, 1500);
-          }
-          const reply =
-            parsed.spokenReply ||
-            (match.id === "chrome" || match.id === "edge"
-              ? `Opened ${match.name}. I'll fade out while you browse — hover the top edge anytime.`
-              : `Opened ${match.name} without shell execution.`);
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "app_open", reply, "executed", {
-            target: match.name,
-            resolvedReference: refNote,
-          });
-          await appendAudit(
-            "app",
-            "app_open",
-            "allowed",
-            `Launched ${match.processName} (shell=False)`
-          );
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "set_assistant_name": {
-          const rawTarget = (parsed.target ?? "").trim();
-          const shouldClear =
-            !rawTarget || /^(none|nameless|reset|clear|no name|nothing)$/i.test(rawTarget);
-          const nextName = shouldClear ? "" : rawTarget.slice(0, 28);
-          setAssistantName(nextName);
-          const reply =
-            parsed.spokenReply ||
-            (nextName
-              ? `Done — you can call me ${nextName}.`
-              : "Okay, I've cleared my name and will stay nameless until you choose one.");
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "set_assistant_name", reply, "executed", {
-            target: nextName || "(nameless)",
-            resolvedReference: refNote,
-          });
-          await appendAudit(
-            "system",
-            "assistant_renamed",
-            "allowed",
-            nextName ? `Assigned name: ${nextName}` : "Reset to nameless mode"
-          );
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "song_search": {
-          const tracks = Array.isArray(parsed.songs) ? parsed.songs : [];
-          setSongResults(tracks);
-          const reply =
-            parsed.spokenReply ||
-            (tracks.length > 0
-              ? `Found ${tracks.length} songs. Click Play on any track inside the Notch.`
-              : "No playable songs matched that query.");
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "song_search", reply, tracks.length > 0 ? "executed" : "answered", {
-            target: parsed.searchQuery || parsed.target,
-            resolvedReference: refNote,
-          });
-          await appendAudit(
-            "system",
-            "notch_song_search",
-            "allowed",
-            `query="${parsed.searchQuery || rawPrompt}" · ${tracks.length} results`
-          );
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "song_play": {
-          const tracks = Array.isArray(parsed.songs) ? parsed.songs : [];
-          setSongResults(tracks);
-          if (tracks.length > 0) {
-            const topTrack = tracks[0];
-            const reply =
-              parsed.spokenReply || `Playing ${topTrack.title} by ${topTrack.artist} in the Notch.`;
-            setLastReply(reply);
-            recordToMemory(rawPrompt, "song_play", reply, "executed", {
-              target: `${topTrack.title} — ${topTrack.artist}`,
-              resolvedReference: refNote,
-            });
-            await playTrackInNotch(topTrack);
-          } else {
-            const reply =
-              parsed.spokenReply || "I could not find a playable song preview for that request.";
-            setLastReply(reply);
-            recordToMemory(rawPrompt, "song_play", reply, "blocked", {
-              target: parsed.searchQuery || parsed.target,
-              resolvedReference: refNote,
-            });
-            speakTalkBack(reply);
-          }
-          return;
-        }
-
-        case "song_pause": {
-          if (audioRef.current && currentTrack && isTrackPlaying) {
-            audioRef.current.pause();
-            setIsTrackPlaying(false);
-            const reply = parsed.spokenReply || `Paused ${currentTrack.title}.`;
-            setLastReply(reply);
-            recordToMemory(rawPrompt, "song_pause", reply, "executed", {
-              target: currentTrack.title,
-              resolvedReference: refNote,
-            });
-            await appendAudit("system", "notch_song_pause", "allowed", currentTrack.title);
-            speakTalkBack(reply);
-          } else {
-            const reply = "No song is currently playing.";
-            setLastReply(reply);
-            speakTalkBack(reply);
-          }
-          return;
-        }
-
-        case "song_resume": {
-          if (audioRef.current && currentTrack && !isTrackPlaying) {
-            await audioRef.current.play().catch(() => {});
-            setIsTrackPlaying(true);
-            const reply = parsed.spokenReply || `Resumed ${currentTrack.title}.`;
-            setLastReply(reply);
-            recordToMemory(rawPrompt, "song_resume", reply, "executed", {
-              target: currentTrack.title,
-              resolvedReference: refNote,
-            });
-            await appendAudit("system", "notch_song_resume", "allowed", currentTrack.title);
-          } else {
-            const reply = "There is no paused song to resume.";
-            setLastReply(reply);
-            speakTalkBack(reply);
-          }
-          return;
-        }
-
-        case "song_stop": {
-          const stoppedName = currentTrack?.title ?? "music";
-          handleStopTrack();
-          const reply = parsed.spokenReply || `Stopped ${stoppedName}.`;
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "song_stop", reply, "executed", {
-            target: stoppedName,
-            resolvedReference: refNote,
-          });
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "app_close": {
-          const targetProc = (parsed.target ?? "").trim();
-          if (isProtectedSystemProcess(targetProc)) {
-            const msg = `Blocked: ${targetProc} is a critical protected Windows process and cannot be terminated.`;
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "app_close", msg, "blocked", {
-              target: targetProc,
-              resolvedReference: refNote,
-            });
-            await appendAudit("app", "app_close_protected", "blocked", msg);
-            speakTalkBack(msg);
-            return;
-          }
-          const lower = targetProc.toLowerCase();
-          const match = apps.find(
-            (a) =>
-              a.name.toLowerCase().includes(lower) ||
-              a.processName.toLowerCase().includes(lower) ||
-              lower.includes(a.name.toLowerCase())
-          );
-          if (!match || !match.isOpen) {
-            const msg = `${targetProc || "That app"} is not currently running.`;
-            setLastReply(msg);
-            recordToMemory(rawPrompt, "app_close", msg, "blocked", {
-              target: targetProc,
-              resolvedReference: refNote,
-            });
-            speakTalkBack(msg);
-            return;
-          }
-          setApps((prev) => prev.map((a) => (a.id === match.id ? { ...a, isOpen: false } : a)));
-          setFocusedAppId((prev) => (prev === match.id ? null : prev));
-          const reply = parsed.spokenReply || `Closed ${match.name}.`;
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "app_close", reply, "executed", {
-            target: match.name,
-            resolvedReference: refNote,
-          });
-          await appendAudit("app", "app_close", "allowed", `Terminated ${match.processName}`);
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "app_list": {
-          const running = apps.filter((a) => a.isOpen).map((a) => a.name);
-          const reply =
-            running.length > 0
-              ? `Running desktop apps: ${running.join(", ")}. Critical Windows processes remain protected.`
-              : "No user desktop apps are currently open.";
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "app_list", reply, "executed", {
-            resolvedReference: refNote,
-          });
-          await appendAudit("app", "app_list", "allowed", `count=${running.length}`);
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "mouse_move": {
-          let nx = typeof parsed.x === "number" ? Math.max(8, Math.min(92, parsed.x)) : cursorPos.x;
-          let ny = typeof parsed.y === "number" ? Math.max(12, Math.min(86, parsed.y)) : cursorPos.y;
-          if (parsed.direction === "center") {
-            nx = 50;
-            ny = 50;
-          } else if (parsed.direction === "left") {
-            nx = Math.max(12, cursorPos.x - 18);
-          } else if (parsed.direction === "right") {
-            nx = Math.min(88, cursorPos.x + 18);
-          } else if (parsed.direction === "up") {
-            ny = Math.max(16, cursorPos.y - 16);
-          } else if (parsed.direction === "down") {
-            ny = Math.min(84, cursorPos.y + 16);
-          }
-          setCursorPos({ x: nx, y: ny });
-          const reply = parsed.spokenReply || `Moved cursor smoothly to (${nx}%, ${ny}%).`;
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "mouse_move", reply, "executed", {
-            target: `(${nx},${ny})`,
-            resolvedReference: refNote,
-          });
-          await appendAudit("mouse", "mouse_move", "allowed", `Cubic ease-in-out -> (${nx}%, ${ny}%)`);
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "mouse_click": {
-          setClickRipple({ x: cursorPos.x, y: cursorPos.y, id: Date.now() });
-          const ctype = parsed.clickType ?? "left";
-          const reply = parsed.spokenReply || `Performed ${ctype} click at current cursor position.`;
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "mouse_click", reply, "executed", {
-            target: ctype,
-            resolvedReference: refNote,
-          });
-          await appendAudit("mouse", "mouse_click", "allowed", `type=${ctype}`);
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "mouse_patrol": {
-          setIsPatrolling(true);
-          const reply = parsed.spokenReply || "Keep-awake autonomous cursor patrol started.";
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "mouse_patrol", reply, "executed", {
-            resolvedReference: refNote,
-          });
-          await appendAudit("mouse", "mouse_patrol_start", "allowed", "Keep-awake sweep active");
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "mouse_stop": {
-          handleEmergencyStop();
-          recordToMemory(rawPrompt, "mouse_stop", "Emergency stop engaged.", "executed", {
-            resolvedReference: refNote,
-          });
-          return;
-        }
-
-        case "gesture_toggle": {
-          const nextEnabled = parsed.enabled ?? !airMouseEnabled;
-          setAirMouseEnabled(nextEnabled);
-          const reply =
-            parsed.spokenReply ||
-            (nextEnabled
-              ? "MediaPipe Air-Mouse enabled. Use gesture controls or press Escape to stop."
-              : "MediaPipe Air-Mouse disabled.");
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "gesture_toggle", reply, "executed", {
-            target: String(nextEnabled),
-            resolvedReference: refNote,
-          });
-          await appendAudit(
-            "mouse",
-            nextEnabled ? "air_mouse_enabled" : "air_mouse_disabled",
-            "allowed",
-            "MediaPipe hand tracking toggle"
-          );
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "lock_pc": {
-          setIsPatrolling(false);
-          setAirMouseEnabled(false);
-          setIsLocked(true);
-          setOrbState("locked");
-          const reply =
-            parsed.spokenReply ||
-            "Workstation locked. Session-0 voice unlock service remains active.";
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "lock_pc", reply, "executed", {
-            resolvedReference: refNote,
-          });
-          await appendAudit("security", "lock_workstation", "allowed", "LockWorkStation() invoked");
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "unlock_pc": {
-          if (!isLocked) {
-            const msg = "Your workstation is already unlocked.";
-            setLastReply(msg);
-            speakTalkBack(msg);
-            return;
-          }
-          if (parsed.passphrase) {
-            const res = await handleAttempt2FAUnlock(parsed.passphrase, "owner");
-            setLastReply(res.message);
-            recordToMemory(
-              rawPrompt,
-              "unlock_pc",
-              res.message,
-              res.ok ? "executed" : "blocked",
-              { resolvedReference: refNote }
-            );
-          } else {
-            const msg = "Speak or enter your 2FA passphrase in the Lock Screen verification panel.";
-            setLastReply(msg);
-            speakTalkBack(msg);
-          }
-          return;
-        }
-
-        case "open_vault": {
-          setVaultModalOpen(true);
-          const reply = parsed.spokenReply || "Opening the Security Vault.";
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "open_vault", reply, "executed", {
-            resolvedReference: refNote,
-          });
-          await appendAudit("security", "vault_opened", "allowed", "Security Vault dialog opened");
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "web_search": {
-          const reply = parsed.spokenReply || "Here is what I found from Google Search.";
-          const sourceCount = Array.isArray(parsed.sources) ? parsed.sources.length : 0;
-          setLastReply(reply);
-          recordToMemory(rawPrompt, "web_search", reply, "answered", {
-            target: parsed.searchQuery || rawPrompt,
-            resolvedReference: refNote,
-          });
-          await appendAudit(
-            "system",
-            "google_search_grounded",
-            "allowed",
-            `${sourceCount} verified web sources · model=${parsed.modelUsed ?? "gemini-4-hydrogen"}`
-          );
-          speakTalkBack(reply);
-          return;
-        }
-
-        case "memory_recall":
-        case "general_qa":
-        default: {
-          const reply = parsed.spokenReply || "Done.";
-          setLastReply(reply);
-          recordToMemory(rawPrompt, parsed.action, reply, "answered", {
-            resolvedReference: refNote,
-          });
-          if (parsed.action === "memory_recall") {
-            await appendAudit("memory", "memory_recall", "allowed", reply);
-          }
-          speakTalkBack(reply);
-        }
-      }
-    },
-    [
-      folders,
-      apps,
-      cursorPos,
-      airMouseEnabled,
-      isLocked,
-      appendAudit,
-      recordToMemory,
-      speakTalkBack,
-      handleEmergencyStop,
-      handleAttempt2FAUnlock,
-      playTrackInNotch,
-      handleStopTrack,
-      handleNavigateChrome,
-      currentTrack,
-      isTrackPlaying,
-    ]
-  );
-
-  const handleSubmitCommand = useCallback(
-    async (text: string) => {
-      const clean = text.trim();
-      if (!clean) return;
-      lastPromptRef.current = clean;
-      setActiveOverlay(null);
-      setActiveNotchView("ai");
-      setNotchExpanded(true);
-      setInputValue("");
-      setLastError(null);
-      setRetryableError(false);
-      setLastSources([]);
-      setOrbState("thinking");
-
+  // Structured Assistant Command Execution (/api/notch/assistant)
+  const handleSubmitAssistantPrompt = useCallback(
+    async (prompt: string) => {
+      setAiBusy(true);
       try {
-        const res = await fetch("/api/notch/command", {
+        const res = await fetch("/api/notch/assistant", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            prompt: clean,
-            memory: memoryEntries.map((m) => ({
-              userInput: m.userInput,
-              action: m.action,
-              target: m.target,
-              root: m.root,
-              assistantReply: m.assistantReply,
-              outcome: m.outcome,
-            })),
-            desktopState: {
-              assistantName,
-              isLocked,
-              folders: folders.map((f) => `${f.root}\\${f.name}`),
-              openApps: apps.filter((a) => a.isOpen).map((a) => a.name),
-              availableApps: apps.map((a) => a.name),
-              currentTrack: currentTrack
-                ? `${currentTrack.title} by ${currentTrack.artist} (${isTrackPlaying ? "playing" : "paused"})`
-                : null,
-              isPatrolling,
-              airMouseEnabled,
+            prompt,
+            memory: userMemory,
+            context: {
+              openApps: apps.map((a) => ({ name: a.name, focused: a.isFocused })),
+              currentTrack: {
+                title: currentTrack.title,
+                artist: currentTrack.artist,
+                isPlaying,
+              },
+              todos: todos.map((t) => ({
+                title: t.title,
+                dueLabel: t.dueLabel,
+                completed: t.completed,
+              })),
+              chats: conversations.map((c) => ({
+                id: c.id,
+                contactName: c.contactName,
+                platform: c.platform,
+                unread: c.unreadCount,
+              })),
+              activityJobs: activityJobs.map((j) => ({
+                app: j.app,
+                title: j.title,
+                status: j.status,
+              })),
+              settings: {
+                volume: settings.volume,
+                brightness: settings.brightness,
+                wifiEnabled: settings.wifiEnabled,
+                bluetoothEnabled: settings.bluetoothEnabled,
+                darkMode: settings.darkMode,
+              },
             },
           }),
         });
 
-        const payload = await res.json();
-        if (!res.ok) {
-          const errMsg =
-            typeof payload?.error === "string"
-              ? payload.error
-              : "Assistant service returned an error.";
-          setLastError(errMsg);
-          setRetryableError(Boolean(payload?.retryable ?? res.status >= 500));
-          setOrbState(isLocked ? "locked" : "idle");
+        const data = (await res.json()) as {
+          action?: string;
+          target?: string;
+          value?: number;
+          contactName?: string;
+          draftText?: string;
+          mood?: JangoMood;
+          spokenReply?: string;
+          searchedTrack?: MediaTrackItem | null;
+          error?: string;
+        };
+
+        if (!res.ok || data.error) {
+          sayAsJango(data.error || "Could not reach assistant right now.", "sad");
           return;
         }
 
-        await executeNotchIntent(clean, payload as NotchAIResponse);
-      } catch (err: unknown) {
-        const errMsg =
-          err instanceof Error ? err.message : "Network error reaching assistant backend.";
-        setLastError(errMsg);
-        setRetryableError(true);
-        setOrbState(isLocked ? "locked" : "idle");
+        const mood = data.mood ?? "happy";
+        const reply = data.spokenReply ?? "Done.";
+
+        // Save to local memory history
+        setUserMemory((prev) => ({
+          ...prev,
+          recentConversations: [
+            ...prev.recentConversations.slice(-8),
+            { role: "user", text: prompt, timestamp: nowClock() },
+            { role: "assistant", text: reply, timestamp: nowClock() },
+          ],
+        }));
+
+        switch (data.action) {
+          case "open_app":
+          case "focus_app": {
+            const q = (data.target ?? "").toLowerCase();
+            const match = apps.find((a) => a.name.toLowerCase().includes(q));
+            if (match) handleFocusApp(match.id);
+            break;
+          }
+          case "close_app": {
+            const q = (data.target ?? "").toLowerCase();
+            const match = apps.find((a) => a.name.toLowerCase().includes(q));
+            if (match) handleCloseApp(match.id);
+            break;
+          }
+          case "play_music": {
+            if (data.searchedTrack) {
+              handlePlayTrack(data.searchedTrack);
+            } else {
+              setIsPlaying(true);
+            }
+            break;
+          }
+          case "pause_music":
+            setIsPlaying(false);
+            break;
+          case "next_track":
+            setCurrentTrackIndex((i) => (i + 1) % tracks.length);
+            setProgressSec(0);
+            setIsPlaying(true);
+            break;
+          case "add_todo":
+            if (data.target) handleAddTodo(data.target);
+            break;
+          case "complete_todo": {
+            const q = (data.target ?? "").toLowerCase();
+            setTodos((prev) =>
+              prev.map((t) =>
+                t.title.toLowerCase().includes(q) ? { ...t, completed: true } : t
+              )
+            );
+            break;
+          }
+          case "list_todos":
+            setActiveTab("todo");
+            break;
+          case "lock_pc":
+            sayAsJango(reply, mood);
+            window.setTimeout(() => handleLockPc(), 600);
+            return;
+          case "start_break":
+            setBreakSecondsLeft(settings.breakDurationSeconds);
+            setBreakActive(true);
+            break;
+          case "set_break_duration":
+            if (typeof data.value === "number") {
+              const clamped = Math.max(60, Math.min(900, Math.round(data.value)));
+              setSettings((s) => ({ ...s, breakDurationSeconds: clamped }));
+              if (breakActive) setBreakSecondsLeft(clamped);
+            }
+            break;
+          case "set_volume":
+            if (typeof data.value === "number") {
+              setSettings((s) => ({
+                ...s,
+                muted: false,
+                volume: Math.max(0, Math.min(100, Math.round(data.value!))),
+              }));
+            }
+            break;
+          case "set_brightness":
+            if (typeof data.value === "number") {
+              setSettings((s) => ({
+                ...s,
+                brightness: Math.max(10, Math.min(100, Math.round(data.value!))),
+              }));
+            }
+            break;
+          case "toggle_wifi":
+            setSettings((s) => ({ ...s, wifiEnabled: !s.wifiEnabled }));
+            break;
+          case "toggle_bluetooth":
+            setSettings((s) => ({ ...s, bluetoothEnabled: !s.bluetoothEnabled }));
+            break;
+          case "toggle_dark_mode":
+            setSettings((s) => ({ ...s, darkMode: !s.darkMode }));
+            break;
+          case "open_privacy":
+            setPrivacyOpen(true);
+            break;
+          case "query_activity":
+            setActiveTab("activity");
+            break;
+          case "remember_note":
+            if (data.target) {
+              setUserMemory((prev) => ({
+                ...prev,
+                longTermNotes: [...prev.longTermNotes, data.target!],
+              }));
+            }
+            break;
+          case "take_screenshot":
+            pushDropletAlert({
+              id: `alrt-shot-${Date.now()}`,
+              title: "Workspace Screenshot Saved",
+              body: "Captured desktop frame to Pictures\\WindowsNotch-Captures.",
+              source: "Windows Notch",
+              category: "system",
+              timestamp: nowClock(),
+              unread: true,
+            });
+            break;
+          case "draft_chat_reply": {
+            const q = (data.contactName ?? "").toLowerCase();
+            const conv =
+              conversations.find((c) => c.contactName.toLowerCase().includes(q)) ??
+              conversations[0];
+            if (conv && data.draftText) {
+              setPendingChatConfirm({
+                conversationId: conv.id,
+                contactName: conv.contactName,
+                platform: conv.platform,
+                draftText: data.draftText,
+              });
+              sayAsJango(
+                `I drafted a ${conv.platform} message to ${conv.contactName}: "${data.draftText}". Please confirm before I send it.`,
+                "neutral",
+                7000
+              );
+              return;
+            }
+            break;
+          }
+          default:
+            break;
+        }
+
+        sayAsJango(reply, mood);
+      } catch {
+        sayAsJango("Unable to reach the assistant right now.", "sad");
+      } finally {
+        setAiBusy(false);
       }
     },
     [
-      assistantName,
-      memoryEntries,
-      isLocked,
-      folders,
+      userMemory,
       apps,
       currentTrack,
-      isTrackPlaying,
-      isPatrolling,
-      airMouseEnabled,
-      executeNotchIntent,
+      isPlaying,
+      todos,
+      conversations,
+      activityJobs,
+      settings,
+      breakActive,
+      tracks.length,
+      handleFocusApp,
+      handleCloseApp,
+      handlePlayTrack,
+      handleAddTodo,
+      handleLockPc,
+      pushDropletAlert,
+      sayAsJango,
     ]
   );
 
-  const handleToggleLiveVoice = useCallback(() => {
-    if (liveSessionRef.current) {
-      liveSessionRef.current.stop();
-      liveSessionRef.current = null;
-      setLiveStatus("disconnected");
-      setOrbState(isLocked ? "locked" : "idle");
-      appendAudit("system", "live_voice_ended", "allowed", "Closed Gemini 3.8 Live session");
-      return;
-    }
-
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore speech synthesis cancellation errors
+  // Check SHA-256 updates
+  const handleCheckUpdates = async () => {
+    setUpdateStatus("Checking GitHub releases...");
+    try {
+      const res = await fetch("/api/notch/updates");
+      if (res.ok) {
+        const data = (await res.json()) as {
+          latestVersion: string;
+          sha256Verified: boolean;
+        };
+        setUpdateStatus(
+          `Release ${data.latestVersion} · Up to date (${
+            data.sha256Verified ? "SHA-256 verified" : "pending"
+          })`
+        );
+        pushDropletAlert({
+          id: `alrt-upd-${Date.now()}`,
+          title: "Windows Notch is Up to Date",
+          body: `Release ${data.latestVersion} verified with SHA-256 checksum.`,
+          source: "Updater",
+          category: "system",
+          timestamp: nowClock(),
+          unread: true,
+        });
       }
+    } catch {
+      setUpdateStatus("Release 1.20.1 · Offline check skipped");
     }
+  };
 
-    setActiveOverlay(null);
-    setActiveNotchView("ai");
-    setNotchExpanded(true);
-    setLastError(null);
-    setRetryableError(false);
-    setLastSources([]);
-    liveInputAccRef.current = "";
-    liveOutputAccRef.current = "";
-    setLiveInputTranscript("");
-    setLiveOutputTranscript("");
-
-    let freshTurn = true;
-    const session = new LiveVoiceSession({
-      onStatusChange: (status) => {
-        setLiveStatus(status);
-        if (status === "connecting") setOrbState("thinking");
-        else if (status === "live") setOrbState("listening");
-        else if (status === "speaking") setOrbState("speaking");
-        else {
-          liveSessionRef.current = null;
-          setOrbState(isLocked ? "locked" : "idle");
-        }
-      },
-      onInputTranscript: (delta) => {
-        if (freshTurn) {
-          freshTurn = false;
-          liveInputAccRef.current = "";
-          liveOutputAccRef.current = "";
-          setLiveOutputTranscript("");
-        }
-        liveInputAccRef.current = mergeTranscriptSegment(liveInputAccRef.current, delta);
-        setLiveInputTranscript(liveInputAccRef.current);
-      },
-      onOutputTranscript: (delta) => {
-        liveOutputAccRef.current = mergeTranscriptSegment(liveOutputAccRef.current, delta);
-        setLiveOutputTranscript(liveOutputAccRef.current);
-      },
-      onTurnComplete: () => {
-        const spokenUser = liveInputAccRef.current.trim();
-        const spokenAi = liveOutputAccRef.current.trim();
-        if (spokenUser || spokenAi) {
-          setLastReply(spokenAi || "Voice turn completed.");
-          recordToMemory(
-            spokenUser || "(Live voice audio)",
-            "general_qa",
-            spokenAi || "(Live voice response)",
-            "answered"
-          );
-          appendAudit("system", "live_voice_turn", "allowed", "Gemini 3.8 Live turn recorded");
-        }
-        freshTurn = true;
-        liveInputAccRef.current = "";
-        liveOutputAccRef.current = "";
-      },
-      onError: (msg, retryable) => {
-        liveSessionRef.current = null;
-        setLastError(msg);
-        setRetryableError(retryable);
-        setLiveStatus("disconnected");
-        setOrbState(isLocked ? "locked" : "idle");
-      },
-    });
-
-    liveSessionRef.current = session;
-    appendAudit("system", "live_voice_started", "allowed", "Connected Gemini 3.8 Live audio session");
-    session.start();
-  }, [isLocked, appendAudit, recordToMemory]);
-
-  const handleRetryLastCommand = useCallback(() => {
-    if (lastPromptRef.current) {
-      handleSubmitCommand(lastPromptRef.current);
+  // System event simulator for droplet reactions
+  const handleTriggerSystemEvent = (kind: "usb" | "battery" | "wifi" | "chat") => {
+    if (kind === "usb") {
+      setUsbDeviceConnected((v) => !v);
+      pushDropletAlert({
+        id: `alrt-usb-${Date.now()}`,
+        title: usbDeviceConnected ? "USB-C Dock Disconnected" : "USB-C Audio Interface Connected",
+        body: usbDeviceConnected
+          ? "Switched audio output to built-in speakers."
+          : "Focusrite Scarlett 2i2 ready (48 kHz).",
+        source: "Windows Devices",
+        category: "device",
+        timestamp: nowClock(),
+        unread: true,
+      });
+    } else if (kind === "battery") {
+      setSettings((s) => ({ ...s, batteryCharging: false, batteryPercent: 18 }));
+      pushDropletAlert({
+        id: `alrt-bat-${Date.now()}`,
+        title: "Battery Saver Recommended",
+        body: "Battery reached 18%. Connect USB-C power adapter.",
+        source: "Power",
+        category: "power",
+        timestamp: nowClock(),
+        unread: true,
+      });
+    } else if (kind === "wifi") {
+      setSettings((s) => ({
+        ...s,
+        wifiEnabled: true,
+        wifiName: s.wifiName === "Studio-5G" ? "Home-Mesh-6E" : "Studio-5G",
+      }));
+      pushDropletAlert({
+        id: `alrt-wifi-${Date.now()}`,
+        title: "Wi-Fi Network Connected",
+        body: "Low-latency 6 GHz link active (1.2 Gbps).",
+        source: "Network",
+        category: "system",
+        timestamp: nowClock(),
+        unread: true,
+      });
+    } else {
+      const incoming = {
+        id: `msg-${Date.now()}`,
+        sender: "Maya Chen",
+        text: "Just tested Release 1.20.1 — Jango tracks the cursor so smoothly now!",
+        timestamp: nowClock(),
+      };
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === "chat-whatsapp-maya"
+            ? { ...c, unreadCount: c.unreadCount + 1, messages: [...c.messages, incoming] }
+            : c
+        )
+      );
+      pushDropletAlert({
+        id: `alrt-chat-${Date.now()}`,
+        title: "Maya Chen · WhatsApp",
+        body: incoming.text,
+        source: "WhatsApp",
+        category: "chat",
+        timestamp: nowClock(),
+        unread: true,
+        conversationId: "chat-whatsapp-maya",
+        canReply: true,
+      });
     }
-  }, [handleSubmitCommand]);
+  };
 
-  const memorySummary = useMemo(
-    () => deriveMemorySummary(memoryEntries, totalMemoryRecorded),
-    [memoryEntries, totalMemoryRecorded]
-  );
+  const focusedApp = apps.find((a) => a.isFocused) ?? apps[0] ?? null;
 
-  const overlayTitle = (() => {
-    switch (activeOverlay) {
-      case "memory":
-        return "Short-Term Memory Buffer";
-      case "audit":
-        return "Audit Log (audit.jsonl)";
-      case "source":
-        return "Windows 10 & 11 Native .exe Source Package";
-      default:
-        return "";
-    }
-  })();
+  // Brightness dimmer veil (simulates real display brightness slider!)
+  const brightnessDimOpacity = Math.max(0, Math.min(0.65, (100 - settings.brightness) / 145));
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#06080E] text-slate-100">
-      {/* Full-Viewport Clean Canvas — ONLY the Top-Center Floating NOVA Bento Notch is visible by default */}
-      <DesktopSimulator
-        assistantName={assistantName}
-        focusedAppId={focusedAppId}
-        onFocusApp={(id) => {
-          setFocusedAppId(id);
-          if (id === "chrome" || id === "edge") {
-            setNotchExpanded(false);
-          }
+    <div
+      className="relative min-h-screen w-full overflow-hidden bg-[#06080D] text-slate-100 select-none"
+      style={{ fontFamily: "'Plus Jakarta Sans', 'Public Sans', system-ui, sans-serif" }}
+    >
+      {/* Hidden audio element for real preview playback */}
+      <audio ref={audioRef} preload="none" />
+
+      {/* Generated Smoked Obsidian Desktop Wallpaper */}
+      <div
+        className="fixed inset-0 bg-cover bg-center transition-transform duration-700"
+        style={{
+          backgroundImage: `url('/src/assets/images/wallpaper_smoked_obsidian_1796130039147.jpg')`,
         }}
-        notchExpanded={notchExpanded}
-        activeNotchView={activeNotchView}
-        onChangeNotchView={setActiveNotchView}
-        onToggleNotch={(next) =>
-          setNotchExpanded((prev) => (typeof next === "boolean" ? next : !prev))
-        }
-        orbState={orbState}
-        liveStatus={liveStatus}
-        liveInputTranscript={liveInputTranscript}
-        liveOutputTranscript={liveOutputTranscript}
-        inputValue={inputValue}
-        onInputChange={setInputValue}
-        onSubmitCommand={handleSubmitCommand}
-        onToggleLiveVoice={handleToggleLiveVoice}
-        lastReply={lastReply}
-        lastResolvedRef={lastResolvedRef}
-        lastSources={lastSources}
-        lastError={lastError}
-        retryableError={retryableError}
-        onRetryLastCommand={handleRetryLastCommand}
-        memoryCount={memoryEntries.length}
-        currentTrack={currentTrack}
-        isTrackPlaying={isTrackPlaying}
-        trackProgress={trackProgress}
-        songResults={songResults}
-        onPlayTrack={(track) => {
-          playTrackInNotch(track);
-          setLastReply(`Playing ${track.title} by ${track.artist} in NOVA Media.`);
-          recordToMemory(`Play ${track.title}`, "song_play", `Playing ${track.title}`, "executed", {
-            target: `${track.title} — ${track.artist}`,
-          });
-        }}
-        onTogglePlayPause={handleTogglePlayPause}
-        onStopTrack={handleStopTrack}
-        onNextTrack={handleNextTrack}
-        onPrevTrack={handlePrevTrack}
-        onSearchSongsDirect={handleSearchSongsDirect}
-        isLocked={isLocked}
-        onLockWorkstation={() => {
-          setIsPatrolling(false);
-          setAirMouseEnabled(false);
-          setIsLocked(true);
-          setOrbState("locked");
-          setActiveNotchView("bento");
-          appendAudit("security", "lock_workstation", "allowed", "LockWorkStation() invoked");
-        }}
-        onAttempt2FAUnlock={handleAttempt2FAUnlock}
-        vault={vault}
-        folders={folders}
-        recycledFolders={recycledFolders}
-        onRestoreRecycled={(id) => {
-          const target = recycledFolders.find((r) => r.id === id);
-          if (!target) return;
-          setRecycledFolders((prev) => prev.filter((r) => r.id !== id));
-          setFolders((prev) => [
-            {
-              id: target.id,
-              name: target.name,
-              root: target.originalRoot,
-              createdAt: "Restored",
-              itemCount: 0,
-            },
-            ...prev,
-          ]);
-          appendAudit(
-            "folder",
-            "folder_restore",
-            "allowed",
-            `Restored ${target.originalRoot}\\${target.name}`
-          );
-        }}
-        explorerOpen={explorerOpen}
-        onCloseExplorer={() => setExplorerOpen(false)}
-        apps={apps}
-        onOpenAppWindow={handleOpenAppWindow}
-        onCloseAppWindow={(appId) => {
-          const app = apps.find((a) => a.id === appId);
-          setApps((prev) => prev.map((a) => (a.id === appId ? { ...a, isOpen: false } : a)));
-          setFocusedAppId((prev) => (prev === appId ? null : prev));
-          if (app) {
-            appendAudit("app", "app_close", "allowed", `Closed ${app.processName} via window`);
-          }
-        }}
-        onAttemptProtectedProcess={handleAttemptProtectedProcess}
-        onNavigateChrome={handleNavigateChrome}
-        cursorPos={cursorPos}
-        clickRipple={clickRipple}
-        isPatrolling={isPatrolling}
-        onToggleKeepAwake={handleToggleKeepAwake}
-        airMouseEnabled={airMouseEnabled}
-        onToggleAirMouse={handleToggleAirMouse}
-        onEmergencyStop={handleEmergencyStop}
-        onTriggerGesture={handleTriggerGesture}
-        onOpenVault={() => setVaultModalOpen(true)}
-        glassFinish={notchSettings.glassFinish}
-        autoGlassFinish={notchSettings.autoGlassFinish}
-        onChangeGlassFinish={handleChangeGlassFinish}
-        onToggleAutoGlassFinish={handleToggleAutoGlassFinish}
-        notificationsEnabled={notchSettings.notificationsEnabled}
-        onToggleNotifications={() =>
-          updateSettings({ notificationsEnabled: !notchSettings.notificationsEnabled })
-        }
-        activeNotification={notifSnapshot.active}
-        notificationQueueCount={notifSnapshot.queueCount}
-        onDismissNotification={handleDismissNotification}
-        onNotify={handleNotify}
+      />
+      <div
+        className={`fixed inset-0 transition-colors duration-500 ${
+          settings.darkMode
+            ? "bg-gradient-to-b from-black/55 via-black/35 to-black/72"
+            : "bg-gradient-to-b from-slate-900/30 via-slate-800/20 to-slate-950/50"
+        }`}
+      />
+      {/* Live Display Brightness Veil */}
+      <div
+        className="fixed inset-0 bg-black pointer-events-none transition-opacity duration-200 z-30"
+        style={{ opacity: brightnessDimOpacity }}
       />
 
-      {/* Quiet, Unobtrusive Corner Dock (Fades to low opacity until hovered) */}
-      {!isLocked && (
-        <div className="fixed bottom-3 right-3 z-30 flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#0B0F18]/75 px-2 py-1 text-[11px] text-slate-300 shadow-lg backdrop-blur-xl opacity-45 transition-opacity duration-200 hover:opacity-100 focus-within:opacity-100">
-          <button
-            type="button"
-            onClick={() =>
-              handleNotify({
-                title: "Desktop Notification Ready",
-                body: `Active finish: ${notchSettings.glassFinish} · Auto-collapses in 5s or click Dismiss.`,
-                source: "NOVA",
-                severity: "info",
-              })
+      {/* TOP-CENTER FLOATING WINDOWS NOTCH DYNAMIC ISLAND + LIQUID DROPLET BANNERS */}
+      <header className="fixed top-0 left-0 right-0 pt-3 px-3 flex flex-col items-center z-40 pointer-events-none">
+        <WindowsNotchIsland
+          notchState={notchState}
+          activeTab={activeTab}
+          jangoMood={jangoMood}
+          speechBubble={speechBubble}
+          onDismissBubble={() => setSpeechBubble("")}
+          onSelectTab={setActiveTab}
+          onHoverEnter={() => {
+            if (notchState === "collapsed") setNotchState("peek");
+          }}
+          onHoverLeave={() => {
+            if (notchState === "peek") setNotchState("collapsed");
+          }}
+          onToggleExpand={() => {
+            setNotchState((s) => (s === "expanded" ? "collapsed" : "expanded"));
+          }}
+          onCollapse={() => setNotchState("collapsed")}
+          onPokeJango={() => {
+            const lines = [
+              "Hey! That tickles.",
+              "Need a reminder or a song?",
+              "All GPU transforms humming smoothly.",
+            ];
+            sayAsJango(lines[Math.floor(Math.random() * lines.length)], "surprised", 3400);
+          }}
+          onDoubleClickJango={() => {
+            sayAsJango("Aww, appreciate you! Let's have a great session.", "love", 3800);
+          }}
+          onHoverJango={(h) => {
+            if (h && jangoMood === "sleepy") setJangoMood("neutral");
+          }}
+          onDropFilesOntoPill={(entries) => {
+            setShelfItems((prev) => [...entries, ...prev]);
+            setActiveTab("shelf");
+            setNotchState("expanded");
+            sayAsJango(`Pinned ${entries.length} item(s) to your Shelf.`, "happy", 3400);
+          }}
+          currentTrack={currentTrack}
+          allTracks={tracks}
+          queue={queue}
+          isPlaying={isPlaying}
+          progressSec={progressSec}
+          liveCaptionLine={
+            voiceStatus !== "disconnected"
+              ? liveAssistantCaption || liveUserCaption || "Listening..."
+              : currentTrack.lyrics[0]?.text || "System captions active"
+          }
+          onTogglePlay={() => setIsPlaying((p) => !p)}
+          onPrevTrack={() => {
+            setCurrentTrackIndex((i) => (i - 1 + tracks.length) % tracks.length);
+            setProgressSec(0);
+          }}
+          onNextTrack={() => {
+            setCurrentTrackIndex((i) => (i + 1) % tracks.length);
+            setProgressSec(0);
+          }}
+          onSeekTrack={(sec) => {
+            setProgressSec(sec);
+            if (audioRef.current && Number.isFinite(audioRef.current.duration)) {
+              audioRef.current.currentTime = Math.min(sec, audioRef.current.duration);
             }
-            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 whitespace-nowrap transition-colors hover:bg-white/[0.08] hover:text-white"
-          >
-            <Bell className="h-3 w-3 text-emerald-400" />
-            <span>Alert</span>
-          </button>
+          }}
+          onPlayTrack={handlePlayTrack}
+          onAddToQueue={(t) => {
+            setQueue((q) => [...q, { ...t, id: `${t.id}-q-${Date.now()}` }]);
+            sayAsJango(`Added ${t.title} to Up Next.`, "happy", 2800);
+          }}
+          onRemoveFromQueue={(id) => setQueue((q) => q.filter((x) => x.id !== id))}
+          apps={apps}
+          onFocusApp={handleFocusApp}
+          onCloseApp={handleCloseApp}
+          onRefreshApps={() => {
+            setApps(INITIAL_OPEN_APPS);
+            sayAsJango("Refreshed open desktop windows.", "neutral", 2600);
+          }}
+          shelfItems={shelfItems}
+          onAddShelfItems={(entries) => {
+            setShelfItems((prev) => [...entries, ...prev]);
+            sayAsJango(`Saved ${entries.length} item(s) to local Shelf.`, "happy", 2800);
+          }}
+          onOpenShelfItem={(item) => {
+            sayAsJango(`Opened "${item.name}" from Shelf.`, "neutral", 3000);
+          }}
+          onRevealShelfItem={(item) => {
+            pushDropletAlert({
+              id: `alrt-reveal-${Date.now()}`,
+              title: "File Explorer · Revealed Item",
+              body: item.pathOrContent,
+              source: "Shelf",
+              category: "system",
+              timestamp: nowClock(),
+              unread: true,
+            });
+          }}
+          onRemoveShelfItem={(id) => setShelfItems((prev) => prev.filter((x) => x.id !== id))}
+          settings={settings}
+          powerCountdown={powerCountdown}
+          clapLevel={clapLevel}
+          clapListening={clapListening}
+          updateStatus={updateStatus}
+          usbDeviceConnected={usbDeviceConnected}
+          onUpdateSettings={(patch) => setSettings((s) => ({ ...s, ...patch }))}
+          onLockPc={handleLockPc}
+          onSleepPc={() => {
+            setPrivacyOpen(true);
+            sayAsJango("Entering low-power standby.", "sleepy", 2600);
+          }}
+          onStartCountdown={(action) => {
+            setPowerCountdown({ action, secondsLeft: 10 });
+            sayAsJango(
+              `${action === "restart" ? "Restart" : "Shutdown"} scheduled in 10 seconds. Cancel anytime.`,
+              "surprised"
+            );
+          }}
+          onCancelCountdown={() => {
+            setPowerCountdown(null);
+            sayAsJango("Power countdown cancelled.", "happy", 2600);
+          }}
+          onStartBreakNow={() => {
+            setBreakSecondsLeft(settings.breakDurationSeconds);
+            setBreakActive(true);
+          }}
+          onOpenPrivacyScreen={() => setPrivacyOpen(true)}
+          onSimulateGesture={(gesture) => {
+            if (gesture === "fist") {
+              sayAsJango("Closed fist detected locally — locking screen.", "surprised");
+              window.setTimeout(() => handleLockPc(), 450);
+            } else if (gesture === "palm") {
+              setPowerCountdown({ action: "restart", secondsLeft: 10 });
+              sayAsJango("Open palm detected locally — restart countdown started.", "surprised");
+            } else {
+              setPowerCountdown(null);
+              sayAsJango("Hold gesture detected — action cancelled.", "happy");
+            }
+          }}
+          onSimulateClaps={(count) =>
+            handleClapAction(count === 2 ? "lock_or_cancel" : "restart_countdown")
+          }
+          onCheckUpdates={handleCheckUpdates}
+          conversations={conversations}
+          pendingChatConfirm={pendingChatConfirm}
+          onConfirmPendingChat={() => {
+            if (!pendingChatConfirm) return;
+            handleSendChatReply(
+              pendingChatConfirm.conversationId,
+              pendingChatConfirm.draftText
+            );
+            sayAsJango(
+              `Sent message to ${pendingChatConfirm.contactName} on ${pendingChatConfirm.platform}.`,
+              "happy",
+              3600
+            );
+            setPendingChatConfirm(null);
+          }}
+          onCancelPendingChat={() => {
+            setPendingChatConfirm(null);
+            sayAsJango("Cancelled message draft.", "neutral", 2600);
+          }}
+          onSendChatReply={handleSendChatReply}
+          onMarkChatRead={(convId) =>
+            setConversations((prev) =>
+              prev.map((c) => (c.id === convId ? { ...c, unreadCount: 0 } : c))
+            )
+          }
+          onOpenMessengerApp={(platform) => {
+            sayAsJango(`Brought ${platform} window to front.`, "neutral", 2800);
+          }}
+          activityJobs={activityJobs}
+          onCompleteActivityJob={(id) => {
+            const target = activityJobs.find((j) => j.id === id);
+            setActivityJobs((prev) =>
+              prev.map((j) => (j.id === id ? { ...j, status: "completed" } : j))
+            );
+            if (target) {
+              pushDropletAlert({
+                id: `alrt-job-${Date.now()}`,
+                title: `${target.app} · Completed`,
+                body: target.title,
+                source: target.app,
+                category: "activity",
+                timestamp: nowClock(),
+                unread: true,
+                appTarget: target.app,
+              });
+              sayAsJango(`${target.app} finished: ${target.title}.`, "happy", 4000);
+            }
+          }}
+          onOpenActivityApp={(appName) => {
+            const match = apps.find((a) =>
+              a.name.toLowerCase().includes(appName.toLowerCase().split(" ")[0])
+            );
+            if (match) handleFocusApp(match.id);
+          }}
+          onStartDemoJob={() => {
+            const newJob: TrackedActivityJob = {
+              id: `job-${Date.now()}`,
+              app: "Claude Code",
+              title: "Verify WPF BitmapCache frame timings",
+              detail: "Running GPU compositor benchmark across 7 Jango expressions",
+              status: "working",
+              startedAtMs: Date.now(),
+              elapsedSec: 1,
+            };
+            setActivityJobs((prev) => [newJob, ...prev]);
+          }}
+          alerts={alerts}
+          onClearAllAlerts={() => {
+            setAlerts([]);
+            setActiveBanners([]);
+          }}
+          onMarkAlertDone={(alert) => {
+            setAlerts((prev) =>
+              prev.map((a) => (a.id === alert.id ? { ...a, unread: false } : a))
+            );
+            setActiveBanners((prev) => prev.filter((a) => a.id !== alert.id));
+            if (alert.todoId) {
+              setTodos((prev) =>
+                prev.map((t) => (t.id === alert.todoId ? { ...t, completed: true } : t))
+              );
+            }
+          }}
+          onSnoozeAlert={(alert) => {
+            setActiveBanners((prev) => prev.filter((a) => a.id !== alert.id));
+            sayAsJango(`Snoozed "${alert.title}" for 10 minutes.`, "neutral", 3200);
+          }}
+          onOpenAlertApp={(alert) => {
+            setActiveBanners((prev) => prev.filter((a) => a.id !== alert.id));
+            if (alert.conversationId) {
+              setActiveTab("chats");
+              setNotchState("expanded");
+            } else if (alert.appTarget) {
+              const m = apps.find((a) =>
+                a.name.toLowerCase().includes(alert.appTarget!.toLowerCase().split(" ")[0])
+              );
+              if (m) handleFocusApp(m.id);
+            }
+          }}
+          onTriggerSystemEvent={handleTriggerSystemEvent}
+          todos={todos}
+          onAddTodo={handleAddTodo}
+          onToggleTodo={(id) =>
+            setTodos((prev) =>
+              prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t))
+            )
+          }
+          onDeleteTodo={(id) => setTodos((prev) => prev.filter((t) => t.id !== id))}
+          onTriggerTodoReminder={(todo) => {
+            pushDropletAlert({
+              id: `alrt-todo-${Date.now()}`,
+              title: `Reminder Due · ${todo.title}`,
+              body: `Scheduled for ${todo.dueLabel}`,
+              source: "To-do",
+              category: "todo",
+              timestamp: nowClock(),
+              unread: true,
+              todoId: todo.id,
+            });
+          }}
+          onDiscussDueWithAi={() => {
+            const openList = todos
+              .filter((t) => !t.completed)
+              .map((t) => `${t.title} (${t.dueLabel})`)
+              .join(", ");
+            void handleSubmitAssistantPrompt(
+              `Review my upcoming tasks and suggest what to tackle first: ${openList || "none"}`
+            );
+          }}
+          voiceStatus={voiceStatus}
+          liveUserCaption={liveUserCaption}
+          liveAssistantCaption={liveAssistantCaption}
+          aiBusy={aiBusy}
+          onToggleVoiceLive={handleToggleVoiceLive}
+          onSubmitAssistantPrompt={handleSubmitAssistantPrompt}
+        />
 
-          <button
-            type="button"
-            onClick={() => setExplorerOpen((prev) => !prev)}
-            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 whitespace-nowrap transition-colors ${
-              explorerOpen ? "bg-white/14 text-white" : "hover:bg-white/[0.08] hover:text-white"
+        {/* 1-Minute Healthy Break Warning Droplet (One-Time 5m Postpone) */}
+        <AnimatePresence>
+          {breakWarningVisible && !breakActive && !desktopLocked && (
+            <motion.div
+              initial={{ opacity: 0, y: -16, scaleX: 0.35 }}
+              animate={{ opacity: 1, y: 0, scaleX: 1 }}
+              exit={{ opacity: 0, y: -14, scaleX: 0.35 }}
+              transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+              className="pointer-events-auto mt-2.5 w-[min(92vw,420px)] rounded-2xl bg-[#0D121B]/95 backdrop-blur-xl border border-emerald-400/35 px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-emerald-200 font-mono tabular-nums">
+                  Healthy Break in {breakWarningSeconds}s
+                </div>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Save your line of code — eye rest &amp; stretch begins shortly.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!breakPostponedOnce && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBreakWarningVisible(false);
+                      setBreakPostponedOnce(true);
+                      sayAsJango("Postponed break by 5 minutes (one-time).", "neutral", 3600);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/16 text-[11px] text-white whitespace-nowrap"
+                  >
+                    +5m once
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBreakWarningVisible(false);
+                    setBreakSecondsLeft(settings.breakDurationSeconds);
+                    setBreakActive(true);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500/24 hover:bg-emerald-500/34 border border-emerald-400/35 text-[11px] text-emerald-100 whitespace-nowrap"
+                >
+                  Start Now
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Liquid Droplet Notifications dropping beneath the pill */}
+        <DropletNotifications
+          activeBanners={activeBanners}
+          onDismiss={(id) => setActiveBanners((prev) => prev.filter((b) => b.id !== id))}
+          onDone={(alert) => {
+            setAlerts((prev) =>
+              prev.map((a) => (a.id === alert.id ? { ...a, unread: false } : a))
+            );
+            setActiveBanners((prev) => prev.filter((b) => b.id !== alert.id));
+            if (alert.todoId) {
+              setTodos((prev) =>
+                prev.map((t) => (t.id === alert.todoId ? { ...t, completed: true } : t))
+              );
+            }
+          }}
+          onSnooze={(alert) => {
+            setActiveBanners((prev) => prev.filter((b) => b.id !== alert.id));
+            sayAsJango(`Snoozed "${alert.title}" for 10 minutes.`, "neutral", 3000);
+          }}
+          onOpenApp={(alert) => {
+            setActiveBanners((prev) => prev.filter((b) => b.id !== alert.id));
+            if (alert.conversationId) {
+              setActiveTab("chats");
+              setNotchState("expanded");
+            }
+          }}
+          onQuickReply={(alert, text) => {
+            if (alert.conversationId) {
+              handleSendChatReply(alert.conversationId, text);
+              setActiveBanners((prev) => prev.filter((b) => b.id !== alert.id));
+              sayAsJango("Reply sent directly from droplet banner.", "happy", 2800);
+            }
+          }}
+          onViewAll={() => {
+            setActiveTab("alerts");
+            setNotchState("expanded");
+          }}
+        />
+      </header>
+
+      {/* ACTIVE WINDOWS DESKTOP WORKSPACE WINDOW (Synced with Apps Tab & Fullscreen Hide) */}
+      <main
+        className={`relative z-10 min-h-screen flex flex-col items-center justify-center transition-all duration-300 ${
+          fullscreenAppActive ? "p-0" : "px-6 pt-24 pb-24"
+        }`}
+      >
+        {focusedApp && (
+          <motion.section
+            layout
+            className={`w-full overflow-hidden bg-[#0A0E16]/76 backdrop-blur-xl border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.55)] flex flex-col transition-all duration-300 ${
+              fullscreenAppActive
+                ? "min-h-screen rounded-none border-0"
+                : "max-w-4xl rounded-2xl"
             }`}
           >
-            <Folder className="h-3 w-3 text-sky-400" />
-            <span>Files</span>
-          </button>
+            {/* Clean Desktop Window Titlebar */}
+            <div className="px-4 py-2.5 border-b border-white/8 bg-white/[0.02] flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-2.5 h-2.5 rounded-full bg-sky-400/80 shrink-0" />
+                <span className="text-xs font-semibold text-white truncate">
+                  {focusedApp.name}
+                </span>
+                <span className="text-xs text-slate-400 truncate hidden sm:inline">
+                  · {focusedApp.windowTitle}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFullscreenAppActive((f) => !f)}
+                  className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 border border-white/10 text-[11px] text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  {fullscreenAppActive ? (
+                    <>
+                      <Minimize2 className="w-3 h-3" />
+                      Exit Fullscreen
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3 h-3" />
+                      Fullscreen
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveOverlay("memory")}
-            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 whitespace-nowrap transition-colors hover:bg-white/[0.08] hover:text-white"
-          >
-            <History className="h-3 w-3 text-slate-400" />
-            <span>Memory</span>
-            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-              {memoryEntries.length}/{MEMORY_WINDOW_SIZE}
-            </span>
-          </button>
+            {/* Minimal Realistic Workspace Interior */}
+            <div className="p-6 md:p-8 flex-1 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+              <div className="md:col-span-7 space-y-3">
+                <div className="text-[11px] font-mono text-sky-300/90">
+                  Windows Notch · Release 1.20.1 · GPU-Accelerated Jango
+                </div>
+                <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white leading-tight">
+                  Hover or click the floating pill above to explore all 9 tabs.
+                </h1>
+                <p className="text-sm text-slate-300/90 leading-relaxed max-w-xl">
+                  Drag files or text straight onto the notch to pin them to Shelf, poke Jango for
+                  live reactions, test Fullscreen auto-hide, or press{" "}
+                  <span className="font-mono text-sky-200">Ctrl+Alt+P</span> for the blurred
+                  Privacy Standby screen.
+                </p>
+                <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("media");
+                      setNotchState("expanded");
+                    }}
+                    className="px-4 py-2 rounded-xl bg-sky-500/22 hover:bg-sky-500/32 border border-sky-400/35 text-xs font-medium text-white transition-colors whitespace-nowrap"
+                  >
+                    Open Expanded Notch
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(true)}
+                    className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Code2 className="w-3.5 h-3.5 text-sky-300" />
+                    WPF C# Source &amp; Docs
+                  </button>
+                </div>
+              </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveOverlay("audit")}
-            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 whitespace-nowrap transition-colors hover:bg-white/[0.08] hover:text-white"
-          >
-            <FileText className="h-3 w-3 text-slate-400" />
-            <span>Audit</span>
-          </button>
+              {/* Quiet Code / Session Preview Panel */}
+              <div className="md:col-span-5 rounded-xl bg-black/45 border border-white/8 p-4 font-mono text-[11px] text-slate-300 space-y-1.5">
+                <div className="text-slate-500 text-[10px] pb-1 border-b border-white/8">
+                  WindowsNotch/MainWindow.JangoGpu.cs
+                </div>
+                <div className="text-sky-300">RenderOptions.ProcessRenderMode = RenderMode.Default;</div>
+                <div className="text-slate-400">
+                  // CompositionTarget.Rendering hardware loop
+                </div>
+                <div>JangoIrisOffset.X = Lerp(curr.X, target.X, 0.22);</div>
+                <div>JangoIrisOffset.Y = Lerp(curr.Y, target.Y, 0.22);</div>
+                <div className="text-emerald-300">
+                  // Idle CPU &lt; 0.6% · 7 synchronized moods
+                </div>
+              </div>
+            </div>
+          </motion.section>
+        )}
+      </main>
 
-          <button
-            type="button"
-            onClick={() => setActiveOverlay("source")}
-            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 whitespace-nowrap transition-colors hover:bg-white/[0.08] hover:text-white"
-          >
-            <Code2 className="h-3 w-3 text-slate-400" />
-            <span>Windows .exe</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => downloadWindowsNotchZip()}
-            className="flex items-center gap-1.5 rounded-full bg-sky-500/20 px-2.5 py-1 font-medium text-sky-200 whitespace-nowrap transition-colors hover:bg-sky-500/35 hover:text-white"
-          >
-            <Download className="h-3 w-3" />
-            <span>Download .zip</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateSettings({ ttsMuted: !ttsMuted })}
-            title={ttsMuted ? "Unmute talk-back voice" : "Mute talk-back voice"}
-            aria-label={ttsMuted ? "Unmute talk-back voice" : "Mute talk-back voice"}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-white"
-          >
-            {ttsMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      )}
-
-      {/* Frosted Modal Overlay for Memory, Audit, and Native Windows .exe Source */}
-      {activeOverlay && (
-        <div
-          onClick={() => setActiveOverlay(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
+      {/* QUIET WINDOWS TASKBAR / FLOATING QUICK DOCK */}
+      {!fullscreenAppActive && !desktopLocked && (
+        <nav
+          aria-label="Desktop quick actions"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-[#0B0F17]/88 backdrop-blur-xl border border-white/12 shadow-2xl max-w-[95vw] overflow-x-auto"
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/14 bg-[#0B0E16]/96 shadow-2xl backdrop-blur-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
-              <h2 className="font-display text-sm font-semibold text-white">{overlayTitle}</h2>
+          {apps.slice(0, 4).map((app) => {
+            const Icon =
+              app.category === "editor"
+                ? FileCode2
+                : app.category === "terminal"
+                ? Terminal
+                : app.category === "media"
+                ? Music2
+                : app.category === "browser"
+                ? Globe
+                : FolderOpen;
+            return (
               <button
+                key={app.id}
                 type="button"
-                onClick={() => setActiveOverlay(null)}
-                aria-label="Close panel"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+                onClick={() => handleFocusApp(app.id)}
+                title={app.name}
+                className={`p-2 rounded-xl transition-colors shrink-0 ${
+                  app.isFocused
+                    ? "bg-sky-500/20 text-sky-200 border border-sky-400/30"
+                    : "text-slate-400 hover:text-white hover:bg-white/[0.07]"
+                }`}
               >
-                <X className="h-4 w-4" />
+                <Icon className="w-4 h-4" />
               </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-5">
-              {activeOverlay === "memory" && (
-                <MemoryBufferView
-                  summary={memorySummary}
-                  onClearMemory={() => {
-                    setMemoryEntries([]);
-                    setLastResolvedRef("");
-                    appendAudit("memory", "memory_cleared", "info", "Cleared 20-turn sliding window");
-                  }}
-                  onRunPrompt={(prompt) => handleSubmitCommand(prompt)}
-                />
-              )}
+            );
+          })}
 
-              {activeOverlay === "audit" && <AuditLogView events={auditEvents} />}
+          <div className="w-px h-5 bg-white/10 mx-1 shrink-0" />
 
-              {activeOverlay === "source" && <SourceCodeView />}
-            </div>
-          </div>
-        </div>
+          <button
+            type="button"
+            onClick={() => {
+              setBreakWarningSeconds(60);
+              setBreakWarningVisible(true);
+            }}
+            className="px-2.5 py-1.5 rounded-xl hover:bg-white/[0.08] text-[11px] text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Coffee className="w-3.5 h-3.5 text-emerald-300" />
+            Break 1m
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPrivacyOpen(true)}
+            className="px-2.5 py-1.5 rounded-xl hover:bg-white/[0.08] text-[11px] text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <EyeOff className="w-3.5 h-3.5 text-sky-300" />
+            Privacy
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLockPc}
+            className="px-2.5 py-1.5 rounded-xl hover:bg-white/[0.08] text-[11px] text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Lock className="w-3.5 h-3.5 text-amber-300" />
+            Lock PC
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-[11px] text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+            WPF &amp; Docs
+          </button>
+        </nav>
       )}
 
-      {/* In-App Security Vault Dialog */}
-      <SecurityVaultModal
-        open={vaultModalOpen}
-        onClose={() => setVaultModalOpen(false)}
-        vault={vault}
-        onUpdateVault={(updater, auditMsg) => {
-          setVault(updater);
-          appendAudit("security", "vault_updated", "allowed", auditMsg, "user");
-        }}
-      />
+      {/* HEALTHY BREAK FULLSCREEN OVERLAY */}
+      <AnimatePresence>
+        {breakActive && !desktopLocked && (
+          <HealthyBreakOverlay
+            secondsRemaining={breakSecondsLeft}
+            totalSeconds={settings.breakDurationSeconds}
+            jangoMood={jangoMood}
+            assistantReply={speechBubble}
+            onAskAssistant={(p) => void handleSubmitAssistantPrompt(p)}
+            onToggleVoice={handleToggleVoiceLive}
+            isVoiceActive={voiceStatus !== "disconnected"}
+            onEmergencyDismiss={() => {
+              setBreakActive(false);
+              sayAsJango("Break dismissed via emergency hold.", "neutral", 3200);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* PRIVACY & STANDBY SCREEN OVERLAY */}
+      <AnimatePresence>
+        {privacyOpen && !desktopLocked && !fullscreenAppActive && (
+          <PrivacyStandbyOverlay onWake={() => setPrivacyOpen(false)} />
+        )}
+      </AnimatePresence>
+
+      {/* WINDOWS LOCK SCREEN ISOLATION OVERLAY */}
+      <AnimatePresence>
+        {desktopLocked && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-[#05070C]/92 backdrop-blur-2xl flex flex-col items-center justify-center p-6 text-center"
+          >
+            <div className="text-7xl font-mono tabular-nums font-light text-white tracking-tight">
+              {nowClock()}
+            </div>
+            <p className="text-sm text-slate-400 mt-3 max-w-md">
+              Windows Lock Screen active. Camera gestures, clap microphone, voice AI, healthy
+              breaks, and privacy overlays are strictly paused for security.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopLocked(false);
+                setNotchState("collapsed");
+                sayAsJango(`Welcome back, ${userMemory.name}!`, "happy", 3600);
+              }}
+              className="mt-8 px-5 py-2.5 rounded-xl bg-sky-500/24 hover:bg-sky-500/34 border border-sky-400/40 text-sm font-medium text-white flex items-center gap-2 transition-colors"
+            >
+              <Unlock className="w-4 h-4" />
+              Sign In &amp; Resume Windows Notch
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* NATIVE WPF ARCHITECTURE & CROSS-PLATFORM INSPECTOR DRAWER */}
+      <NativeArchitectureDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </div>
   );
 }

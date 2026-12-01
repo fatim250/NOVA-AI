@@ -13,6 +13,8 @@ import { NotificationService } from "../src/utils/notificationService";
 import { downsampleTo16k, mergeTranscriptSegment } from "../src/utils/liveVoiceClient";
 import { isProtectedSystemProcess, validateSandboxedFolder } from "../src/utils/sandboxEngine";
 import { appendMemoryInteraction, MEMORY_WINDOW_SIZE } from "../src/utils/memoryBuffer";
+import { buildQuickScheduleMs, parseNaturalLanguageTodo } from "../src/utils/todoParser";
+import { ClapSequenceClassifier } from "../src/utils/clapDetector";
 
 test("settingsStore: defines all 4 required glass finishes with surface styles", () => {
   assert.deepEqual([...VALID_GLASS_FINISHES], [
@@ -344,4 +346,100 @@ test("v3.2.0 release metadata: versions, icon.ico, XAML resource parity, and uni
     "RELEASE_NOTES_v3.2.0.md must exist at repository root"
   );
 });
+
+test("todoParser: parses natural-language dates, relative times, and quick presets", () => {
+  const fixedNow = new Date(2026, 11, 1, 10, 0, 0, 0).getTime();
+
+  const callMom = parseNaturalLanguageTodo("call mom at 5pm", fixedNow);
+  assert.equal(callMom.title, "call mom");
+  assert.ok(callMom.dueAtMs !== null);
+  assert.equal(new Date(callMom.dueAtMs!).getHours(), 17);
+
+  const stretch = parseNaturalLanguageTodo("stretch shoulders in 15m", fixedNow);
+  assert.equal(stretch.title, "stretch shoulders");
+  assert.equal(stretch.dueAtMs, fixedNow + 15 * 60 * 1000);
+  assert.equal(stretch.dueLabel, "In 15 min");
+
+  const tomorrowMeeting = parseNaturalLanguageTodo("review PR tomorrow at 9:30am", fixedNow);
+  assert.equal(tomorrowMeeting.title, "review PR");
+  assert.ok(tomorrowMeeting.dueAtMs !== null);
+  const d = new Date(tomorrowMeeting.dueAtMs!);
+  assert.equal(d.getDate(), 2);
+  assert.equal(d.getHours(), 9);
+  assert.equal(d.getMinutes(), 30);
+
+  const quick1h = buildQuickScheduleMs("1h", fixedNow);
+  assert.equal(quick1h.dueAtMs, fixedNow + 3600 * 1000);
+});
+
+test("clapDetector: classifies 2 claps, 3 claps, rejects echoes/applause, and honors suppression", () => {
+  const classifier = new ClapSequenceClassifier();
+
+  // Two distinct claps -> double_clap
+  classifier.recordImpulse(1000, false);
+  classifier.recordImpulse(1080, false); // <130ms echo ignored
+  classifier.recordImpulse(1320, false);
+  assert.equal(classifier.evaluate(1500), null); // Still inside settle window
+  assert.equal(classifier.evaluate(2100), "double_clap");
+
+  // Three distinct claps -> triple_clap
+  classifier.recordImpulse(3000, false);
+  classifier.recordImpulse(3260, false);
+  classifier.recordImpulse(3520, false);
+  assert.equal(classifier.evaluate(4300), "triple_clap");
+
+  // Four rapid impulses (applause) -> rejected
+  classifier.recordImpulse(5000, false);
+  classifier.recordImpulse(5220, false);
+  classifier.recordImpulse(5440, false);
+  classifier.recordImpulse(5660, false);
+  assert.equal(classifier.evaluate(6500), null);
+
+  // Suppressed during music/lock -> resets buffer
+  classifier.recordImpulse(7000, false);
+  assert.equal(classifier.recordImpulse(7250, true), 0);
+  assert.equal(classifier.evaluate(8100), null);
+});
+
+test("WindowsNotch Release 1.20.1: native WPF project, MIT LICENSE, and documentation exist and match", () => {
+  const repoRoot = process.cwd();
+  const wpfRoot = path.join(repoRoot, "WindowsNotch");
+  const expectedFiles = [
+    "WindowsNotch.csproj",
+    "App.xaml",
+    "App.xaml.cs",
+    "MainWindow.xaml",
+    "MainWindow.xaml.cs",
+    "MainWindow.JangoGpu.cs",
+    "MainWindow.VoiceAndActions.cs",
+    "Services/CoreServices.cs",
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(
+      fs.existsSync(path.join(wpfRoot, rel)),
+      true,
+      `Missing WindowsNotch file: ${rel}`
+    );
+  }
+
+  const csproj = fs.readFileSync(path.join(wpfRoot, "WindowsNotch.csproj"), "utf8");
+  assert.ok(csproj.includes("<Version>1.20.1</Version>"));
+
+  const appCs = fs.readFileSync(path.join(wpfRoot, "App.xaml.cs"), "utf8");
+  assert.ok(appCs.includes("RenderOptions.ProcessRenderMode = RenderMode.Default"));
+  assert.ok(appCs.includes("SingleInstanceMutexName"));
+
+  const appXaml = fs.readFileSync(path.join(wpfRoot, "App.xaml"), "utf8");
+  const mainXaml = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml"), "utf8");
+  const definedKeys = new Set([...appXaml.matchAll(/x:Key="([^"]+)"/g)].map((m) => m[1]));
+  const usedKeys = new Set([...mainXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()));
+  for (const key of usedKeys) {
+    assert.equal(definedKeys.has(key), true, `Missing StaticResource key in WindowsNotch/App.xaml: ${key}`);
+  }
+
+  assert.equal(fs.existsSync(path.join(repoRoot, "LICENSE")), true);
+  assert.ok(fs.readFileSync(path.join(repoRoot, "LICENSE"), "utf8").includes("MIT License"));
+  assert.equal(fs.existsSync(path.join(repoRoot, "WINDOWS_NOTCH_GUIDE.md")), true);
+});
+
 
