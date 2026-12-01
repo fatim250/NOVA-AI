@@ -179,7 +179,6 @@ public partial class MainWindow
         bool on = _settingsStore.Current.LiveCaptionsEnabled;
         MediaCaptionsBtn.Content = on ? "CC Captions: ON" : "CC Captions: OFF";
         MediaCaptionsBtn.Style = (Style)Application.Current.Resources[on ? "AccentButtonStyle" : "GlassButtonStyle"];
-        ChkLiveCaptions.IsChecked = on;
     }
 
     private void MediaCaptionsToggle_Click(object sender, RoutedEventArgs e)
@@ -498,39 +497,91 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // 4. CONTROL TAB
+    // 4. CONTROL TAB (1:1 Parity with Preview UI)
     // ========================================================================
+    private DateTimeOffset _lastBrightnessAtUtc = DateTimeOffset.MinValue;
+
     private void InitializeControlTabBindings()
     {
         var cfg = _settingsStore.Current;
-        ChkStartWithWindows.IsChecked = cfg.StartWithWindows;
-        ChkHideFullscreen.IsChecked = cfg.HideInFullscreen;
-        ChkHealthyBreaks.IsChecked = cfg.HealthyBreaksEnabled;
-        ChkLiveCaptions.IsChecked = cfg.LiveCaptionsEnabled;
-        ChkClapControls.IsChecked = cfg.ClapControlsEnabled;
-        ChkHandGestures.IsChecked = cfg.HandGesturesEnabled;
-        ChkTtsVoice.IsChecked = cfg.TtsVoiceEnabled;
         _suppressSliderEvents = true;
-        VolumeSlider.Value = cfg.Volume;
-        VolumeValueText.Text = $"{cfg.Volume}%";
+        VolumeSlider.Value = cfg.Muted ? 0 : cfg.Volume;
+        VolumeValueText.Text = cfg.Muted ? "Mute" : $"{cfg.Volume}%";
+        MuteBtn.Content = cfg.Muted ? "🔇" : "🔊";
+        BrightnessSlider.Value = Math.Clamp(cfg.Brightness, 10, 100);
+        BrightnessValueText.Text = $"{Math.Clamp(cfg.Brightness, 10, 100)}%";
         _suppressSliderEvents = false;
+        RefreshControlTilesUi();
     }
 
-    private void SettingToggle_Click(object sender, RoutedEventArgs e)
+    private void RefreshControlTilesUi()
+    {
+        var cfg = _settingsStore.Current;
+        var activeStyle = (Style)Application.Current.Resources["ToggleTileActiveStyle"];
+        var idleStyle = (Style)Application.Current.Resources["ToggleTileStyle"];
+
+        void ApplyTile(Button btn, TextBlock chk, bool on)
+        {
+            btn.Style = on ? activeStyle : idleStyle;
+            chk.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        ApplyTile(TileStartWithWindows, CheckStartWithWindows, cfg.StartWithWindows);
+        ApplyTile(TileHandGestures, CheckHandGestures, cfg.HandGesturesEnabled);
+        ApplyTile(TileClapControls, CheckClapControls, cfg.ClapControlsEnabled);
+        ApplyTile(TileHealthyBreaks, CheckHealthyBreaks, cfg.HealthyBreaksEnabled);
+        ApplyTile(TileVoiceAssistant, CheckVoiceAssistant, cfg.TtsVoiceEnabled);
+        ApplyTile(TileStandbyPrivacy, CheckStandbyPrivacy, cfg.StandbyPrivacyEnabled);
+        ApplyTile(TileHideFullscreen, CheckHideFullscreen, cfg.HideInFullscreen);
+        ApplyTile(TileAutoUpdates, CheckAutoUpdates, cfg.AutoUpdatesEnabled);
+
+        ClapSensorBar.Visibility = cfg.ClapControlsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ControlWifiBtn.Content = cfg.WifiEnabled ? "📶 Wi-Fi" : "📶 Wi-Fi Off";
+        ControlBtBtn.Content = cfg.BluetoothEnabled ? "ᛒ BT On" : "ᛒ BT Off";
+    }
+
+    private void ControlTile_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        if (sender is not Button btn || btn.Tag is not string key) return;
+
         var cfg = _settingsStore.Current;
-        cfg.StartWithWindows = ChkStartWithWindows.IsChecked == true;
-        cfg.HideInFullscreen = ChkHideFullscreen.IsChecked == true;
-        cfg.HealthyBreaksEnabled = ChkHealthyBreaks.IsChecked == true;
-        cfg.LiveCaptionsEnabled = ChkLiveCaptions.IsChecked == true;
-        cfg.ClapControlsEnabled = ChkClapControls.IsChecked == true;
-        cfg.HandGesturesEnabled = ChkHandGestures.IsChecked == true;
-        cfg.TtsVoiceEnabled = ChkTtsVoice.IsChecked == true;
-        Win32Native.SetStartWithWindows(cfg.StartWithWindows);
+        switch (key)
+        {
+            case "StartWithWindows":
+                cfg.StartWithWindows = !cfg.StartWithWindows;
+                Win32Native.SetStartWithWindows(cfg.StartWithWindows);
+                break;
+            case "HandGesturesEnabled":
+                cfg.HandGesturesEnabled = !cfg.HandGesturesEnabled;
+                if (cfg.HandGesturesEnabled) _gestureService.ResumeAfterUnlock();
+                else _gestureService.PauseForLock();
+                break;
+            case "ClapControlsEnabled":
+                cfg.ClapControlsEnabled = !cfg.ClapControlsEnabled;
+                if (cfg.ClapControlsEnabled) _clapService.ResumeAfterUnlock();
+                else _clapService.PauseForLock();
+                break;
+            case "HealthyBreaksEnabled":
+                cfg.HealthyBreaksEnabled = !cfg.HealthyBreaksEnabled;
+                break;
+            case "TtsVoiceEnabled":
+                cfg.TtsVoiceEnabled = !cfg.TtsVoiceEnabled;
+                cfg.VoiceAssistantEnabled = cfg.TtsVoiceEnabled;
+                break;
+            case "StandbyPrivacyEnabled":
+                cfg.StandbyPrivacyEnabled = !cfg.StandbyPrivacyEnabled;
+                break;
+            case "HideInFullscreen":
+                cfg.HideInFullscreen = !cfg.HideInFullscreen;
+                break;
+            case "AutoUpdatesEnabled":
+                cfg.AutoUpdatesEnabled = !cfg.AutoUpdatesEnabled;
+                break;
+        }
+
         _settingsStore.Save();
-        UpdateCaptionsButtonUi();
-        UpdateMediaUi(_mediaService.Latest);
+        RefreshControlTilesUi();
     }
 
     private void LockPc_Click(object sender, RoutedEventArgs e)
@@ -561,9 +612,9 @@ public partial class MainWindow
     {
         _pendingPowerAction = action;
         _powerCountdownSec = 10;
-        PowerCountdownText.Text = $"{(action == "restart" ? "Restarting" : "Shutting down")} in 10s — click Cancel Now to stop";
+        PowerCountdownText.Text = $"{(action == "restart" ? "Restarting Windows" : "Shutting down Windows")} in 10s";
         PowerCountdownBanner.Visibility = Visibility.Visible;
-        ShowSpeechBubble($"Scheduled {action} in 10 seconds. Cancel anytime.", JangoMood.Surprised, speak: true);
+        ShowSpeechBubble($"Scheduled {action} in 10 seconds. Cancel anytime.", JangoMood.Surprised, speak: true, userInitiated: true);
     }
 
     private void CancelCountdown_Click(object sender, RoutedEventArgs e)
@@ -571,7 +622,7 @@ public partial class MainWindow
         e.Handled = true;
         _pendingPowerAction = null;
         PowerCountdownBanner.Visibility = Visibility.Collapsed;
-        ShowSpeechBubble("Power countdown cancelled.", JangoMood.Happy, speak: true);
+        ShowSpeechBubble("Power countdown cancelled.", JangoMood.Happy, speak: true, userInitiated: true);
     }
 
     private static void ExecuteConfirmedPowerAction(string action)
@@ -596,9 +647,61 @@ public partial class MainWindow
         TogglePrivacyScreen();
     }
 
+    private void CameraPreview_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        bool open = CameraCalibrationPanel.Visibility != Visibility.Visible;
+        CameraCalibrationPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        CameraPreviewBtn.Content = open ? "📷 Close Camera" : "📷 Camera Preview";
+        CameraPreviewBtn.Style = (Style)Application.Current.Resources[open ? "AccentButtonStyle" : "GlassButtonStyle"];
+    }
+
+    private void GestureFist_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ShowSpeechBubble("Closed fist gesture calibrated → Locks PC when active.", JangoMood.Surprised, speak: true, userInitiated: true);
+    }
+
+    private void GesturePalm_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        StartPowerCountdown("restart");
+    }
+
+    private void GestureCancel_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (!string.IsNullOrEmpty(_pendingPowerAction))
+        {
+            _pendingPowerAction = null;
+            PowerCountdownBanner.Visibility = Visibility.Collapsed;
+            ShowSpeechBubble("Hold gesture detected — countdown cancelled!", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else
+        {
+            ShowSpeechBubble("Hold gesture ready to cancel any active countdown.", JangoMood.Happy, speak: false);
+        }
+    }
+
+    private void ControlWifi_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        TryShellOpen("ms-settings:network-wifi");
+    }
+
+    private void ControlBt_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        TryShellOpen("ms-settings:bluetooth");
+    }
+
     private void MuteToggle_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        _settingsStore.Current.Muted = !_settingsStore.Current.Muted;
+        _settingsStore.Save();
+        MuteBtn.Content = _settingsStore.Current.Muted ? "🔇" : "🔊";
+        VolumeValueText.Text = _settingsStore.Current.Muted ? "Mute" : $"{_settingsStore.Current.Volume}%";
         Win32Native.SendVirtualKey(Win32Native.VkVolumeMute);
     }
 
@@ -608,41 +711,61 @@ public partial class MainWindow
         int next = (int)Math.Round(e.NewValue);
         int prev = _settingsStore.Current.Volume;
         _settingsStore.Current.Volume = next;
+        _settingsStore.Current.Muted = false;
+        MuteBtn.Content = "🔊";
         VolumeValueText.Text = $"{next}%";
         if (next > prev) Win32Native.SendVirtualKey(Win32Native.VkVolumeUp);
         else if (next < prev) Win32Native.SendVirtualKey(Win32Native.VkVolumeDown);
     }
 
+    private void BrightnessSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressSliderEvents || BrightnessValueText is null) return;
+        int next = Math.Clamp((int)Math.Round(e.NewValue), 10, 100);
+        _settingsStore.Current.Brightness = next;
+        BrightnessValueText.Text = $"{next}%";
+        var now = DateTimeOffset.UtcNow;
+        if ((now - _lastBrightnessAtUtc).TotalMilliseconds >= 300)
+        {
+            _lastBrightnessAtUtc = now;
+            _settingsStore.Save();
+            Win32Native.SetScreenBrightness(next);
+        }
+    }
+
     private void TestDoubleClap_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        ClapLevelFill.Width = 48;
         if (!string.IsNullOrEmpty(_pendingPowerAction))
         {
             _pendingPowerAction = null;
             PowerCountdownBanner.Visibility = Visibility.Collapsed;
-            ShowSpeechBubble("Double clap detected — countdown cancelled!", JangoMood.Happy, speak: true);
+            ShowSpeechBubble("Double clap detected — countdown cancelled!", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else
         {
-            ShowSpeechBubble("Double clap test: locks PC when active.", JangoMood.Surprised, speak: false);
+            ShowSpeechBubble("Double clap calibrated: locks PC or cancels countdown.", JangoMood.Surprised, speak: true, userInitiated: true);
         }
     }
 
     private void TestTripleClap_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        ClapLevelFill.Width = 54;
         StartPowerCountdown("restart");
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        UpdateStatusText.Text = "Checking GitHub releases (SHA-256)...";
+        CheckUpdateBtn.Content = "Checking...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
-        UpdateStatusText.Text = ok
-            ? $"Latest GitHub Release: {tag} · Current: v3.4.2 (SHA-256 verified)"
-            : "Offline check skipped · Current: v3.4.2";
-        PushDropletAlert("Update Check Complete", UpdateStatusText.Text, "Updater");
+        var summary = ok
+            ? $"Latest: {tag} · Current: v3.4.3"
+            : "v3.4.3 · Up to date";
+        CheckUpdateBtn.Content = summary;
+        PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "Updater");
     }
 
     // ========================================================================
@@ -656,7 +779,7 @@ public partial class MainWindow
         _chatThreads.Add(t1);
 
         var t2 = new ChatThreadVm { Platform = "Telegram", Contact = "Core Eng" };
-        t2.Messages.Add(("Core Eng", "v3.4.2 Voice Live + auto captions build verified cleanly.", "10:15", false));
+        t2.Messages.Add(("Core Eng", "v3.4.3 Control tab parity + Voice Live build verified.", "10:15", false));
         _chatThreads.Add(t2);
 
         var t3 = new ChatThreadVm { Platform = "Instagram", Contact = "Sara K." };

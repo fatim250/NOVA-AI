@@ -36,6 +36,10 @@ public sealed class AppSettings
     public bool AutoUpdatesEnabled { get; set; } = true;
     public bool GpuAcceleratedJango { get; set; } = true;
     public int Volume { get; set; } = 72;
+    public bool Muted { get; set; } = false;
+    public int Brightness { get; set; } = 84;
+    public bool WifiEnabled { get; set; } = true;
+    public bool BluetoothEnabled { get; set; } = true;
 }
 
 public sealed class ShelfEntryRecord
@@ -260,6 +264,23 @@ public static class Win32Native
     public static void PutPcToSleep()
     {
         try { SetSuspendState(false, false, false); } catch { }
+    }
+
+    public static void SetScreenBrightness(int percent)
+    {
+        int clamped = Math.Clamp(percent, 10, 100);
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -WindowStyle Hidden -Command \"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{clamped})\"",
+                CreateNoWindow = true,
+                UseShellExecute = false,
+            };
+            Process.Start(psi);
+        }
+        catch { }
     }
 
     public static (int Percent, bool Charging, bool HasBattery) GetBatteryInfo()
@@ -619,16 +640,16 @@ public sealed class UpdateService
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repoSlug}/releases/latest");
-            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.4.2");
+            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.4.3");
             using var resp = await Http.SendAsync(req);
-            if (!resp.IsSuccessStatusCode) return (false, "v3.4.2");
+            if (!resp.IsSuccessStatusCode) return (false, "v3.4.3");
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "v3.4.2" : "v3.4.2";
+            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "v3.4.3" : "v3.4.3";
             return (true, tag);
         }
         catch
         {
-            return (false, "v3.4.2");
+            return (false, "v3.4.3");
         }
     }
 }
@@ -679,7 +700,7 @@ public sealed class LyricsService
             using var req = new HttpRequestMessage(
                 HttpMethod.Get,
                 $"https://lrclib.net/api/search?q={Uri.EscapeDataString(query)}");
-            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.4.2");
+            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.4.3");
 
             using var resp = await Http.SendAsync(req);
             if (!string.Equals(_loadedKey, key, StringComparison.OrdinalIgnoreCase)) return;

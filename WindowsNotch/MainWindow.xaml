@@ -271,60 +271,153 @@
                 </ScrollViewer>
               </Grid>
 
-              <!-- 4. CONTROL TAB -->
+              <!-- 4. CONTROL TAB (1:1 Parity with Preview UI) -->
               <ScrollViewer x:Name="PanelControl" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                  <!-- Cancellable Power Countdown Banner -->
-                  <Border x:Name="PowerCountdownBanner" Visibility="Collapsed" Background="#33FBBF24" BorderBrush="#66FBBF24" BorderThickness="1" CornerRadius="10" Padding="10,7" Margin="0,0,0,8">
+                  <!-- Cancellable Restart / Shutdown Banner -->
+                  <Border x:Name="PowerCountdownBanner" Visibility="Collapsed" Background="#2EF43F5E" BorderBrush="#66FB7185" BorderThickness="1" CornerRadius="12" Padding="12,8" Margin="0,0,0,8">
                     <DockPanel>
-                      <Button x:Name="CancelCountdownBtn" DockPanel.Dock="Right" Content="Cancel Now" Click="CancelCountdown_Click" Style="{StaticResource DangerButtonStyle}"/>
-                      <TextBlock x:Name="PowerCountdownText" Text="Restarting in 10s..." Foreground="#FEF3C7" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                      <Button x:Name="CancelCountdownBtn" DockPanel.Dock="Right" Content="Cancel" Click="CancelCountdown_Click" Style="{StaticResource GlassButtonStyle}" Background="#F8FAFC" Foreground="#090D16" FontWeight="SemiBold" Padding="12,5" Margin="8,0,0,0"/>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="PowerCountdownText" Text="Restarting Windows in 10s" Foreground="#FFE4E6" FontWeight="SemiBold" FontSize="12"/>
+                        <TextBlock Text="Clap twice, hold hand gesture, or click Cancel to abort." Foreground="#CCFECDD3" FontSize="10.5"/>
+                      </StackPanel>
                     </DockPanel>
                   </Border>
 
-                  <!-- Power & Screen Actions -->
-                  <WrapPanel Margin="0,0,0,8">
-                    <Button x:Name="LockPcBtn" Content="Lock PC" Click="LockPc_Click" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6"/>
-                    <Button x:Name="SleepPcBtn" Content="Sleep" Click="SleepPc_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
-                    <Button x:Name="RestartBtn" Content="Restart (10s)" Click="RestartCountdown_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
-                    <Button x:Name="ShutdownBtn" Content="Shutdown (10s)" Click="ShutdownCountdown_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
-                    <Button x:Name="StartBreakBtn" Content="Start Break" Click="StartBreakNow_Click" Style="{StaticResource AccentButtonStyle}" Margin="0,0,6,6"/>
-                    <Button x:Name="PrivacyBtn" Content="Privacy (Ctrl+Alt+P)" Click="PrivacyScreen_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
-                    <Button x:Name="CheckUpdateBtn" Content="Check Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,6"/>
-                  </WrapPanel>
+                  <!-- Row 1: Power Actions (Left) + Battery Summary Badge (Right) -->
+                  <DockPanel Margin="0,0,0,8">
+                    <Border DockPanel.Dock="Right" Background="#0AFFFFFF" BorderBrush="{StaticResource GlassBorderBrush}" BorderThickness="1" CornerRadius="11" Padding="10,5" VerticalAlignment="Center">
+                      <TextBlock x:Name="ControlBatteryText" Text="⚡ 100% AC" Foreground="{StaticResource AccentEmeraldBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" VerticalAlignment="Center"/>
+                    </Border>
+                    <WrapPanel VerticalAlignment="Center">
+                      <Button x:Name="LockPcBtn" Content="🔒 Lock" Click="LockPc_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0"/>
+                      <Button x:Name="SleepPcBtn" Content="🌙 Sleep" Click="SleepPc_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0"/>
+                      <Button x:Name="RestartBtn" Content="↻ Restart" Click="RestartCountdown_Click" Style="{StaticResource AmberButtonStyle}" Margin="0,0,6,0"/>
+                      <Button x:Name="ShutdownBtn" Content="⏻ Shut Down" Click="ShutdownCountdown_Click" Style="{StaticResource DangerButtonStyle}"/>
+                    </WrapPanel>
+                  </DockPanel>
 
-                  <Grid Margin="0,2,0,8">
+                  <!-- Row 2: Volume + Brightness 2-Column Sliders -->
+                  <Grid Margin="0,0,0,9">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="12"/>
                       <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                      <CheckBox x:Name="ChkStartWithWindows" Content="Start with Windows" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
-                      <CheckBox x:Name="ChkHideFullscreen" Content="Hide in Fullscreen Apps" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
-                      <CheckBox x:Name="ChkHealthyBreaks" Content="Healthy Break Reminders" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
-                      <CheckBox x:Name="ChkLiveCaptions" Content="Live Captions &amp; Synced Lyrics (Auto ON)" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="1">
-                      <CheckBox x:Name="ChkClapControls" Content="Clap Controls (2=Lock, 3=Restart)" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
-                      <CheckBox x:Name="ChkHandGestures" Content="Local Hand Gestures (Never uploads)" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
-                      <CheckBox x:Name="ChkTtsVoice" Content="Jango Voice Talk-Back" Click="SettingToggle_Click" Style="{StaticResource GlassCheckStyle}"/>
-                    </StackPanel>
+
+                    <DockPanel Grid.Column="0" VerticalAlignment="Center">
+                      <Button x:Name="MuteBtn" DockPanel.Dock="Left" Content="🔊" Click="MuteToggle_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,4" Margin="0,0,8,0" ToolTip="Toggle Mute"/>
+                      <TextBlock x:Name="VolumeValueText" DockPanel.Dock="Right" Text="72%" Foreground="{StaticResource MutedInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11" Width="34" TextAlignment="Right" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                      <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="72" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged"/>
+                    </DockPanel>
+
+                    <DockPanel Grid.Column="2" VerticalAlignment="Center">
+                      <TextBlock DockPanel.Dock="Left" Text="☀" Foreground="{StaticResource AccentAmberBrush}" FontSize="13" VerticalAlignment="Center" Margin="2,0,8,0"/>
+                      <TextBlock x:Name="BrightnessValueText" DockPanel.Dock="Right" Text="84%" Foreground="{StaticResource MutedInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11" Width="34" TextAlignment="Right" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                      <Slider x:Name="BrightnessSlider" Minimum="10" Maximum="100" Value="84" VerticalAlignment="Center" ValueChanged="BrightnessSlider_ValueChanged"/>
+                    </DockPanel>
                   </Grid>
 
-                  <!-- Volume + Quick Clap Tests + Update Status -->
-                  <DockPanel Margin="0,2,0,6">
-                    <Button x:Name="MuteBtn" DockPanel.Dock="Left" Content="Mute" Click="MuteToggle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,8,0"/>
-                    <TextBlock x:Name="VolumeValueText" DockPanel.Dock="Right" Text="72%" Foreground="{StaticResource SecondaryInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                    <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="72" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged"/>
-                  </DockPanel>
+                  <!-- Row 3: 4x2 Glass Feature Toggle Tile Grid (Matches Preview) -->
+                  <UniformGrid Columns="4" Margin="0,0,-6,2">
+                    <Button x:Name="TileStartWithWindows" Tag="StartWithWindows" Click="ControlTile_Click" Style="{StaticResource ToggleTileStyle}">
+                      <DockPanel>
+                        <TextBlock x:Name="CheckStartWithWindows" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" Visibility="Collapsed"/>
+                        <TextBlock Text="⏻ Start with Win" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Button>
+                    <Button x:Name="TileHandGestures" Tag="HandGesturesEnabled" Click="ControlTile_Click" Style="{StaticResource ToggleTileStyle}">
+                      <DockPanel>
+                        <TextBlock x:Name="CheckHandGestures" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" Visibility="Collapsed"/>
+                        <TextBlock Text="✋ Hand Gestures" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Button>
+                    <Button x:Name="TileClapControls" Tag="ClapControlsEnabled" Click="ControlTile_Click" Style="{StaticResource ToggleTileActiveStyle}">
+                      <DockPanel>
+                        <TextBlock x:Name="CheckClapControls" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11"/>
+                        <TextBlock Text="🎤 Clap Controls" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Button>
+                    <Button x:Name="TileHealthyBreaks" Tag="HealthyBreaksEnabled" Click="ControlTile_Click" Style="{StaticResource ToggleTileActiveStyle}">
+                      <DockPanel>
+                        <TextBlock x:Name="CheckHealthyBreaks" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11"/>
+                        <TextBlock Text="☕ Healthy Breaks" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Button>
 
-                  <DockPanel Margin="0,4,0,0">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                      <Button x:Name="TestClap2Btn" Content="Test 2-Clap" Click="TestDoubleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,6,0"/>
-                      <Button x:Name="TestClap3Btn" Content="Test 3-Clap" Click="TestTripleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3"/>
-                    </StackPanel>
-                    <TextBlock x:Name="UpdateStatusText" Text="Windows Notch v3.4.2 · GPU Jango 1.20.1 · Voice &amp; Auto Captions" Foreground="{StaticResource MutedInkBrush}" FontSize="11" VerticalAlignment="Center"/>
-                  </DockPanel>
+                    <Button x:Name="TileVoiceAssistant" Tag="TtsVoiceEnabled" Click="ControlTile_Click" Style="{StaticResource ToggleTileActiveStyle}">
+                      <DockPanel>
+                        <TextBlock x:Name="CheckVoiceAssistant" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11"/>
+                        <TextBlock Text="✦ Voice Assistant" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Button>
+                    <Button x:Name="TileStandbyPrivacy" Tag="StandbyPrivacyEnabled" Click="ControlTile_Click" Style="{StaticResource ToggleTileActiveStyle}">
+                      <DockPanel>
+                        <TextBlock x:Name="CheckStandbyPrivacy" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11"/>
+                        <TextBlock Text="👁 Standby Privacy" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Button>
+                    <Button x:Name="TileHideFullscreen" Tag="HideInFullscreen" Click="ControlTile_Click" Style="{StaticResource ToggleTileActiveStyle}">
+                      <DockPanel>
+                        <TextBlock x:Name="CheckHideFullscreen" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11"/>
+                        <TextBlock Text="🖥 Hide Fullscreen" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Button>
+                    <Button x:Name="TileAutoUpdates" Tag="AutoUpdatesEnabled" Click="ControlTile_Click" Style="{StaticResource ToggleTileActiveStyle}">
+                      <DockPanel>
+                        <TextBlock x:Name="CheckAutoUpdates" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11"/>
+                        <TextBlock Text="⬇ Auto Updates" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Button>
+                  </UniformGrid>
+
+                  <!-- Row 4: Camera Preview, Break, Privacy, Wi-Fi, BT & Check Updates -->
+                  <Border BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,2,0,6">
+                    <DockPanel>
+                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v3.4.3 · Check Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0"/>
+                      <WrapPanel VerticalAlignment="Center">
+                        <Button x:Name="CameraPreviewBtn" Content="📷 Camera Preview" Click="CameraPreview_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
+                        <Button x:Name="StartBreakBtn" Content="Start Break" Click="StartBreakNow_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
+                        <Button x:Name="PrivacyBtn" Content="Privacy (Ctrl+Alt+P)" Click="PrivacyScreen_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
+                        <Button x:Name="ControlWifiBtn" Content="📶 Wi-Fi" Click="ControlWifi_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
+                        <Button x:Name="ControlBtBtn" Content="ᛒ BT On" Click="ControlBt_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11"/>
+                      </WrapPanel>
+                    </DockPanel>
+                  </Border>
+
+                  <!-- Row 5: Expandable Local Camera Calibration Panel (Matches Preview) -->
+                  <Border x:Name="CameraCalibrationPanel" Visibility="Collapsed" Background="#6604060A" BorderBrush="{StaticResource GlassBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="10" Margin="0,0,0,6">
+                    <DockPanel>
+                      <Border DockPanel.Dock="Left" Width="136" Height="64" Background="#FF090D16" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,0,10,0">
+                        <TextBlock Text="Local-only camera · Never saved or uploaded" Foreground="{StaticResource MutedInkBrush}" FontSize="10" TextWrapping="Wrap" VerticalAlignment="Center" TextAlignment="Center"/>
+                      </Border>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Local hand-tracking calibration (ignores distant background hands)." Foreground="{StaticResource SecondaryInkBrush}" FontSize="11" Margin="0,0,0,6"/>
+                        <WrapPanel>
+                          <Button x:Name="GestureFistBtn" Content="Test Closed Fist → Lock" Click="GestureFist_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,5,0"/>
+                          <Button x:Name="GesturePalmBtn" Content="Test Open Palm → Restart" Click="GesturePalm_Click" Style="{StaticResource AmberButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,5,0"/>
+                          <Button x:Name="GestureCancelBtn" Content="Hold Gesture → Cancel" Click="GestureCancel_Click" Style="{StaticResource AccentButtonStyle}" Padding="8,3" FontSize="10.5"/>
+                        </WrapPanel>
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+
+                  <!-- Row 6: Local Clap Sensor Status Bar (Matches Preview) -->
+                  <Border x:Name="ClapSensorBar" Background="#0AFFFFFF" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="11" Padding="10,6">
+                    <DockPanel>
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button x:Name="TestClap2Btn" Content="2 Claps (Lock / Cancel)" Click="TestDoubleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,5,0"/>
+                        <Button x:Name="TestClap3Btn" Content="3 Claps (Restart)" Click="TestTripleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5"/>
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="ClapSensorText" Text="Clap Sensor (Standby · never recorded)" Foreground="{StaticResource SecondaryInkBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Border Width="56" Height="5" CornerRadius="2.5" Background="#1FFFFFFF" VerticalAlignment="Center">
+                          <Border x:Name="ClapLevelFill" Width="14" HorizontalAlignment="Left" CornerRadius="2.5" Background="{StaticResource AccentCyanBrush}"/>
+                        </Border>
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
                 </StackPanel>
               </ScrollViewer>
 

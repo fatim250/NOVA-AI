@@ -241,11 +241,18 @@ public partial class MainWindow : Window
         ClockText.Text = DateTime.Now.ToString("HH:mm");
         var (pct, charging, _) = _batteryService.Read();
         BatteryText.Text = charging ? $"⚡{pct}%" : $"{pct}%";
-        BatteryText.Foreground = pct <= 20 && !charging
+        var batBrush = pct <= 20 && !charging
             ? (Brush)Application.Current.Resources["AccentRoseBrush"]
             : charging
                 ? (Brush)Application.Current.Resources["AccentEmeraldBrush"]
                 : (Brush)Application.Current.Resources["SecondaryInkBrush"];
+        BatteryText.Foreground = batBrush;
+
+        if (ControlBatteryText is not null)
+        {
+            ControlBatteryText.Text = charging ? $"⚡ {pct}% AC" : $"🔋 {pct}% Bat";
+            ControlBatteryText.Foreground = batBrush;
+        }
     }
 
     private void ShowSpeechBubble(string message, JangoMood? mood = null, bool speak = true, bool userInitiated = false)

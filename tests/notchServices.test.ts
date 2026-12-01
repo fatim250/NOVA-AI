@@ -289,27 +289,27 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.4.2 release metadata: WindowsNotch v3.4.2 workflow, Voice Live, Auto Captions, transparent layered window, and release notes parity", () => {
+test("v3.4.3 release metadata: WindowsNotch v3.4.3 workflow, Control tab UI parity, Voice Live, Auto Captions, and release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.4.2");
+  assert.equal(pkg.version, "3.4.3");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.4.2</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.4.2.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.4.2.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.4.3</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.4.3.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.4.3.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.4.2.0"'));
+  assert.ok(manifest.includes('version="3.4.3.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.4.2-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.4.2"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.4.2.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.4.3-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.4.3"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.4.3.md"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
 
   // Regression guard: never apply DWMWA_SYSTEMBACKDROP_TYPE to an AllowsTransparency=True layered WPF window
@@ -326,11 +326,17 @@ test("v3.4.2 release metadata: WindowsNotch v3.4.2 workflow, Voice Live, Auto Ca
   assert.ok(coreCs.includes("lrclib.net/api/search"));
   assert.ok(coreCs.includes("timeline.LastUpdatedTime"));
 
+  // Verify 1:1 Preview Control Tab UI parity + Voice Live + Auto Captions controls
   const mainXaml = fs.readFileSync(path.join(winRoot, "MainWindow.xaml"), "utf8");
   assert.ok(mainXaml.includes('x:Name="VoiceLiveBtn"'));
   assert.ok(mainXaml.includes('x:Name="MediaCaptionsBtn"'));
   assert.ok(mainXaml.includes('x:Name="WinCaptionsBtn"'));
-  assert.ok(mainXaml.includes('x:Name="ChkLiveCaptions"'));
+  assert.ok(mainXaml.includes('x:Name="ControlBatteryText"'));
+  assert.ok(mainXaml.includes('x:Name="BrightnessSlider"'));
+  assert.ok(mainXaml.includes('x:Name="TileStartWithWindows"'));
+  assert.ok(mainXaml.includes('x:Name="TileAutoUpdates"'));
+  assert.ok(mainXaml.includes('x:Name="CameraCalibrationPanel"'));
+  assert.ok(mainXaml.includes('x:Name="ClapSensorBar"'));
 
   const icoPath = path.join(winRoot, "icon.ico");
   assert.equal(fs.existsSync(icoPath), true, "WindowsNotch/icon.ico must exist");
@@ -351,9 +357,9 @@ test("v3.4.2 release metadata: WindowsNotch v3.4.2 workflow, Voice Live, Auto Ca
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.4.2.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.4.3.md")),
     true,
-    "RELEASE_NOTES_v3.4.2.md must exist at repository root"
+    "RELEASE_NOTES_v3.4.3.md must exist at repository root"
   );
 });
 

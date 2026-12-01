@@ -62,11 +62,63 @@
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
 
-    <!-- Danger / Lock Button -->
+    <!-- Danger / Shut Down Button -->
     <Style x:Key="DangerButtonStyle" TargetType="Button" BasedOn="{StaticResource GlassButtonStyle}">
       <Setter Property="Background" Value="{StaticResource AccentRoseBgBrush}"/>
       <Setter Property="BorderBrush" Value="#55FB7185"/>
       <Setter Property="Foreground" Value="#FFE4E6"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <!-- Amber / Restart Button (Matches Preview) -->
+    <Style x:Key="AmberButtonStyle" TargetType="Button" BasedOn="{StaticResource GlassButtonStyle}">
+      <Setter Property="Background" Value="#26F59E0B"/>
+      <Setter Property="BorderBrush" Value="#4DFBBF24"/>
+      <Setter Property="Foreground" Value="#FEF3C7"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <!-- Control Feature Toggle Tile (Inactive) -->
+    <Style x:Key="ToggleTileStyle" TargetType="Button">
+      <Setter Property="Background" Value="#0AFFFFFF"/>
+      <Setter Property="Foreground" Value="{StaticResource MutedInkBrush}"/>
+      <Setter Property="BorderBrush" Value="#16FFFFFF"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="9,7"/>
+      <Setter Property="Margin" Value="0,0,6,6"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="TileBg"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="11"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="TileBg" Property="Background" Value="#16FFFFFF"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="TileBg" Property="Opacity" Value="0.84"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Control Feature Toggle Tile (Active Cyan Glow - Matches Preview) -->
+    <Style x:Key="ToggleTileActiveStyle" TargetType="Button" BasedOn="{StaticResource ToggleTileStyle}">
+      <Setter Property="Background" Value="#2438BDF8"/>
+      <Setter Property="BorderBrush" Value="#5938BDF8"/>
+      <Setter Property="Foreground" Value="{StaticResource PrimaryInkBrush}"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
 
