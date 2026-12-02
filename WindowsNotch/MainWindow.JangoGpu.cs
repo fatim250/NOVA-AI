@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -11,9 +10,9 @@ namespace WindowsNotch;
 public enum JangoMood { Neutral, Happy, Sad, Sleepy, Surprised, Love, Angry }
 
 /// <summary>
-/// Release 1.20.1 GPU-Accelerated Jango Companion partial class.
-/// Drives cursor-tracking eyes, natural eyelid blinks, 7 facial expressions,
-/// equalizer bars, music dance bounce, and SAPI speech without heavy CPU redraws.
+/// 60fps GPU-Accelerated Expressive Eyes & 5-Bar Equalizer controller for the Dynamic Island pill.
+/// Drives smooth cursor-tracking irises, natural blinking, curved happy lower lids, love hearts,
+/// sleepy droopy lids, sparkle glints, and rhythmic equalizer bars while syncing with CompanionWindow.
 /// </summary>
 public partial class MainWindow
 {
@@ -30,16 +29,17 @@ public partial class MainWindow
 
         CompositionTarget.Rendering += OnGpuFrameTick;
 
-        _jangoBlinkTimer.Interval = TimeSpan.FromMilliseconds(3200);
+        _jangoBlinkTimer.Interval = TimeSpan.FromMilliseconds(3400);
         _jangoBlinkTimer.Tick += (_, _) =>
         {
-            JangoLeftLid.Height = 7.0;
-            JangoRightLid.Height = 7.0;
+            if (_isSystemLocked || Visibility != Visibility.Visible) return;
+            JangoLeftLid.Height = 13.8;
+            JangoRightLid.Height = 13.8;
             var reopen = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
             reopen.Tick += (_, _) =>
             {
                 reopen.Stop();
-                double restLid = _jangoMood == JangoMood.Sleepy ? 3.5 : 0.0;
+                double restLid = _jangoMood == JangoMood.Sleepy ? 6.2 : 0.0;
                 JangoLeftLid.Height = restLid;
                 JangoRightLid.Height = restLid;
             };
@@ -53,55 +53,68 @@ public partial class MainWindow
     public void SetJangoMood(JangoMood mood)
     {
         _jangoMood = mood;
+        _companionWindow?.SetMood(mood);
 
-        // Eyelids & body squash
-        double lid = mood == JangoMood.Sleepy ? 3.5 : 0.0;
-        JangoLeftLid.Height = lid;
-        JangoRightLid.Height = lid;
+        double upperLid = mood == JangoMood.Sleepy ? 6.2 : 0.0;
+        JangoLeftLid.Height = upperLid;
+        JangoRightLid.Height = upperLid;
+
+        bool isHappy = mood == JangoMood.Happy;
+        bool isLove = mood == JangoMood.Love;
+
+        // Happy curved smiling lower eyelids (matches 1b-eyes-happy.png)
+        LeftSmileLid.Visibility = isHappy ? Visibility.Visible : Visibility.Collapsed;
+        RightSmileLid.Visibility = isHappy ? Visibility.Visible : Visibility.Collapsed;
+
+        // Love heart pupils (matches 1i-eyes-love.png)
+        LeftHeartPupil.Visibility = isLove ? Visibility.Visible : Visibility.Collapsed;
+        RightHeartPupil.Visibility = isLove ? Visibility.Visible : Visibility.Collapsed;
+        LeftEyeIris.Visibility = isLove ? Visibility.Collapsed : Visibility.Visible;
+        RightEyeIris.Visibility = isLove ? Visibility.Collapsed : Visibility.Visible;
+        LeftEyePupil.Visibility = isLove ? Visibility.Collapsed : Visibility.Visible;
+        RightEyePupil.Visibility = isLove ? Visibility.Collapsed : Visibility.Visible;
+
+        // Sparkle glint beside right brow in Happy / Love
+        EyeSparkle.Visibility = (isHappy || isLove) ? Visibility.Visible : Visibility.Collapsed;
+
+        // Subtle squash & stretch
         JangoBodyScale.ScaleY = mood switch
         {
-            JangoMood.Sleepy => 0.94,
-            JangoMood.Surprised => 1.07,
+            JangoMood.Sleepy => 0.92,
+            JangoMood.Surprised => 1.08,
             _ => 1.0,
         };
 
-        // Eyebrow angles
+        // Expressive curved eyebrows
         switch (mood)
         {
             case JangoMood.Angry:
-                JangoLeftBrow.Y1 = 8; JangoLeftBrow.Y2 = 10.5;
-                JangoRightBrow.Y1 = 10.5; JangoRightBrow.Y2 = 8;
-                JangoMouth.Data = Geometry.Parse("M 12,24 Q 16,21 20,24");
+                JangoLeftBrow.Data = Geometry.Parse("M 6,3.5 Q 12,6 18,7");
+                JangoRightBrow.Data = Geometry.Parse("M 24,7 Q 30,6 36,3.5");
                 break;
             case JangoMood.Sad:
-                JangoLeftBrow.Y1 = 10.5; JangoLeftBrow.Y2 = 8.5;
-                JangoRightBrow.Y1 = 8.5; JangoRightBrow.Y2 = 10.5;
-                JangoMouth.Data = Geometry.Parse("M 12,24 Q 16,21.5 20,24");
+                JangoLeftBrow.Data = Geometry.Parse("M 6,7 Q 12,4.5 18,3.5");
+                JangoRightBrow.Data = Geometry.Parse("M 24,3.5 Q 30,4.5 36,7");
                 break;
             case JangoMood.Surprised:
-                JangoLeftBrow.Y1 = 7; JangoLeftBrow.Y2 = 7;
-                JangoRightBrow.Y1 = 7; JangoRightBrow.Y2 = 7;
-                JangoMouth.Data = Geometry.Parse("M 14.5,22 A 1.8,2.2 0 1 1 17.5,22 A 1.8,2.2 0 1 1 14.5,22");
-                break;
-            case JangoMood.Love:
-                JangoLeftBrow.Y1 = 8; JangoLeftBrow.Y2 = 7.5;
-                JangoRightBrow.Y1 = 7.5; JangoRightBrow.Y2 = 8;
-                JangoMouth.Data = Geometry.Parse("M 11.5,21.5 Q 16,26.5 20.5,21.5");
+                JangoLeftBrow.Data = Geometry.Parse("M 6,4 Q 12,0.5 18,4");
+                JangoRightBrow.Data = Geometry.Parse("M 24,4 Q 30,0.5 36,4");
                 break;
             case JangoMood.Sleepy:
-                JangoLeftBrow.Y1 = 9.5; JangoLeftBrow.Y2 = 9.5;
-                JangoRightBrow.Y1 = 9.5; JangoRightBrow.Y2 = 9.5;
-                JangoMouth.Data = Geometry.Parse("M 13.5,23 L 18.5,23");
+                JangoLeftBrow.Data = Geometry.Parse("M 6,6.5 Q 12,6 18,6.5");
+                JangoRightBrow.Data = Geometry.Parse("M 24,6.5 Q 30,6 36,6.5");
+                break;
+            case JangoMood.Love:
+                JangoLeftBrow.Data = Geometry.Parse("M 6,5.5 Q 12,2 18,5");
+                JangoRightBrow.Data = Geometry.Parse("M 24,5 Q 30,2 36,5.5");
                 break;
             case JangoMood.Happy:
-                JangoLeftBrow.Y1 = 8.2; JangoLeftBrow.Y2 = 8.2;
-                JangoRightBrow.Y1 = 8.2; JangoRightBrow.Y2 = 8.2;
-                JangoMouth.Data = Geometry.Parse("M 11.5,21.5 Q 16,25.5 20.5,21.5");
+                JangoLeftBrow.Data = Geometry.Parse("M 6,5.8 Q 12,2.2 18,5.2");
+                JangoRightBrow.Data = Geometry.Parse("M 24,5.2 Q 30,2.2 36,5.8");
                 break;
             default:
-                JangoLeftBrow.Y1 = 9; JangoLeftBrow.Y2 = 9;
-                JangoRightBrow.Y1 = 9; JangoRightBrow.Y2 = 9;
-                JangoMouth.Data = Geometry.Parse("M 12.5,22.5 Q 16,24 19.5,22.5");
+                JangoLeftBrow.Data = Geometry.Parse("M 6,5.8 Q 12,4.2 18,5.8");
+                JangoRightBrow.Data = Geometry.Parse("M 24,5.8 Q 30,4.2 36,5.8");
                 break;
         }
     }
@@ -111,17 +124,20 @@ public partial class MainWindow
         e.Handled = true;
         if (e.ClickCount >= 2)
         {
-            ShowSpeechBubble("Aww, appreciate you! Let's have a great session.", JangoMood.Love, speak: true, userInitiated: true);
+            // Double-click pops out (or docks) the floating/roaming 3D Robot Companion!
+            ToggleCompanionRoaming();
         }
         else
         {
+            var moods = new[] { JangoMood.Happy, JangoMood.Love, JangoMood.Surprised };
+            var next = moods[Random.Shared.Next(moods.Length)];
             var quips = new[]
             {
-                "Hey! That tickles.",
-                "All GPU transforms humming smoothly.",
-                "Need a reminder, music, or a quick break?",
+                "Hey! Double-click my eyes to let my 3D robot roam your desktop.",
+                "All 60fps GPU transforms humming smoothly!",
+                "Ready to help — music, reminders, or quick controls?",
             };
-            ShowSpeechBubble(quips[Random.Shared.Next(quips.Length)], JangoMood.Surprised, speak: true, userInitiated: true);
+            ShowSpeechBubble(quips[Random.Shared.Next(quips.Length)], next, speak: true, userInitiated: true);
         }
     }
 
@@ -130,27 +146,29 @@ public partial class MainWindow
         if (_isSystemLocked || Visibility != Visibility.Visible) return;
 
         var cursor = Win32Native.GetCursorScreenPosition();
-        double cx = Left + (Width / 2.0) - (NotchShell.ActualWidth / 2.0) + 30;
-        double cy = Top + 30;
+        double cx = Left + (Width / 2.0);
+        double cy = Top + 26.0;
         double dx = cursor.X - cx;
         double dy = cursor.Y - cy;
         double dist = Math.Max(1.0, Math.Sqrt(dx * dx + dy * dy));
         double factor = Math.Min(1.0, dist / 280.0);
 
-        _targetGazeX = (dx / dist) * factor * 2.1;
-        _targetGazeY = (dy / dist) * factor * 1.6;
+        _targetGazeX = (dx / dist) * factor * 2.4;
+        _targetGazeY = (dy / dist) * factor * 1.9;
 
-        JangoIrisOffset.X += (_targetGazeX - JangoIrisOffset.X) * 0.2;
-        JangoIrisOffset.Y += (_targetGazeY - JangoIrisOffset.Y) * 0.2;
+        JangoIrisOffset.X += (_targetGazeX - JangoIrisOffset.X) * 0.22;
+        JangoIrisOffset.Y += (_targetGazeY - JangoIrisOffset.Y) * 0.22;
 
-        if (_mediaService.IsPlaying)
+        if (_mediaController.IsPlaying)
         {
-            double t = Environment.TickCount64 / 170.0;
-            JangoBodyOffset.Y = Math.Sin(t) * -1.8;
+            double t = Environment.TickCount64 / 150.0;
+            JangoBodyOffset.Y = Math.Sin(t * 1.1) * -1.3;
             MediaEqPanel.Visibility = Visibility.Visible;
-            EqBar1.Height = 5 + Math.Abs(Math.Sin(t * 1.1)) * 9;
-            EqBar2.Height = 6 + Math.Abs(Math.Cos(t * 1.4)) * 10;
-            EqBar3.Height = 5 + Math.Abs(Math.Sin(t * 0.9 + 1.1)) * 9;
+            EqBar1.Height = 4.5 + Math.Abs(Math.Sin(t * 1.15)) * 8.5;
+            EqBar2.Height = 5.5 + Math.Abs(Math.Cos(t * 1.45)) * 9.5;
+            EqBar3.Height = 6.0 + Math.Abs(Math.Sin(t * 1.25 + 0.7)) * 9.5;
+            EqBar4.Height = 5.0 + Math.Abs(Math.Cos(t * 1.05 + 1.5)) * 8.5;
+            EqBar5.Height = 4.0 + Math.Abs(Math.Sin(t * 1.35 + 2.2)) * 7.5;
         }
         else
         {

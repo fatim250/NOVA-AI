@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 
-set "VERSION=3.4.3"
+set "VERSION=3.5.0"
 set "RELEASE_NAME=WindowsNotch-v%VERSION%-win-x64"
 set "RELEASE_DIR=%~dp0%RELEASE_NAME%"
 set "RELEASE_ZIP=%~dp0%RELEASE_NAME%.zip"

@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace WindowsNotch.Services;
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GlassFinish
+{
+    FrostedDark,
+    CrystalAcrylic,
+    ObsidianMatte,
+    AuroraGlass,
+}
+
+public sealed class AppSettings
+{
+    public bool StartWithWindows { get; set; } = false;
+    public bool HideInFullscreen { get; set; } = true;
+    public bool HandGesturesEnabled { get; set; } = false;
+    public bool ClapControlsEnabled { get; set; } = true;
+    public bool HealthyBreaksEnabled { get; set; } = true;
+    public int BreakIntervalMinutes { get; set; } = 45;
+    public int BreakDurationSeconds { get; set; } = 180;
+    public bool VoiceAssistantEnabled { get; set; } = true;
+    public bool TtsVoiceEnabled { get; set; } = true;
+    public bool LiveCaptionsEnabled { get; set; } = true;
+    public bool QuietVoiceDuringMusic { get; set; } = true;
+    public bool DuckMediaDuringSpeech { get; set; } = true;
+    public bool StandbyPrivacyEnabled { get; set; } = true;
+    public int StandbyIdleSeconds { get; set; } = 300;
+    public bool AutoUpdatesEnabled { get; set; } = true;
+    public bool GpuAcceleratedJango { get; set; } = true;
+    public int Volume { get; set; } = 62;
+    public bool Muted { get; set; } = false;
+    public int Brightness { get; set; } = 84;
+    public bool WifiEnabled { get; set; } = true;
+    public bool BluetoothEnabled { get; set; } = true;
+    public string LastWifiName { get; set; } = "Home Wi-Fi";
+
+    // v3.5.0: Glass Finish & Floating / Roaming 3D Robot Companion persistence
+    public GlassFinish GlassFinish { get; set; } = GlassFinish.FrostedDark;
+    public bool CompanionRoaming { get; set; } = false;
+    public double? CompanionLeft { get; set; }
+    public double? CompanionTop { get; set; }
+}
+
+public sealed class ShelfEntryRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Kind { get; set; } = "file"; // file | folder | text
+    public string Name { get; set; } = string.Empty;
+    public string PathOrContent { get; set; } = string.Empty;
+    public string AddedAt { get; set; } = DateTime.Now.ToString("HH:mm");
+}
+
+public sealed class TodoItemRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Title { get; set; } = string.Empty;
+    public DateTimeOffset? DueAt { get; set; }
+    public string DueLabel { get; set; } = "Anytime";
+    public bool Completed { get; set; }
+    public bool Reminded { get; set; }
+}
+
+/// <summary>
+/// Persists settings (including GlassFinish, CompanionRoaming, and last robot coordinates),
+/// shelf items, and to-dos atomically under %APPDATA%\WindowsNotch.
+/// </summary>
+public sealed class SettingsStore
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public string DataDirectory { get; }
+    public AppSettings Current { get; private set; }
+    public List<ShelfEntryRecord> Shelf { get; private set; }
+    public List<TodoItemRecord> Todos { get; private set; }
+
+    public SettingsStore()
+    {
+        DataDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "WindowsNotch");
+        Directory.CreateDirectory(DataDirectory);
+        Current = Sanitize(LoadJson("settings.json", new AppSettings()));
+        Shelf = LoadJson("shelf.json", new List<ShelfEntryRecord>());
+        Todos = LoadJson("todos.json", CreateStarterTodos());
+    }
+
+    private static AppSettings Sanitize(AppSettings? loaded)
+    {
+        var cfg = loaded ?? new AppSettings();
+        if (!Enum.IsDefined(typeof(GlassFinish), cfg.GlassFinish))
+        {
+            cfg.GlassFinish = GlassFinish.FrostedDark;
+        }
+        cfg.Volume = Math.Clamp(cfg.Volume, 0, 100);
+        cfg.Brightness = Math.Clamp(cfg.Brightness, 10, 100);
+        if (string.IsNullOrWhiteSpace(cfg.LastWifiName))
+        {
+            cfg.LastWifiName = "Home Wi-Fi";
+        }
+        if (cfg.CompanionLeft.HasValue && (double.IsNaN(cfg.CompanionLeft.Value) || double.IsInfinity(cfg.CompanionLeft.Value)))
+        {
+            cfg.CompanionLeft = null;
+        }
+        if (cfg.CompanionTop.HasValue && (double.IsNaN(cfg.CompanionTop.Value) || double.IsInfinity(cfg.CompanionTop.Value)))
+        {
+            cfg.CompanionTop = null;
+        }
+        return cfg;
+    }
+
+    private static List<TodoItemRecord> CreateStarterTodos() => new()
+    {
+        new TodoItemRecord
+        {
+            Title = "Call mom",
+            DueAt = DateTimeOffset.Now.AddHours(1),
+            DueLabel = "In 1 hr",
+            Completed = false,
+        },
+        new TodoItemRecord
+        {
+            Title = "Explore Windows Notch tabs & drag a file onto Shelf",
+            DueAt = DateTimeOffset.Now.AddHours(2),
+            DueLabel = "In 2 hr",
+            Completed = false,
+        },
+    };
+
+    private T LoadJson<T>(string fileName, T fallback)
+    {
+        var path = Path.Combine(DataDirectory, fileName);
+        if (!File.Exists(path)) return fallback;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path, Encoding.UTF8), JsonOpts) ?? fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    private void SaveJson<T>(string fileName, T data)
+    {
+        try
+        {
+            var path = Path.Combine(DataDirectory, fileName);
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(data, JsonOpts), Encoding.UTF8);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch
+        {
+            // Safe atomic persistence fallback
+        }
+    }
+
+    public void Save() => SaveJson("settings.json", Current);
+    public void SaveShelf() => SaveJson("shelf.json", Shelf);
+    public void SaveTodos() => SaveJson("todos.json", Todos);
+}

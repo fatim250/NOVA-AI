@@ -12,10 +12,10 @@
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>WindowsNotch</AssemblyName>
     <RootNamespace>WindowsNotch</RootNamespace>
-    <Version>3.4.3</Version>
-    <AssemblyVersion>3.4.3.0</AssemblyVersion>
-    <FileVersion>3.4.3.0</FileVersion>
-    <InformationalVersion>3.4.3-jango-gpu</InformationalVersion>
+    <Version>3.5.0</Version>
+    <AssemblyVersion>3.5.0.0</AssemblyVersion>
+    <FileVersion>3.5.0.0</FileVersion>
+    <InformationalVersion>3.5.0-roaming-companion</InformationalVersion>
     <Product>Windows Notch</Product>
     <Company>Windows Notch Contributors</Company>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Windows Notch"
         Width="500"
-        Height="110"
+        Height="130"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -14,12 +14,12 @@
 
   <StackPanel Background="{x:Null}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
     <!-- ================================================================ -->
-    <!-- SMOKED-GLASS DYNAMIC ISLAND SHELL                                -->
+    <!-- SMOKED-GLASS DYNAMIC ISLAND PILL (CornerRadius="22")             -->
     <!-- ================================================================ -->
     <Border x:Name="NotchShell"
-            Width="436"
-            Height="48"
-            CornerRadius="24"
+            Width="416"
+            Height="46"
+            CornerRadius="22"
             Background="{StaticResource SmokedGlassBrush}"
             BorderBrush="{StaticResource GlassBorderBrush}"
             BorderThickness="1"
@@ -31,7 +31,7 @@
             MouseLeave="NotchShell_MouseLeave"
             MouseLeftButtonUp="NotchShell_MouseLeftButtonUp">
       <Border.Effect>
-        <DropShadowEffect BlurRadius="30" ShadowDepth="10" Opacity="0.62" Color="#000000"/>
+        <DropShadowEffect BlurRadius="28" ShadowDepth="8" Opacity="0.60" Color="#000000"/>
       </Border.Effect>
       <Border.RenderTransform>
         <TransformGroup>
@@ -40,131 +40,337 @@
         </TransformGroup>
       </Border.RenderTransform>
 
-      <Grid Margin="14,6">
+      <Grid Margin="14,5">
         <Grid.RowDefinitions>
-          <RowDefinition Height="36"/>
+          <RowDefinition Height="34"/>
+          <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- COMPACT PILL HEADER ROW -->
+        <!-- ============================================================ -->
+        <!-- ROW 0: COMPACT PILL HEADER & EVENT-TINTED HUD OVERLAYS       -->
+        <!-- ============================================================ -->
         <Grid Grid.Row="0" VerticalAlignment="Center">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
 
-          <!-- GPU-Accelerated 3D Jango Companion (BitmapCache + CompositionTarget) -->
-          <Canvas x:Name="JangoHost"
-                  Grid.Column="0"
-                  Width="32"
-                  Height="32"
-                  Margin="0,0,10,0"
-                  Cursor="Hand"
-                  ToolTip="Click to poke Jango · Double-click for love"
-                  MouseLeftButtonDown="JangoHost_MouseLeftButtonDown">
-            <Canvas.CacheMode>
-              <BitmapCache EnableClearType="False" RenderAtScale="2"/>
-            </Canvas.CacheMode>
-            <Canvas.RenderTransform>
-              <TransformGroup>
-                <ScaleTransform x:Name="JangoBodyScale" ScaleX="1" ScaleY="1" CenterX="16" CenterY="16"/>
-                <TranslateTransform x:Name="JangoBodyOffset" X="0" Y="0"/>
-              </TransformGroup>
-            </Canvas.RenderTransform>
-            <!-- 3D Glossy Sphere -->
-            <Ellipse x:Name="JangoSphere" Width="30" Height="30" Canvas.Left="1" Canvas.Top="1">
-              <Ellipse.Fill>
-                <RadialGradientBrush GradientOrigin="0.32,0.26" Center="0.46,0.46" RadiusX="0.68" RadiusY="0.68">
-                  <GradientStop Color="#7DD3FC" Offset="0.0"/>
-                  <GradientStop Color="#0284C7" Offset="0.48"/>
-                  <GradientStop Color="#0F172A" Offset="1.0"/>
-                </RadialGradientBrush>
-              </Ellipse.Fill>
-            </Ellipse>
-            <!-- Specular Highlight -->
-            <Ellipse Width="10" Height="5" Canvas.Left="6" Canvas.Top="4" Fill="#66FFFFFF"/>
-            <!-- Eyebrows -->
-            <Line x:Name="JangoLeftBrow" X1="7" Y1="9" X2="13" Y2="9" Stroke="#E0F2FE" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-            <Line x:Name="JangoRightBrow" X1="19" Y1="9" X2="25" Y2="9" Stroke="#E0F2FE" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-            <!-- Moving Eyes & Irises -->
-            <Canvas x:Name="JangoEyes" Canvas.Left="7" Canvas.Top="11">
-              <Ellipse Width="6" Height="7" Canvas.Left="0" Canvas.Top="0" Fill="#F8FAFC"/>
-              <Ellipse Width="6" Height="7" Canvas.Left="12" Canvas.Top="0" Fill="#F8FAFC"/>
-              <Canvas>
-                <Canvas.RenderTransform>
-                  <TranslateTransform x:Name="JangoIrisOffset" X="0" Y="0"/>
-                </Canvas.RenderTransform>
-                <Ellipse Width="3" Height="3.5" Canvas.Left="1.5" Canvas.Top="2" Fill="#090D16"/>
-                <Ellipse Width="3" Height="3.5" Canvas.Left="13.5" Canvas.Top="2" Fill="#090D16"/>
-                <Ellipse Width="1.2" Height="1.2" Canvas.Left="2.6" Canvas.Top="2.2" Fill="#FFFFFF"/>
-                <Ellipse Width="1.2" Height="1.2" Canvas.Left="14.6" Canvas.Top="2.2" Fill="#FFFFFF"/>
+          <!-- 0A. NORMAL COMPACT ROW (Album Art + Clock | Eyes | 5-Bar EQ + Battery) -->
+          <Grid x:Name="PillNormalGrid" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- LEFT: Compact Square Album Art Thumbnail + HH:mm Clock -->
+            <StackPanel x:Name="PillLeftCluster" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+              <Border x:Name="PillAlbumArtBorder"
+                      Width="22"
+                      Height="22"
+                      CornerRadius="5"
+                      Margin="0,0,8,0"
+                      ClipToBounds="True"
+                      Background="#26FFFFFF"
+                      BorderBrush="#2EFFFFFF"
+                      BorderThickness="0.8"
+                      Visibility="Collapsed">
+                <Grid>
+                  <TextBlock x:Name="PillAlbumArtFallback"
+                             Text="♪"
+                             Foreground="#F3A97A"
+                             FontSize="12"
+                             FontWeight="Bold"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center"/>
+                  <Image x:Name="PillAlbumArtImage" Stretch="UniformToFill"/>
+                </Grid>
+              </Border>
+              <TextBlock x:Name="ClockText"
+                         Text="19:45"
+                         Foreground="{StaticResource PrimaryInkBrush}"
+                         FontFamily="Segoe UI Variable Text, Segoe UI"
+                         FontSize="13.5"
+                         FontWeight="SemiBold"
+                         VerticalAlignment="Center"/>
+              <TextBlock x:Name="PrimaryStatusText"
+                         Text=""
+                         Foreground="{StaticResource SecondaryInkBrush}"
+                         FontFamily="Segoe UI Variable Text, Segoe UI"
+                         FontSize="11.5"
+                         FontWeight="Medium"
+                         Margin="8,0,0,0"
+                         MaxWidth="128"
+                         TextTrimming="CharacterEllipsis"
+                         VerticalAlignment="Center"
+                         Visibility="Collapsed"/>
+            </StackPanel>
+
+            <!-- CENTER: Expressive Animated Eyes with Eyebrows (Click poke · Double-click Roam 3D Robot) -->
+            <Canvas x:Name="JangoHost"
+                    Grid.Column="1"
+                    Width="44"
+                    Height="28"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Cursor="Hand"
+                    ToolTip="Click to react · Double-click to pop out Roaming 3D Robot"
+                    MouseLeftButtonDown="JangoHost_MouseLeftButtonDown">
+              <Canvas.CacheMode>
+                <BitmapCache EnableClearType="False" RenderAtScale="2"/>
+              </Canvas.CacheMode>
+              <Canvas.RenderTransform>
+                <TransformGroup>
+                  <ScaleTransform x:Name="JangoBodyScale" ScaleX="1" ScaleY="1" CenterX="22" CenterY="14"/>
+                  <TranslateTransform x:Name="JangoBodyOffset" X="0" Y="0"/>
+                </TransformGroup>
+              </Canvas.RenderTransform>
+
+              <!-- Curved Expressive Eyebrows -->
+              <Path x:Name="JangoLeftBrow"
+                    Data="M 6,6 Q 12,2.5 18,5.5"
+                    Stroke="#F1F5F9"
+                    StrokeThickness="1.7"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"/>
+              <Path x:Name="JangoRightBrow"
+                    Data="M 24,5.5 Q 30,2.5 36,6"
+                    Stroke="#F1F5F9"
+                    StrokeThickness="1.7"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"/>
+
+              <!-- Happy / Love Sparkle Glint '+' beside right brow -->
+              <TextBlock x:Name="EyeSparkle"
+                         Text="✦"
+                         Canvas.Left="36.5"
+                         Canvas.Top="2"
+                         Foreground="#F8FAFC"
+                         FontSize="8.5"
+                         FontWeight="Bold"
+                         Opacity="0.92"/>
+
+              <!-- Left & Right Expressive Eyes -->
+              <Canvas x:Name="JangoEyes" Canvas.Left="6" Canvas.Top="8">
+                <!-- White Sclera -->
+                <Ellipse x:Name="LeftEyeSclera" Width="12" Height="13.5" Canvas.Left="0" Canvas.Top="0" Fill="#F8FAFC"/>
+                <Ellipse x:Name="RightEyeSclera" Width="12" Height="13.5" Canvas.Left="18" Canvas.Top="0" Fill="#F8FAFC"/>
+
+                <!-- Tracking Irises & Pupils -->
+                <Canvas>
+                  <Canvas.RenderTransform>
+                    <TranslateTransform x:Name="JangoIrisOffset" X="0" Y="0"/>
+                  </Canvas.RenderTransform>
+                  <Ellipse x:Name="LeftEyeIris" Width="7.4" Height="8.4" Canvas.Left="2.3" Canvas.Top="2.8" Fill="#4E3B31"/>
+                  <Ellipse x:Name="RightEyeIris" Width="7.4" Height="8.4" Canvas.Left="20.3" Canvas.Top="2.8" Fill="#4E3B31"/>
+                  <Ellipse x:Name="LeftEyePupil" Width="4.4" Height="5.0" Canvas.Left="3.8" Canvas.Top="4.4" Fill="#0A0D14"/>
+                  <Ellipse x:Name="RightEyePupil" Width="4.4" Height="5.0" Canvas.Left="21.8" Canvas.Top="4.4" Fill="#0A0D14"/>
+                  <Ellipse Width="2.1" Height="2.1" Canvas.Left="4.7" Canvas.Top="3.8" Fill="#FFFFFF"/>
+                  <Ellipse Width="2.1" Height="2.1" Canvas.Left="22.7" Canvas.Top="3.8" Fill="#FFFFFF"/>
+
+                  <!-- Love Mode Heart Pupils -->
+                  <TextBlock x:Name="LeftHeartPupil" Text="♥" Canvas.Left="2.2" Canvas.Top="1.2" Foreground="#FB7185" FontSize="9.5" Visibility="Collapsed"/>
+                  <TextBlock x:Name="RightHeartPupil" Text="♥" Canvas.Left="20.2" Canvas.Top="1.2" Foreground="#FB7185" FontSize="9.5" Visibility="Collapsed"/>
+                </Canvas>
+
+                <!-- Happy Curved Lower Eyelids (matches 1b-eyes-happy.png) -->
+                <Path x:Name="LeftSmileLid" Data="M -1,14 Q 6,7.5 13,14 Z" Fill="#FF13151B" Visibility="Visible"/>
+                <Path x:Name="RightSmileLid" Data="M 17,14 Q 24,7.5 31,14 Z" Fill="#FF13151B" Visibility="Visible"/>
+
+                <!-- Upper Blinking / Sleepy Eyelids -->
+                <Rectangle x:Name="JangoLeftLid" Width="12.6" Height="0" Canvas.Left="-0.3" Canvas.Top="0" Fill="#FF13151B"/>
+                <Rectangle x:Name="JangoRightLid" Width="12.6" Height="0" Canvas.Left="17.7" Canvas.Top="0" Fill="#FF13151B"/>
               </Canvas>
-              <!-- Blinking Eyelids -->
-              <Rectangle x:Name="JangoLeftLid" Width="6.4" Height="0" Canvas.Left="-0.2" Canvas.Top="0" Fill="#0B3B60"/>
-              <Rectangle x:Name="JangoRightLid" Width="6.4" Height="0" Canvas.Left="11.8" Canvas.Top="0" Fill="#0B3B60"/>
             </Canvas>
-            <!-- Expressive Mouth -->
-            <Path x:Name="JangoMouth" Data="M 12,22 Q 16,25 20,22" Stroke="#E0F2FE" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-          </Canvas>
 
-          <!-- Live Equalizer Bars (visible while audio plays) -->
-          <StackPanel x:Name="MediaEqPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed">
-            <Border x:Name="EqBar1" Width="3" Height="8" CornerRadius="1.5" Background="{StaticResource AccentCyanBrush}" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
-            <Border x:Name="EqBar2" Width="3" Height="13" CornerRadius="1.5" Background="#7DD3FC" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
-            <Border x:Name="EqBar3" Width="3" Height="10" CornerRadius="1.5" Background="{StaticResource AccentCyanBrush}" VerticalAlignment="Bottom"/>
-          </StackPanel>
+            <!-- RIGHT: 5-Bar Equalizer + Battery % + Vector Battery Icon + Roam/Collapse -->
+            <StackPanel x:Name="PillRightCluster" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+              <!-- 5-Bar Animated Audio Equalizer -->
+              <StackPanel x:Name="MediaEqPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0" Visibility="Collapsed">
+                <Border x:Name="EqBar1" Width="2.5" Height="6" CornerRadius="1.2" Background="#E69A6B" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
+                <Border x:Name="EqBar2" Width="2.5" Height="11" CornerRadius="1.2" Background="#F2AC7E" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
+                <Border x:Name="EqBar3" Width="2.5" Height="14" CornerRadius="1.2" Background="#E69A6B" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
+                <Border x:Name="EqBar4" Width="2.5" Height="9" CornerRadius="1.2" Background="#F2AC7E" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
+                <Border x:Name="EqBar5" Width="2.5" Height="7" CornerRadius="1.2" Background="#E69A6B" VerticalAlignment="Bottom"/>
+              </StackPanel>
 
-          <!-- Center Dynamic Headline -->
-          <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
-            <TextBlock x:Name="PrimaryStatusText"
-                       Text="Windows Notch"
-                       Foreground="{StaticResource PrimaryInkBrush}"
-                       FontFamily="Segoe UI Variable Text, Segoe UI"
-                       FontSize="12.5"
-                       FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis"/>
-            <TextBlock x:Name="SecondaryStatusText"
-                       Text="Click to expand · Drop files to pin"
-                       Foreground="{StaticResource MutedInkBrush}"
-                       FontFamily="Segoe UI Variable Text, Segoe UI"
-                       FontSize="10.5"
-                       TextTrimming="CharacterEllipsis"/>
-          </StackPanel>
+              <!-- Battery Percentage -->
+              <TextBlock x:Name="BatteryText"
+                         Text="95%"
+                         Foreground="{StaticResource AccentEmeraldBrush}"
+                         FontFamily="Segoe UI Variable Text, Segoe UI"
+                         FontSize="12"
+                         FontWeight="SemiBold"
+                         VerticalAlignment="Center"
+                         Margin="0,0,6,0"/>
 
-          <!-- Right Compact Battery, Clock & Collapse -->
-          <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock x:Name="BatteryText"
-                       Text="100%"
+              <!-- Crisp Horizontal Vector Battery Icon with Nub & Charging Bolt -->
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border x:Name="BatteryOutline"
+                        Width="23"
+                        Height="12"
+                        CornerRadius="3.5"
+                        BorderBrush="#AAFFFFFF"
+                        BorderThickness="1.1"
+                        Padding="1.5">
+                  <Grid>
+                    <Border x:Name="BatteryFillBar"
+                            Width="16"
+                            HorizontalAlignment="Left"
+                            CornerRadius="1.8"
+                            Background="{StaticResource AccentEmeraldBrush}"/>
+                    <TextBlock x:Name="BatteryBoltIcon"
+                               Text="⚡"
+                               Foreground="#08120B"
+                               FontSize="8.5"
+                               FontWeight="Bold"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Margin="0,-1,0,0"/>
+                  </Grid>
+                </Border>
+                <Border Width="2" Height="5" CornerRadius="0,1.2,1.2,0" Background="#99FFFFFF" Margin="1,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+
+              <Button x:Name="RoamQuickBtn"
+                      Content="🤖 Roam"
+                      Visibility="Collapsed"
+                      Click="RoamCompanion_Click"
+                      Style="{StaticResource GlassButtonStyle}"
+                      Padding="8,2"
+                      Margin="8,0,0,0"
+                      FontSize="10.5"
+                      ToolTip="Pop out or dock the floating 3D Robot Companion"/>
+
+              <Button x:Name="CollapseBtn"
+                      Content="▲"
+                      Visibility="Collapsed"
+                      Click="CollapseBtn_Click"
+                      Style="{StaticResource GlassButtonStyle}"
+                      Padding="7,2"
+                      Margin="6,0,0,0"
+                      FontSize="9.5"
+                      ToolTip="Collapse Notch"/>
+            </StackPanel>
+          </Grid>
+
+          <!-- 0B. VOLUME HUD OVERLAY (matches 1c-hud-volume.png) -->
+          <Grid x:Name="HudVolumeGrid" Visibility="Collapsed" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="52"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+              <Border Width="22" Height="22" CornerRadius="11" Background="#24FFFFFF" Margin="0,0,8,0">
+                <TextBlock x:Name="HudVolumeIcon" Text="🔊" Foreground="#F8FAFC" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <TextBlock Text="Volume" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </StackPanel>
+            <!-- Center column left transparent so center eyes stay clearly visible -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+              <Border Width="68" Height="5" CornerRadius="2.5" Background="#2AFFFFFF" VerticalAlignment="Center" Margin="0,0,9,0">
+                <Border x:Name="HudVolumeFill" Width="42" HorizontalAlignment="Left" CornerRadius="2.5" Background="#EFA070"/>
+              </Border>
+              <TextBlock x:Name="HudVolumeText" Text="62" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" MinWidth="20" TextAlignment="Right"/>
+            </StackPanel>
+          </Grid>
+
+          <!-- 0C. WI-FI HUD OVERLAY (matches 1d-hud-wifi.png) -->
+          <Grid x:Name="HudWifiGrid" Visibility="Collapsed" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="52"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+              <Border Width="22" Height="22" CornerRadius="11" Background="#24FFFFFF" Margin="0,0,8,0">
+                <TextBlock Text="📶" Foreground="#F8FAFC" FontSize="10.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <TextBlock x:Name="HudWifiNameText" Text="Home Wi-Fi" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+          </Grid>
+
+          <!-- 0D. POWER HUD OVERLAY: Charging & On Battery (matches 1f-charging.png & 1g-unplugged.png) -->
+          <Grid x:Name="HudPowerGrid" Visibility="Collapsed" VerticalAlignment="Center" Margin="2,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Battery Icon + Optional Charging Concentric Glow Rings -->
+            <Grid Grid.Column="0" Width="44" Height="34" Margin="0,0,10,0">
+              <Ellipse x:Name="HudPowerGlowRing1" Width="44" Height="44" Margin="0,-5" Stroke="#554ADE80" StrokeThickness="1.3" Fill="#164ADE80"/>
+              <Ellipse x:Name="HudPowerGlowRing2" Width="32" Height="32" Stroke="#774ADE80" StrokeThickness="1.1" Fill="#1E4ADE80"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Border Width="26" Height="14" CornerRadius="4" BorderBrush="#CCFFFFFF" BorderThickness="1.2" Padding="2">
+                  <Grid>
+                    <Border x:Name="HudPowerBatteryFill" Width="18" HorizontalAlignment="Left" CornerRadius="2" Background="#4ADE80"/>
+                    <TextBlock x:Name="HudPowerBolt" Text="⚡" Foreground="#06160B" FontSize="9.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
+                  </Grid>
+                </Border>
+                <Border Width="2.5" Height="6" CornerRadius="0,1.5,1.5,0" Background="#BBFFFFFF" Margin="1,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock x:Name="HudPowerTitleText" Text="Charging" Foreground="{StaticResource PrimaryInkBrush}" FontSize="13.5" FontWeight="SemiBold"/>
+              <TextBlock x:Name="HudPowerSubtitleText" Text="Power adapter connected" Foreground="#B8C4D4" FontSize="10.5"/>
+            </StackPanel>
+
+            <TextBlock x:Name="HudPowerPercentText"
+                       Grid.Column="2"
+                       Text="79%"
                        Foreground="{StaticResource AccentEmeraldBrush}"
-                       FontFamily="Cascadia Mono, Consolas"
-                       FontSize="11.5"
+                       FontFamily="Segoe UI Variable Display, Segoe UI"
+                       FontSize="20"
+                       FontWeight="Medium"
                        VerticalAlignment="Center"
-                       Margin="0,0,10,0"/>
-            <TextBlock x:Name="ClockText"
-                       Text="12:00"
-                       Foreground="{StaticResource PrimaryInkBrush}"
-                       FontFamily="Cascadia Mono, Consolas"
-                       FontSize="12.5"
-                       FontWeight="SemiBold"
-                       VerticalAlignment="Center"/>
-            <Button x:Name="CollapseBtn"
-                    Content="▲"
-                    Visibility="Collapsed"
-                    Click="CollapseBtn_Click"
-                    Style="{StaticResource GlassButtonStyle}"
-                    Padding="7,2"
-                    Margin="10,0,0,0"
-                    FontSize="9.5"
-                    ToolTip="Collapse Notch"/>
-          </StackPanel>
+                       Margin="10,0,2,0"/>
+          </Grid>
+
+          <!-- 0E. USB DEVICE HUD OVERLAY (matches 1h-usb.png) -->
+          <Grid x:Name="HudUsbGrid" Visibility="Collapsed" VerticalAlignment="Center" Margin="2,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Width="28" Height="28" CornerRadius="8" Background="#2660A5FA" BorderBrush="#4460A5FA" BorderThickness="1" Margin="0,0,10,0">
+              <TextBlock Text="🔌" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock x:Name="HudUsbTitleText" Text="Connected" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12.5" FontWeight="SemiBold"/>
+              <TextBlock x:Name="HudUsbDeviceText" Text="SanDisk Extreme SSD" Foreground="#B8C4D4" FontSize="10.5"/>
+            </StackPanel>
+            <Border Grid.Column="2" Background="#2E3B82F6" BorderBrush="#5560A5FA" BorderThickness="1" CornerRadius="11" Padding="10,3" VerticalAlignment="Center">
+              <TextBlock Text="USB drive" Foreground="#BFDBFE" FontSize="11" FontWeight="SemiBold"/>
+            </Border>
+          </Grid>
         </Grid>
 
         <!-- ============================================================ -->
-        <!-- EXPANDED 9-TAB SMOKED-GLASS CONTROL PANEL                    -->
+        <!-- ROW 1: LIVE KARAOKE LYRICS ROW INSIDE PILL                   -->
+        <!-- (matches 1b-eyes-happy.png, 1c, 1d, 9-pill-lyrics.png)       -->
         <!-- ============================================================ -->
-        <Grid x:Name="ExpandedPanel" Grid.Row="1" Visibility="Collapsed" Margin="0,10,0,4">
+        <Grid x:Name="PillLyricsRow" Grid.Row="1" Visibility="Collapsed" Margin="4,3,4,2">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <TextBlock Text="♪" Foreground="#EFA070" FontSize="11.5" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <TextBlock MaxWidth="360"
+                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                       FontSize="12"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center">
+              <Run x:Name="PillLyricSungRun" Text="" Foreground="#FAF6F2" FontWeight="SemiBold"/>
+              <Run x:Name="PillLyricRestRun" Text="" Foreground="#7AE2E8F0"/>
+            </TextBlock>
+          </StackPanel>
+          <!-- Hidden legacy status helper retained for quick status sync -->
+          <TextBlock x:Name="SecondaryStatusText" Visibility="Collapsed" Text=""/>
+        </Grid>
+
+        <!-- ============================================================ -->
+        <!-- ROW 2: EXPANDED 9-TAB SMOKED-GLASS CONTROL PANEL             -->
+        <!-- ============================================================ -->
+        <Grid x:Name="ExpandedPanel" Grid.Row="2" Visibility="Collapsed" Margin="0,8,0,4">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -196,11 +402,21 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                  <TextBlock x:Name="MediaSourceText" Text="Windows Media · Live SMTC" Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" FontWeight="SemiBold"/>
-                  <TextBlock x:Name="MediaTitleText" Text="No active media session" Foreground="{StaticResource PrimaryInkBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,2" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock x:Name="MediaArtistText" Text="Play Spotify, Chrome, YouTube, or search a track" Foreground="{StaticResource MutedInkBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                  <DockPanel>
+                    <Border DockPanel.Dock="Left" Width="46" Height="46" CornerRadius="10" Background="#1FFFFFFF" BorderBrush="#2AFFFFFF" BorderThickness="1" Margin="0,0,10,0" ClipToBounds="True">
+                      <Grid>
+                        <TextBlock Text="♪" Foreground="#EFA070" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Image x:Name="MediaTabAlbumArt" Stretch="UniformToFill"/>
+                      </Grid>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock x:Name="MediaSourceText" Text="Windows Media · Live SMTC" Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" FontWeight="SemiBold"/>
+                      <TextBlock x:Name="MediaTitleText" Text="No active media session" Foreground="{StaticResource PrimaryInkBrush}" FontSize="14.5" FontWeight="SemiBold" Margin="0,2,0,1" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock x:Name="MediaArtistText" Text="Play Spotify, Chrome, YouTube, or search a track" Foreground="{StaticResource MutedInkBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                  </DockPanel>
 
-                  <Slider x:Name="MediaProgressSlider" Minimum="0" Maximum="180" Value="0" Margin="0,14,0,4" ValueChanged="MediaProgressSlider_ValueChanged"/>
+                  <Slider x:Name="MediaProgressSlider" Minimum="0" Maximum="180" Value="0" Margin="0,12,0,4" ValueChanged="MediaProgressSlider_ValueChanged"/>
                   <TextBlock x:Name="MediaTimeText" Text="0:00 / 3:00" Foreground="{StaticResource MutedInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
 
                   <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
@@ -271,7 +487,7 @@
                 </ScrollViewer>
               </Grid>
 
-              <!-- 4. CONTROL TAB (1:1 Parity with Preview UI) -->
+              <!-- 4. CONTROL TAB (Glass Finish + Floating 3D Robot Roam + Power + Hardware + Toggles) -->
               <ScrollViewer x:Name="PanelControl" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
                   <!-- Cancellable Restart / Shutdown Banner -->
@@ -285,10 +501,10 @@
                     </DockPanel>
                   </Border>
 
-                  <!-- Row 1: Power Actions (Left) + Battery Summary Badge (Right) -->
+                  <!-- Row 1: Power Actions + Battery Summary Badge -->
                   <DockPanel Margin="0,0,0,8">
                     <Border DockPanel.Dock="Right" Background="#0AFFFFFF" BorderBrush="{StaticResource GlassBorderBrush}" BorderThickness="1" CornerRadius="11" Padding="10,5" VerticalAlignment="Center">
-                      <TextBlock x:Name="ControlBatteryText" Text="⚡ 100% AC" Foreground="{StaticResource AccentEmeraldBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" VerticalAlignment="Center"/>
+                      <TextBlock x:Name="ControlBatteryText" Text="⚡ 95% AC" Foreground="{StaticResource AccentEmeraldBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" VerticalAlignment="Center"/>
                     </Border>
                     <WrapPanel VerticalAlignment="Center">
                       <Button x:Name="LockPcBtn" Content="🔒 Lock" Click="LockPc_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0"/>
@@ -298,8 +514,31 @@
                     </WrapPanel>
                   </DockPanel>
 
+                  <!-- Row 1B: Floating / Roaming 3D Robot Companion + Glass Finish Selector -->
+                  <Border Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="12" Padding="10,7" Margin="0,0,0,8">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                      </Grid.ColumnDefinitions>
+
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <Button x:Name="RoamCompanionBtn" Content="🤖 Roam 3D Robot" Click="RoamCompanion_Click" Style="{StaticResource AccentButtonStyle}" Padding="10,4" FontSize="11" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="RoamStatusText" Text="Docked" Foreground="{StaticResource MutedInkBrush}" FontSize="10.5" VerticalAlignment="Center"/>
+                      </StackPanel>
+
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock Text="Glass:" Foreground="{StaticResource MutedInkBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <Button x:Name="FinishFrostedBtn" Content="Frosted" Tag="FrostedDark" Click="GlassFinish_Click" Style="{StaticResource AccentButtonStyle}" Padding="7,3" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button x:Name="FinishCrystalBtn" Content="Crystal" Tag="CrystalAcrylic" Click="GlassFinish_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,3" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button x:Name="FinishObsidianBtn" Content="Obsidian" Tag="ObsidianMatte" Click="GlassFinish_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,3" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button x:Name="FinishAuroraBtn" Content="Aurora" Tag="AuroraGlass" Click="GlassFinish_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,3" FontSize="10.5"/>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
                   <!-- Row 2: Volume + Brightness 2-Column Sliders -->
-                  <Grid Margin="0,0,0,9">
+                  <Grid Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*"/>
                       <ColumnDefinition Width="12"/>
@@ -308,8 +547,8 @@
 
                     <DockPanel Grid.Column="0" VerticalAlignment="Center">
                       <Button x:Name="MuteBtn" DockPanel.Dock="Left" Content="🔊" Click="MuteToggle_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,4" Margin="0,0,8,0" ToolTip="Toggle Mute"/>
-                      <TextBlock x:Name="VolumeValueText" DockPanel.Dock="Right" Text="72%" Foreground="{StaticResource MutedInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11" Width="34" TextAlignment="Right" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                      <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="72" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged"/>
+                      <TextBlock x:Name="VolumeValueText" DockPanel.Dock="Right" Text="62%" Foreground="{StaticResource MutedInkBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11" Width="34" TextAlignment="Right" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                      <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="62" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged"/>
                     </DockPanel>
 
                     <DockPanel Grid.Column="2" VerticalAlignment="Center">
@@ -319,7 +558,7 @@
                     </DockPanel>
                   </Grid>
 
-                  <!-- Row 3: 4x2 Glass Feature Toggle Tile Grid (Matches Preview) -->
+                  <!-- Row 3: 4x2 Glass Feature Toggle Tile Grid -->
                   <UniformGrid Columns="4" Margin="0,0,-6,2">
                     <Button x:Name="TileStartWithWindows" Tag="StartWithWindows" Click="ControlTile_Click" Style="{StaticResource ToggleTileStyle}">
                       <DockPanel>
@@ -375,18 +614,18 @@
                   <!-- Row 4: Camera Preview, Break, Privacy, Wi-Fi, BT & Check Updates -->
                   <Border BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,2,0,6">
                     <DockPanel>
-                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v3.4.3 · Check Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0"/>
+                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v3.5.0 · Check Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0"/>
                       <WrapPanel VerticalAlignment="Center">
                         <Button x:Name="CameraPreviewBtn" Content="📷 Camera Preview" Click="CameraPreview_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
                         <Button x:Name="StartBreakBtn" Content="Start Break" Click="StartBreakNow_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
                         <Button x:Name="PrivacyBtn" Content="Privacy (Ctrl+Alt+P)" Click="PrivacyScreen_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
-                        <Button x:Name="ControlWifiBtn" Content="📶 Wi-Fi" Click="ControlWifi_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
+                        <Button x:Name="ControlWifiBtn" Content="📶 Wi-Fi HUD" Click="ControlWifi_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,0"/>
                         <Button x:Name="ControlBtBtn" Content="ᛒ BT On" Click="ControlBt_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="11"/>
                       </WrapPanel>
                     </DockPanel>
                   </Border>
 
-                  <!-- Row 5: Expandable Local Camera Calibration Panel (Matches Preview) -->
+                  <!-- Row 5: Expandable Local Camera Calibration Panel -->
                   <Border x:Name="CameraCalibrationPanel" Visibility="Collapsed" Background="#6604060A" BorderBrush="{StaticResource GlassBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="10" Margin="0,0,0,6">
                     <DockPanel>
                       <Border DockPanel.Dock="Left" Width="136" Height="64" Background="#FF090D16" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,0,10,0">
@@ -403,7 +642,7 @@
                     </DockPanel>
                   </Border>
 
-                  <!-- Row 6: Local Clap Sensor Status Bar (Matches Preview) -->
+                  <!-- Row 6: Local Clap Sensor Status Bar -->
                   <Border x:Name="ClapSensorBar" Background="#0AFFFFFF" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="11" Padding="10,6">
                     <DockPanel>
                       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -495,7 +734,7 @@
                 </ScrollViewer>
               </Grid>
 
-              <!-- 8. ALERTS TAB -->
+              <!-- 8. ALERTS TAB (Includes HUD & Unfolding Stack Test Triggers) -->
               <Grid x:Name="TabAlerts" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto"/>
@@ -503,8 +742,10 @@
                 </Grid.RowDefinitions>
                 <DockPanel Grid.Row="0" Margin="0,0,0,8">
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="AlertsTestStackBtn" Content="+ 4 Stack" Click="AlertsTestStack_Click" Style="{StaticResource AccentButtonStyle}" Padding="8,3" Margin="0,0,4,0" ToolTip="Preview WhatsApp + Mail + Slack + Calendar droplet stack"/>
+                    <Button x:Name="AlertsTestReminderBtn" Content="+ Reminder" Click="AlertsTestReminder_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,4,0"/>
                     <Button x:Name="AlertsTestUsbBtn" Content="+ USB" Click="AlertsTestUsb_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,4,0"/>
-                    <Button x:Name="AlertsTestBatBtn" Content="+ Battery" Click="AlertsTestBattery_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,4,0"/>
+                    <Button x:Name="AlertsTestBatBtn" Content="+ Power" Click="AlertsTestBattery_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,4,0"/>
                     <Button x:Name="AlertsTestChatBtn" Content="+ Ping" Click="AlertsTestChat_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" Margin="0,0,6,0"/>
                     <Button x:Name="AlertsClearBtn" Content="Clear" Click="AlertsClear_Click" Style="{StaticResource DangerButtonStyle}" Padding="8,3"/>
                   </StackPanel>
@@ -540,29 +781,32 @@
             </Grid>
           </Border>
 
-          <!-- BOTTOM JANGO VOICE & QUICK COMMAND BAR -->
+          <!-- BOTTOM VOICE LIVE, MOOD & QUICK COMMAND BAR -->
           <DockPanel Grid.Row="2" Margin="0,10,0,0">
-            <Button x:Name="VoiceLiveBtn" DockPanel.Dock="Left" Content="🎤 Voice Live" Click="VoiceLive_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Speak live to Jango (WinRT Speech + SAPI Talk-Back)"/>
-            <Button x:Name="MoodCycleBtn" DockPanel.Dock="Left" Content="Mood" Click="MoodCycle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Cycle Jango mood"/>
+            <Button x:Name="VoiceLiveBtn" DockPanel.Dock="Left" Content="🎤 Voice Live" Click="VoiceLive_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Speak live to Notch (WinRT Speech + SAPI Talk-Back)"/>
+            <Button x:Name="MoodCycleBtn" DockPanel.Dock="Left" Content="Mood" Click="MoodCycle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Cycle companion eyes mood"/>
             <Button x:Name="CommandAskBtn" DockPanel.Dock="Right" Content="Ask Jango" Click="CommandAsk_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
-            <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" ToolTip='Try "hello", "add call mom at 5pm", "play", "captions", "break", "lock"'/>
+            <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" ToolTip='Try "roam", "dock", "hello", "add call mom at 5pm", "play", "captions", "break"'/>
           </DockPanel>
         </Grid>
       </Grid>
     </Border>
 
     <!-- ================================================================ -->
-    <!-- FLOATING JANGO SPEECH BUBBLE                                     -->
+    <!-- FLOATING COMPANION SPEECH BUBBLE                                 -->
     <!-- ================================================================ -->
     <Border x:Name="SpeechBubbleBorder"
             Visibility="Collapsed"
-            MaxWidth="420"
+            MaxWidth="410"
             Margin="0,8,0,0"
             Padding="14,8"
-            CornerRadius="16"
-            Background="#EB0D121B"
+            CornerRadius="18"
+            Background="#EE0D121B"
             BorderBrush="{StaticResource GlassBorderBrush}"
             BorderThickness="1">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.5" Color="#000000"/>
+      </Border.Effect>
       <DockPanel>
         <Button x:Name="CloseBubbleBtn" DockPanel.Dock="Right" Content="×" Click="CloseBubble_Click" Style="{StaticResource GlassButtonStyle}" Padding="6,1" Margin="8,0,0,0"/>
         <TextBlock x:Name="SpeechBubbleText" Text="Hello!" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -570,31 +814,172 @@
     </Border>
 
     <!-- ================================================================ -->
-    <!-- LIQUID DROPLET NOTIFICATION BANNER                               -->
+    <!-- SINGLE DROPLET NOTIFICATION CARD (matches 1e, 1e2, 1e5)          -->
     <!-- ================================================================ -->
-    <Border x:Name="DropletBannerBorder"
+    <Grid x:Name="DropletSingleHost" Visibility="Collapsed" Margin="0,10,0,0" HorizontalAlignment="Center">
+      <!-- Subtle stacked card edge peek underneath when N > 1 -->
+      <Border x:Name="DropletStackPeek"
+              Visibility="Collapsed"
+              Width="374"
+              Height="18"
+              VerticalAlignment="Bottom"
+              Margin="0,0,0,-7"
+              CornerRadius="16"
+              Background="#D4101318"
+              BorderBrush="#22FFFFFF"
+              BorderThickness="1"/>
+
+      <Border x:Name="DropletBannerBorder"
+              Width="396"
+              Padding="14,13"
+              CornerRadius="22"
+              Background="#EE162A20"
+              BorderBrush="#446EE7B7"
+              BorderThickness="1"
+              RenderTransformOrigin="0.5,0.0">
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="24" ShadowDepth="7" Opacity="0.55" Color="#000000"/>
+        </Border.Effect>
+        <Border.RenderTransform>
+          <TranslateTransform x:Name="DropletSlideTransform" X="0" Y="0"/>
+        </Border.RenderTransform>
+
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+
+          <!-- 40x40 Rounded Square App Icon Box -->
+          <Border x:Name="DropletIconBox"
+                  Grid.Column="0"
+                  Width="40"
+                  Height="40"
+                  CornerRadius="12"
+                  Background="#22FFFFFF"
+                  BorderBrush="#1EFFFFFF"
+                  BorderThickness="1"
+                  VerticalAlignment="Top"
+                  Margin="0,1,12,0">
+            <TextBlock x:Name="DropletIconText"
+                       Text="💬"
+                       FontSize="17"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"/>
+          </Border>
+
+          <StackPanel Grid.Column="1">
+            <!-- Header Row: UPPERCASE SOURCE | View all · N | now | × -->
+            <DockPanel Margin="0,0,0,2">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="DropletViewAllBtn"
+                        Content="View all · 4"
+                        Visibility="Collapsed"
+                        Click="DropletViewAll_Click"
+                        Style="{StaticResource DropletPillButtonStyle}"
+                        Padding="10,2"
+                        FontSize="10.5"
+                        Margin="0,0,8,0"/>
+                <TextBlock x:Name="DropletTimeText"
+                           Text="now"
+                           Foreground="#88CBD5E1"
+                           FontSize="10.5"
+                           VerticalAlignment="Center"
+                           Margin="0,0,4,0"/>
+                <Button x:Name="DropletDismissBtn"
+                        Content="×"
+                        Click="DropletDismiss_Click"
+                        Style="{StaticResource DropletPillButtonStyle}"
+                        Background="Transparent"
+                        BorderBrush="Transparent"
+                        Padding="4,0"
+                        FontSize="11"/>
+              </StackPanel>
+              <TextBlock x:Name="DropletSourceText"
+                         Text="WHATSAPP"
+                         Foreground="#C8D6E5"
+                         FontSize="10.5"
+                         FontWeight="SemiBold"
+                         VerticalAlignment="Center"/>
+            </DockPanel>
+
+            <!-- Bold Notification Title -->
+            <TextBlock x:Name="DropletTitleText"
+                       Text="Ana"
+                       Foreground="{StaticResource PrimaryInkBrush}"
+                       FontSize="13.5"
+                       FontWeight="SemiBold"
+                       Margin="0,1,0,2"
+                       TextTrimming="CharacterEllipsis"/>
+
+            <!-- Message Preview -->
+            <TextBlock x:Name="DropletBodyText"
+                       Text="Are you coming tonight? We're at the usual place 🍕"
+                       Foreground="#D6E0EC"
+                       FontSize="12"
+                       TextWrapping="Wrap"/>
+
+            <!-- To-Do Reminder Quick Actions (matches 1e5-reminder.png) -->
+            <StackPanel x:Name="DropletReminderActions" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
+              <Button x:Name="DropletDoneBtn" Content="✓  Done" Click="DropletDone_Click" Style="{StaticResource DropletPillButtonStyle}" Padding="12,4" Margin="0,0,8,0"/>
+              <Button x:Name="DropletSnoozeBtn" Content="Snooze 10 min" Click="DropletSnooze_Click" Style="{StaticResource DropletPillButtonStyle}" Padding="12,4"/>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- ================================================================ -->
+    <!-- UNFOLDING MULTI-NOTIFICATION STACK CARD (matches 1e3 & 1e4)      -->
+    <!-- ================================================================ -->
+    <Border x:Name="DropletStackBorder"
             Visibility="Collapsed"
-            Width="412"
-            Margin="0,8,0,0"
-            Padding="14,10"
-            CornerRadius="20"
-            Background="#F00B1018"
-            BorderBrush="{StaticResource AccentBorderBrush}"
-            BorderThickness="1">
+            Width="396"
+            Margin="0,10,0,0"
+            Padding="14,13"
+            CornerRadius="22"
+            Background="#EE22252A"
+            BorderBrush="#36FFFFFF"
+            BorderThickness="1"
+            RenderTransformOrigin="0.5,0.0">
       <Border.Effect>
-        <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.55" Color="#000000"/>
+        <DropShadowEffect BlurRadius="26" ShadowDepth="8" Opacity="0.58" Color="#000000"/>
       </Border.Effect>
+      <Border.RenderTransform>
+        <TransformGroup>
+          <ScaleTransform x:Name="StackUnfoldScale" ScaleX="1" ScaleY="1"/>
+          <TranslateTransform x:Name="StackUnfoldTranslate" X="0" Y="0"/>
+        </TransformGroup>
+      </Border.RenderTransform>
+
       <StackPanel>
-        <DockPanel>
-          <Button x:Name="DropletDismissBtn" DockPanel.Dock="Right" Content="×" Click="DropletDismiss_Click" Style="{StaticResource GlassButtonStyle}" Padding="6,1"/>
-          <TextBlock x:Name="DropletSourceText" Text="Windows Notch" Foreground="{StaticResource AccentCyanBrush}" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <!-- Stack Header: N notifications | Clear | Show less -->
+        <DockPanel Margin="2,0,2,10">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button x:Name="DropletStackClearBtn"
+                    Content="Clear"
+                    Click="DropletStackClear_Click"
+                    Style="{StaticResource DropletPillButtonStyle}"
+                    Padding="11,3"
+                    Margin="0,0,6,0"/>
+            <Button x:Name="DropletShowLessBtn"
+                    Content="Show less"
+                    Click="DropletShowLess_Click"
+                    Style="{StaticResource DropletPillButtonStyle}"
+                    Padding="11,3"/>
+          </StackPanel>
+          <TextBlock x:Name="StackCountText"
+                     Text="4 notifications"
+                     Foreground="{StaticResource PrimaryInkBrush}"
+                     FontSize="13.5"
+                     FontWeight="SemiBold"
+                     VerticalAlignment="Center"/>
         </DockPanel>
-        <TextBlock x:Name="DropletTitleText" Text="Notification" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12.5" FontWeight="SemiBold" Margin="0,3,0,2"/>
-        <TextBlock x:Name="DropletBodyText" Text="Details..." Foreground="{StaticResource SecondaryInkBrush}" FontSize="11.5" TextWrapping="Wrap"/>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-          <Button x:Name="DropletSnoozeBtn" Content="Snooze 10m" Click="DropletSnooze_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,3" Margin="0,0,6,0"/>
-          <Button x:Name="DropletDoneBtn" Content="Done" Click="DropletDone_Click" Style="{StaticResource AccentButtonStyle}" Padding="10,3"/>
-        </StackPanel>
+
+        <!-- Stacked Notification Rows (WHATSAPP, MAIL, SLACK, CALENDAR...) -->
+        <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto">
+          <StackPanel x:Name="StackItemsPanel"/>
+        </ScrollViewer>
       </StackPanel>
     </Border>
   </StackPanel>

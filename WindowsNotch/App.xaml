@@ -3,20 +3,21 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnMainWindowClose">
   <Application.Resources>
-    <SolidColorBrush x:Key="SmokedGlassBrush" Color="#EB0A0D13"/>
-    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#12FFFFFF"/>
-    <SolidColorBrush x:Key="CardSurfaceHoverBrush" Color="#1FFFFFFF"/>
+    <SolidColorBrush x:Key="SmokedGlassBrush" Color="#EE0C0F14"/>
+    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#14FFFFFF"/>
+    <SolidColorBrush x:Key="CardSurfaceHoverBrush" Color="#24FFFFFF"/>
     <SolidColorBrush x:Key="InputSurfaceBrush" Color="#6604060A"/>
-    <SolidColorBrush x:Key="GlassBorderBrush" Color="#24FFFFFF"/>
+    <SolidColorBrush x:Key="GlassBorderBrush" Color="#28FFFFFF"/>
     <SolidColorBrush x:Key="AccentBorderBrush" Color="#6638BDF8"/>
-    <SolidColorBrush x:Key="PrimaryInkBrush" Color="#F4F6FA"/>
+    <SolidColorBrush x:Key="PrimaryInkBrush" Color="#F8FAFC"/>
     <SolidColorBrush x:Key="SecondaryInkBrush" Color="#CBD5E1"/>
-    <SolidColorBrush x:Key="MutedInkBrush" Color="#8E98AB"/>
+    <SolidColorBrush x:Key="MutedInkBrush" Color="#94A3B8"/>
     <SolidColorBrush x:Key="AccentCyanBrush" Color="#38BDF8"/>
     <SolidColorBrush x:Key="AccentCyanBgBrush" Color="#3338BDF8"/>
-    <SolidColorBrush x:Key="AccentEmeraldBrush" Color="#34D399"/>
-    <SolidColorBrush x:Key="AccentEmeraldBgBrush" Color="#2E34D399"/>
+    <SolidColorBrush x:Key="AccentEmeraldBrush" Color="#4ADE80"/>
+    <SolidColorBrush x:Key="AccentEmeraldBgBrush" Color="#2E4ADE80"/>
     <SolidColorBrush x:Key="AccentAmberBrush" Color="#FBBF24"/>
+    <SolidColorBrush x:Key="AccentWarmCoralBrush" Color="#EFA070"/>
     <SolidColorBrush x:Key="AccentRoseBrush" Color="#FB7185"/>
     <SolidColorBrush x:Key="AccentRoseBgBrush" Color="#33FB7185"/>
 
@@ -54,11 +55,54 @@
       </Setter>
     </Style>
 
+    <!-- Frosted Pill Action Button (View all · N, Clear, Show less, Done, Snooze 10 min) -->
+    <Style x:Key="DropletPillButtonStyle" TargetType="Button">
+      <Setter Property="Background" Value="#26FFFFFF"/>
+      <Setter Property="Foreground" Value="{StaticResource PrimaryInkBrush}"/>
+      <Setter Property="BorderBrush" Value="#24FFFFFF"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="11,4"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="PillBg"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="12"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="PillBg" Property="Background" Value="#3CFFFFFF"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="PillBg" Property="Opacity" Value="0.8"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- Primary Accent Action Button -->
     <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource GlassButtonStyle}">
       <Setter Property="Background" Value="{StaticResource AccentCyanBgBrush}"/>
       <Setter Property="BorderBrush" Value="{StaticResource AccentBorderBrush}"/>
       <Setter Property="Foreground" Value="#E0F2FE"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <!-- Emerald / Roaming Active Button -->
+    <Style x:Key="EmeraldButtonStyle" TargetType="Button" BasedOn="{StaticResource GlassButtonStyle}">
+      <Setter Property="Background" Value="{StaticResource AccentEmeraldBgBrush}"/>
+      <Setter Property="BorderBrush" Value="#554ADE80"/>
+      <Setter Property="Foreground" Value="#DCFCE7"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
 
@@ -70,7 +114,7 @@
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
 
-    <!-- Amber / Restart Button (Matches Preview) -->
+    <!-- Amber / Restart Button -->
     <Style x:Key="AmberButtonStyle" TargetType="Button" BasedOn="{StaticResource GlassButtonStyle}">
       <Setter Property="Background" Value="#26F59E0B"/>
       <Setter Property="BorderBrush" Value="#4DFBBF24"/>
@@ -80,9 +124,9 @@
 
     <!-- Control Feature Toggle Tile (Inactive) -->
     <Style x:Key="ToggleTileStyle" TargetType="Button">
-      <Setter Property="Background" Value="#0AFFFFFF"/>
+      <Setter Property="Background" Value="#0CFFFFFF"/>
       <Setter Property="Foreground" Value="{StaticResource MutedInkBrush}"/>
-      <Setter Property="BorderBrush" Value="#16FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#18FFFFFF"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="9,7"/>
       <Setter Property="Margin" Value="0,0,6,6"/>
@@ -103,7 +147,7 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="TileBg" Property="Background" Value="#16FFFFFF"/>
+                <Setter TargetName="TileBg" Property="Background" Value="#18FFFFFF"/>
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
                 <Setter TargetName="TileBg" Property="Opacity" Value="0.84"/>
@@ -114,7 +158,7 @@
       </Setter>
     </Style>
 
-    <!-- Control Feature Toggle Tile (Active Cyan Glow - Matches Preview) -->
+    <!-- Control Feature Toggle Tile (Active Glow) -->
     <Style x:Key="ToggleTileActiveStyle" TargetType="Button" BasedOn="{StaticResource ToggleTileStyle}">
       <Setter Property="Background" Value="#2438BDF8"/>
       <Setter Property="BorderBrush" Value="#5938BDF8"/>
@@ -140,13 +184,13 @@
                     Background="{TemplateBinding Background}"
                     BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}"
-                    CornerRadius="10"
+                    CornerRadius="11"
                     Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="TabBg" Property="Background" Value="#14FFFFFF"/>
+                <Setter TargetName="TabBg" Property="Background" Value="#16FFFFFF"/>
                 <Setter Property="Foreground" Value="{StaticResource PrimaryInkBrush}"/>
               </Trigger>
             </ControlTemplate.Triggers>

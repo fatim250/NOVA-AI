@@ -15,7 +15,7 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const PRIMARY_MODEL = "gemini-4-hydrogen";
 const FALLBACK_MODEL = "gemini-3.1-flash-lite";
 const LIVE_MODEL = "gemini-3.8-live";
@@ -642,6 +642,12 @@ async function startServer() {
       "WindowsNotch/MainWindow.JangoGpu.cs",
       "WindowsNotch/MainWindow.Tabs.cs",
       "WindowsNotch/MainWindow.VoiceAndActions.cs",
+      "WindowsNotch/CompanionWindow.xaml",
+      "WindowsNotch/CompanionWindow.xaml.cs",
+      "WindowsNotch/Services/SettingsStore.cs",
+      "WindowsNotch/Services/BlurHelper.cs",
+      "WindowsNotch/Services/MediaController.cs",
+      "WindowsNotch/Services/NotificationService.cs",
       "WindowsNotch/Services/CoreServices.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
@@ -654,7 +660,7 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "1.20.1", files });
+    res.json({ version: "3.5.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
@@ -847,7 +853,11 @@ Live desktop state: ${contextSummary}`;
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: null,
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -1042,8 +1052,11 @@ Live desktop state: ${contextSummary}`;
   });
 
   httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`WindowsNotch Pro server listening on http://localhost:${PORT}`);
+    console.log(`Windows Notch server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("Failed to start dev server:", err);
+  process.exit(1);
+});

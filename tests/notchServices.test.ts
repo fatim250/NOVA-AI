@@ -289,27 +289,27 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.4.3 release metadata: WindowsNotch v3.4.3 workflow, Control tab UI parity, Voice Live, Auto Captions, and release notes", () => {
+test("v3.5.0 release metadata: WindowsNotch v3.5.0 workflow, modular services, HUDs, droplet stack, CompanionWindow, and release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.4.3");
+  assert.equal(pkg.version, "3.5.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.4.3</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.4.3.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.4.3.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.5.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.5.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.5.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.4.3.0"'));
+  assert.ok(manifest.includes('version="3.5.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.4.3-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.4.3"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.4.3.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.5.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.5.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.5.0.md"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
 
   // Regression guard: never apply DWMWA_SYSTEMBACKDROP_TYPE to an AllowsTransparency=True layered WPF window
@@ -318,25 +318,97 @@ test("v3.4.3 release metadata: WindowsNotch v3.4.3 workflow, Control tab UI pari
   assert.equal(mainCs.includes("Win32Native.EnableRoundedCorners"), false);
   assert.ok(mainCs.includes("SyncWindowBounds()"));
 
-  // Verify Voice Live (WinRT SpeechRecognizer + COM SAPI.SpVoice) and Auto-ON Live Captions & Synced Lyrics
+  // Verify modular SettingsStore, BlurHelper, MediaController, NotificationService, and CoreServices
+  const settingsCs = fs.readFileSync(path.join(winRoot, "Services/SettingsStore.cs"), "utf8");
+  assert.ok(settingsCs.includes("public bool LiveCaptionsEnabled { get; set; } = true;"));
+  for (const finish of ["FrostedDark", "CrystalAcrylic", "ObsidianMatte", "AuroraGlass"]) {
+    assert.ok(settingsCs.includes(finish), `Missing GlassFinish value in SettingsStore.cs: ${finish}`);
+  }
+  assert.ok(settingsCs.includes("CompanionRoaming"));
+  assert.ok(settingsCs.includes("CompanionLeft"));
+  assert.ok(settingsCs.includes("CompanionTop"));
+
+  const blurCs = fs.readFileSync(path.join(winRoot, "Services/BlurHelper.cs"), "utf8");
+  assert.ok(blurCs.includes("SystemParameters.IsRemoteSession"));
+  assert.ok(blurCs.includes("EnableTransparency"));
+  assert.equal(blurCs.includes("DwmSetWindowAttribute"), false, "BlurHelper must not paint opaque DWM backdrops on layered windows");
+
+  const mediaCs = fs.readFileSync(path.join(winRoot, "Services/MediaController.cs"), "utf8");
+  assert.ok(mediaCs.includes("lrclib.net/api/search"));
+  assert.ok(mediaCs.includes("timeline.LastUpdatedTime"));
+  assert.ok(mediaCs.includes("AlbumArt"));
+
   const coreCs = fs.readFileSync(path.join(winRoot, "Services/CoreServices.cs"), "utf8");
-  assert.ok(coreCs.includes("public bool LiveCaptionsEnabled { get; set; } = true;"));
   assert.ok(coreCs.includes("using Windows.Media.SpeechRecognition;"));
   assert.ok(coreCs.includes('Type.GetTypeFromProgID("SAPI.SpVoice")'));
-  assert.ok(coreCs.includes("lrclib.net/api/search"));
-  assert.ok(coreCs.includes("timeline.LastUpdatedTime"));
 
-  // Verify 1:1 Preview Control Tab UI parity + Voice Live + Auto Captions controls
+  // Verify ZERO duplicate type declarations across WindowsNotch/Services/*.cs (prevents CS0101)
+  const servicesDir = path.join(winRoot, "Services");
+  const seenTypes = new Map<string, string>();
+  for (const file of fs.readdirSync(servicesDir)) {
+    if (!file.endsWith(".cs")) continue;
+    const src = fs.readFileSync(path.join(servicesDir, file), "utf8");
+    for (const m of src.matchAll(/\bpublic\s+(?:sealed\s+|static\s+)?(?:class|enum|record)\s+([A-Za-z0-9_]+)/g)) {
+      const typeName = m[1];
+      assert.equal(
+        seenTypes.has(typeName),
+        false,
+        `Duplicate type '${typeName}' in ${file} and ${seenTypes.get(typeName)}`
+      );
+      seenTypes.set(typeName, file);
+    }
+  }
+
+  // Verify exact Dynamic Island pill, 5-bar EQ, karaoke lyrics, HUDs, droplet stack & Control UI
   const mainXaml = fs.readFileSync(path.join(winRoot, "MainWindow.xaml"), "utf8");
-  assert.ok(mainXaml.includes('x:Name="VoiceLiveBtn"'));
-  assert.ok(mainXaml.includes('x:Name="MediaCaptionsBtn"'));
-  assert.ok(mainXaml.includes('x:Name="WinCaptionsBtn"'));
-  assert.ok(mainXaml.includes('x:Name="ControlBatteryText"'));
-  assert.ok(mainXaml.includes('x:Name="BrightnessSlider"'));
-  assert.ok(mainXaml.includes('x:Name="TileStartWithWindows"'));
-  assert.ok(mainXaml.includes('x:Name="TileAutoUpdates"'));
-  assert.ok(mainXaml.includes('x:Name="CameraCalibrationPanel"'));
-  assert.ok(mainXaml.includes('x:Name="ClapSensorBar"'));
+  for (const name of [
+    "NotchShell",
+    "PillAlbumArtImage",
+    "EqBar1",
+    "EqBar5",
+    "PillLyricSungRun",
+    "PillLyricRestRun",
+    "HudVolumeGrid",
+    "HudWifiGrid",
+    "HudPowerGrid",
+    "HudUsbGrid",
+    "DropletViewAllBtn",
+    "DropletDoneBtn",
+    "DropletSnoozeBtn",
+    "DropletStackBorder",
+    "DropletStackClearBtn",
+    "DropletShowLessBtn",
+    "RoamCompanionBtn",
+    "VoiceLiveBtn",
+    "MediaCaptionsBtn",
+    "WinCaptionsBtn",
+    "ControlBatteryText",
+    "BrightnessSlider",
+    "TileStartWithWindows",
+    "TileAutoUpdates",
+    "CameraCalibrationPanel",
+    "ClapSensorBar",
+  ]) {
+    assert.ok(mainXaml.includes(`x:Name="${name}"`), `Missing x:Name="${name}" in MainWindow.xaml`);
+  }
+  assert.ok(mainXaml.includes('CornerRadius="22"'), "Pill must use CornerRadius=\"22\"");
+
+  // Verify Floating / Roaming 3D Robot CompanionWindow.xaml & .cs
+  const compXaml = fs.readFileSync(path.join(winRoot, "CompanionWindow.xaml"), "utf8");
+  assert.ok(compXaml.includes('Width="96"'));
+  assert.ok(compXaml.includes('Height="96"'));
+  assert.ok(compXaml.includes('AllowsTransparency="True"'));
+  assert.ok(compXaml.includes('Topmost="True"'));
+  assert.ok(compXaml.includes('ShowInTaskbar="False"'));
+  assert.ok(compXaml.includes("BitmapCache"));
+  assert.ok(compXaml.includes("ScaleTransform"));
+
+  const compCs = fs.readFileSync(path.join(winRoot, "CompanionWindow.xaml.cs"), "utf8");
+  assert.ok(compCs.includes("DragMove()"));
+  assert.ok(compCs.includes("SystemParameters.WorkArea"));
+  assert.ok(compCs.includes("DoubleAnimation"));
+  assert.ok(compCs.includes("DockRequested"));
+  assert.ok(compCs.includes("PauseForLockOrFullscreen"));
 
   const icoPath = path.join(winRoot, "icon.ico");
   assert.equal(fs.existsSync(icoPath), true, "WindowsNotch/icon.ico must exist");
@@ -357,9 +429,9 @@ test("v3.4.3 release metadata: WindowsNotch v3.4.3 workflow, Control tab UI pari
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.4.3.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.5.0.md")),
     true,
-    "RELEASE_NOTES_v3.4.3.md must exist at repository root"
+    "RELEASE_NOTES_v3.5.0.md must exist at repository root"
   );
 });
 
@@ -417,7 +489,7 @@ test("clapDetector: classifies 2 claps, 3 claps, rejects echoes/applause, and ho
   assert.equal(classifier.evaluate(8100), null);
 });
 
-test("WindowsNotch v3.4.0: native WPF 9-tab UI, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
+test("WindowsNotch v3.5.0: native WPF modular files, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
   const repoRoot = process.cwd();
   const wpfRoot = path.join(repoRoot, "WindowsNotch");
   const expectedFiles = [
@@ -431,6 +503,12 @@ test("WindowsNotch v3.4.0: native WPF 9-tab UI, XAML StaticResources, every even
     "MainWindow.JangoGpu.cs",
     "MainWindow.Tabs.cs",
     "MainWindow.VoiceAndActions.cs",
+    "CompanionWindow.xaml",
+    "CompanionWindow.xaml.cs",
+    "Services/SettingsStore.cs",
+    "Services/BlurHelper.cs",
+    "Services/MediaController.cs",
+    "Services/NotificationService.cs",
     "Services/CoreServices.cs",
   ];
   for (const rel of expectedFiles) {
@@ -459,11 +537,14 @@ test("WindowsNotch v3.4.0: native WPF 9-tab UI, XAML StaticResources, every even
 
   const appXaml = fs.readFileSync(path.join(wpfRoot, "App.xaml"), "utf8");
   const mainXaml = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml"), "utf8");
+  const compXaml = fs.readFileSync(path.join(wpfRoot, "CompanionWindow.xaml"), "utf8");
+  const compCs = fs.readFileSync(path.join(wpfRoot, "CompanionWindow.xaml.cs"), "utf8");
 
-  // 1. Verify every StaticResource in MainWindow.xaml AND App.xaml exists in App.xaml
+  // 1. Verify every StaticResource in MainWindow.xaml, CompanionWindow.xaml, AND App.xaml exists in App.xaml
   const definedKeys = new Set([...appXaml.matchAll(/x:Key="([^"]+)"/g)].map((m) => m[1]));
   const usedKeys = new Set([
     ...[...mainXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()),
+    ...[...compXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()),
     ...[...appXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()),
   ]);
   for (const key of usedKeys) {
@@ -473,13 +554,25 @@ test("WindowsNotch v3.4.0: native WPF 9-tab UI, XAML StaticResources, every even
   // 2. Verify EVERY event handler bound in MainWindow.xaml is implemented in MainWindow.*.cs
   const eventAttrRegex = /\b(?:Click|KeyDown|ValueChanged|Drop|DragOver|MouseEnter|MouseLeave|MouseLeftButtonUp|MouseLeftButtonDown)="([A-Za-z0-9_]+)"/g;
   const boundHandlers = new Set([...mainXaml.matchAll(eventAttrRegex)].map((m) => m[1]));
-  assert.ok(boundHandlers.size >= 20, "Expected full set of 9-tab XAML event handlers");
+  assert.ok(boundHandlers.size >= 25, "Expected full set of 9-tab + droplet + roaming XAML event handlers");
   for (const handler of boundHandlers) {
     const methodRegex = new RegExp(`\\bvoid\\s+${handler}\\s*\\(`);
     assert.equal(
       methodRegex.test(allCodeBehind),
       true,
       `Missing C# event handler method for MainWindow.xaml binding: ${handler}`
+    );
+  }
+
+  // 2B. Verify EVERY event handler bound in CompanionWindow.xaml is implemented in CompanionWindow.xaml.cs
+  const compHandlers = new Set([...compXaml.matchAll(eventAttrRegex)].map((m) => m[1]));
+  assert.ok(compHandlers.size >= 1, "Expected CompanionWindow.xaml interaction handler");
+  for (const handler of compHandlers) {
+    const methodRegex = new RegExp(`\\bvoid\\s+${handler}\\s*\\(`);
+    assert.equal(
+      methodRegex.test(compCs),
+      true,
+      `Missing C# event handler method for CompanionWindow.xaml binding: ${handler}`
     );
   }
 
@@ -492,5 +585,6 @@ test("WindowsNotch v3.4.0: native WPF 9-tab UI, XAML StaticResources, every even
   assert.ok(fs.readFileSync(path.join(repoRoot, "LICENSE"), "utf8").includes("MIT License"));
   assert.equal(fs.existsSync(path.join(repoRoot, "WINDOWS_NOTCH_GUIDE.md")), true);
 });
+
 
 

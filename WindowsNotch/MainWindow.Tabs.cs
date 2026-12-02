@@ -13,8 +13,8 @@ namespace WindowsNotch;
 
 /// <summary>
 /// Interactive handlers and dynamic renderers for all 9 Windows Notch tabs
-/// (Media, Apps, Shelf, Control, Chats, Search, Activity, Alerts, To-do)
-/// plus the Jango quick-command bar.
+/// (Media, Apps, Shelf, Control, Chats, Search, Activity, Alerts, To-do),
+/// Glass Finish switching, HUD triggers, and the Voice Live command bar.
 /// </summary>
 public partial class MainWindow
 {
@@ -80,7 +80,7 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // 1. MEDIA TAB
+    // 1. MEDIA TAB + COMPACT PILL ALBUM ART & KARAOKE LYRICS ROW
     // ========================================================================
     private void UpdateMediaUi(MediaSessionSnapshot snap)
     {
@@ -88,6 +88,12 @@ public partial class MainWindow
         MediaSourceText.Text = $"{snap.SourceApp} · {(snap.IsPlaying ? "Playing" : snap.HasSession ? "Paused" : "Idle")}";
         MediaTitleText.Text = snap.Title;
         MediaArtistText.Text = snap.Artist;
+
+        // Compact square album art thumbnail (left of clock) + Media tab art
+        PillAlbumArtBorder.Visibility = snap.HasSession ? Visibility.Visible : Visibility.Collapsed;
+        PillAlbumArtImage.Source = snap.AlbumArt;
+        PillAlbumArtFallback.Visibility = snap.AlbumArt is null ? Visibility.Visible : Visibility.Collapsed;
+        MediaTabAlbumArt.Source = snap.AlbumArt;
 
         _suppressSliderEvents = true;
         MediaProgressSlider.Maximum = Math.Max(30, snap.DurationSeconds);
@@ -102,9 +108,9 @@ public partial class MainWindow
             _ = _lyricsService.EnsureLoadedAsync(snap.Title, snap.Artist, snap.DurationSeconds);
         }
 
-        var (prevLine, currLine, nextLine) = captionsOn
-            ? _lyricsService.GetWindowAt(snap.PositionSeconds)
-            : (string.Empty, string.Empty, string.Empty);
+        var (prevLine, currLine, nextLine, progress) = captionsOn
+            ? _lyricsService.GetKaraokeAt(snap.PositionSeconds)
+            : (string.Empty, string.Empty, string.Empty, 0.0);
 
         MediaLyricsStateText.Text = !captionsOn
             ? "Captions · OFF"
@@ -151,26 +157,35 @@ public partial class MainWindow
                 : "Live Captions: ON · Listening for lyrics & voice";
         }
 
-        if (_voiceService.IsSessionActive && string.IsNullOrEmpty(_pendingPowerAction))
+        // Update compact pill karaoke lyrics row (bright active text + dimmed upcoming words)
+        bool allowLyricsRow = _state != NotchViewState.Expanded
+            && _hudMode is not (ActiveHudMode.PowerCharging or ActiveHudMode.PowerBattery or ActiveHudMode.Usb);
+
+        bool wasVisible = PillLyricsRow.Visibility == Visibility.Visible;
+        if (allowLyricsRow && _voiceService.IsSessionActive && !string.IsNullOrWhiteSpace(_liveVoiceCaption))
         {
-            PrimaryStatusText.Text = _voiceService.IsSpeakingNow ? "Jango Speaking" : "Voice Live · Listening";
-            SecondaryStatusText.Text = string.IsNullOrWhiteSpace(_liveVoiceCaption)
-                ? "Speak naturally — live captions ON"
-                : _liveVoiceCaption;
+            PillLyricSungRun.Text = _liveVoiceCaption;
+            PillLyricRestRun.Text = string.Empty;
+            PillLyricsRow.Visibility = Visibility.Visible;
         }
-        else if (snap.IsPlaying && string.IsNullOrEmpty(_pendingPowerAction))
+        else if (allowLyricsRow && snap.IsPlaying && captionsOn)
         {
-            PrimaryStatusText.Text = snap.Title;
-            SecondaryStatusText.Text = captionsOn && !string.IsNullOrWhiteSpace(currLine)
-                ? $"♪ {currLine}"
-                : $"{snap.Artist} · {snap.SourceApp}";
+            var displayLine = !string.IsNullOrWhiteSpace(currLine) ? currLine : $"{snap.Title} — {snap.Artist}";
+            int splitIdx = Math.Clamp((int)Math.Round(displayLine.Length * (string.IsNullOrWhiteSpace(currLine) ? 0.55 : progress)), 1, displayLine.Length);
+            PillLyricSungRun.Text = displayLine[..splitIdx];
+            PillLyricRestRun.Text = splitIdx < displayLine.Length ? displayLine[splitIdx..] : string.Empty;
+            PillLyricsRow.Visibility = Visibility.Visible;
         }
-        else if (string.IsNullOrEmpty(_pendingPowerAction))
+        else
         {
-            PrimaryStatusText.Text = "Windows Notch";
-            SecondaryStatusText.Text = string.IsNullOrEmpty(_activityService.ActiveSummary)
-                ? "Click to expand · Voice & Auto Captions ON"
-                : _activityService.ActiveSummary;
+            PillLyricsRow.Visibility = Visibility.Collapsed;
+        }
+
+        if (wasVisible != (PillLyricsRow.Visibility == Visibility.Visible) && _state != NotchViewState.Expanded)
+        {
+            ApplyCurrentSurfaceTint();
+            AnimateNotchSize(_state == NotchViewState.Peek ? PeekWidth : CollapsedWidth, ComputeTargetPillHeight(_state));
+            SyncWindowBounds();
         }
     }
 
@@ -187,7 +202,7 @@ public partial class MainWindow
         _settingsStore.Current.LiveCaptionsEnabled = !_settingsStore.Current.LiveCaptionsEnabled;
         _settingsStore.Save();
         UpdateCaptionsButtonUi();
-        UpdateMediaUi(_mediaService.Latest);
+        UpdateMediaUi(_mediaController.Latest);
         ShowSpeechBubble(
             _settingsStore.Current.LiveCaptionsEnabled
                 ? "Live captions and synced lyrics are now ON."
@@ -218,19 +233,19 @@ public partial class MainWindow
     private async void MediaPrev_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        await _mediaService.PreviousAsync();
+        await _mediaController.PreviousAsync();
     }
 
     private async void MediaPlayPause_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        await _mediaService.TogglePlayPauseAsync();
+        await _mediaController.TogglePlayPauseAsync();
     }
 
     private async void MediaNext_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        await _mediaService.NextAsync();
+        await _mediaController.NextAsync();
     }
 
     private DateTimeOffset _lastSeekAtUtc = DateTimeOffset.MinValue;
@@ -243,7 +258,7 @@ public partial class MainWindow
         if ((now - _lastSeekAtUtc).TotalMilliseconds >= 250)
         {
             _lastSeekAtUtc = now;
-            _ = _mediaService.SeekAsync(e.NewValue);
+            _ = _mediaController.SeekAsync(e.NewValue);
         }
     }
 
@@ -319,7 +334,6 @@ public partial class MainWindow
             AppsListPanel.Children.Add(row);
         }
 
-        // Activity Tab: track VS Code, Terminal, Claude, ChatGPT
         var tracked = windows.Where(w =>
         {
             var s = $"{w.ProcessName} {w.Title}".ToLowerInvariant();
@@ -497,7 +511,7 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // 4. CONTROL TAB (1:1 Parity with Preview UI)
+    // 4. CONTROL TAB (Glass Finish, Roaming Robot, Power, Sliders, Toggles)
     // ========================================================================
     private DateTimeOffset _lastBrightnessAtUtc = DateTimeOffset.MinValue;
 
@@ -512,6 +526,31 @@ public partial class MainWindow
         BrightnessValueText.Text = $"{Math.Clamp(cfg.Brightness, 10, 100)}%";
         _suppressSliderEvents = false;
         RefreshControlTilesUi();
+    }
+
+    private void UpdateGlassFinishButtonsUi()
+    {
+        var current = _settingsStore.Current.GlassFinish;
+        var active = (Style)Application.Current.Resources["AccentButtonStyle"];
+        var idle = (Style)Application.Current.Resources["GlassButtonStyle"];
+
+        FinishFrostedBtn.Style = current == GlassFinish.FrostedDark ? active : idle;
+        FinishCrystalBtn.Style = current == GlassFinish.CrystalAcrylic ? active : idle;
+        FinishObsidianBtn.Style = current == GlassFinish.ObsidianMatte ? active : idle;
+        FinishAuroraBtn.Style = current == GlassFinish.AuroraGlass ? active : idle;
+    }
+
+    private void GlassFinish_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is Button btn && btn.Tag is string tag && Enum.TryParse<GlassFinish>(tag, out var parsed))
+        {
+            _settingsStore.Current.GlassFinish = parsed;
+            _settingsStore.Save();
+            UpdateGlassFinishButtonsUi();
+            ApplyCurrentSurfaceTint();
+            ShowSpeechBubble($"Switched glass finish to {parsed}.", JangoMood.Happy, speak: false);
+        }
     }
 
     private void RefreshControlTilesUi()
@@ -536,7 +575,7 @@ public partial class MainWindow
         ApplyTile(TileAutoUpdates, CheckAutoUpdates, cfg.AutoUpdatesEnabled);
 
         ClapSensorBar.Visibility = cfg.ClapControlsEnabled ? Visibility.Visible : Visibility.Collapsed;
-        ControlWifiBtn.Content = cfg.WifiEnabled ? "📶 Wi-Fi" : "📶 Wi-Fi Off";
+        ControlWifiBtn.Content = cfg.WifiEnabled ? "📶 Wi-Fi HUD" : "📶 Wi-Fi Off";
         ControlBtBtn.Content = cfg.BluetoothEnabled ? "ᛒ BT On" : "ᛒ BT Off";
     }
 
@@ -622,6 +661,7 @@ public partial class MainWindow
         e.Handled = true;
         _pendingPowerAction = null;
         PowerCountdownBanner.Visibility = Visibility.Collapsed;
+        PrimaryStatusText.Visibility = Visibility.Collapsed;
         ShowSpeechBubble("Power countdown cancelled.", JangoMood.Happy, speak: true, userInitiated: true);
     }
 
@@ -675,6 +715,7 @@ public partial class MainWindow
         {
             _pendingPowerAction = null;
             PowerCountdownBanner.Visibility = Visibility.Collapsed;
+            PrimaryStatusText.Visibility = Visibility.Collapsed;
             ShowSpeechBubble("Hold gesture detected — countdown cancelled!", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else
@@ -686,7 +727,11 @@ public partial class MainWindow
     private void ControlWifi_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        TryShellOpen("ms-settings:network-wifi");
+        var ssid = _networkService.GetActiveWifiName(_settingsStore.Current.LastWifiName);
+        _settingsStore.Current.LastWifiName = ssid;
+        _settingsStore.Save();
+        TransitionTo(NotchViewState.Collapsed);
+        ShowWifiHud(ssid);
     }
 
     private void ControlBt_Click(object sender, RoutedEventArgs e)
@@ -741,6 +786,7 @@ public partial class MainWindow
         {
             _pendingPowerAction = null;
             PowerCountdownBanner.Visibility = Visibility.Collapsed;
+            PrimaryStatusText.Visibility = Visibility.Collapsed;
             ShowSpeechBubble("Double clap detected — countdown cancelled!", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else
@@ -762,10 +808,10 @@ public partial class MainWindow
         CheckUpdateBtn.Content = "Checking...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         var summary = ok
-            ? $"Latest: {tag} · Current: v3.4.3"
-            : "v3.4.3 · Up to date";
+            ? $"Latest: {tag} · Current: v3.5.0"
+            : "v3.5.0 · Up to date";
         CheckUpdateBtn.Content = summary;
-        PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "Updater");
+        PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "UPDATER");
     }
 
     // ========================================================================
@@ -774,16 +820,16 @@ public partial class MainWindow
     private void InitializeChatsSeed()
     {
         if (_chatThreads.Count > 0) return;
-        var t1 = new ChatThreadVm { Platform = "WhatsApp", Contact = "Maya Chen" };
-        t1.Messages.Add(("Maya Chen", "Did the GPU Jango update keep idle CPU under 1%?", "10:41", false));
+        var t1 = new ChatThreadVm { Platform = "WhatsApp", Contact = "Ana" };
+        t1.Messages.Add(("Ana", "Are you coming tonight? We're at the usual place 🍕", "19:45", false));
         _chatThreads.Add(t1);
 
-        var t2 = new ChatThreadVm { Platform = "Telegram", Contact = "Core Eng" };
-        t2.Messages.Add(("Core Eng", "v3.4.3 Control tab parity + Voice Live build verified.", "10:15", false));
+        var t2 = new ChatThreadVm { Platform = "Slack", Contact = "#design" };
+        t2.Messages.Add(("Mia", "New mockups for the island are up!", "19:42", false));
         _chatThreads.Add(t2);
 
-        var t3 = new ChatThreadVm { Platform = "Instagram", Contact = "Sara K." };
-        t3.Messages.Add(("Sara K.", "Sent a dark desk setup reel.", "09:50", false));
+        var t3 = new ChatThreadVm { Platform = "Telegram", Contact = "Core Eng" };
+        t3.Messages.Add(("Core Eng", "v3.5.0 roaming 3D robot & frosted droplet stack ready.", "19:30", false));
         _chatThreads.Add(t3);
     }
 
@@ -903,7 +949,7 @@ public partial class MainWindow
         SearchResultsPanel.Children.Clear();
         SearchStatusText.Text = results.Count > 0
             ? $"Found {results.Count} tracks for \"{q}\""
-            : $"No instant results — click Open YouTube Search for \"{q}\".";
+            : $"No instant results — try another track for \"{q}\".";
 
         foreach (var track in results)
         {
@@ -980,46 +1026,70 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // 8. ALERTS TAB
+    // 8. ALERTS TAB (Includes Single Droplet, 4-Stack Unfold & HUD Previews)
     // ========================================================================
     private void AlertsClear_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _notificationService.History.Clear();
-        DropletBannerBorder.Visibility = Visibility.Collapsed;
+        _notificationService.ClearAll();
+        DropletSingleHost.Visibility = Visibility.Collapsed;
+        DropletStackBorder.Visibility = Visibility.Collapsed;
+        ApplyCurrentSurfaceTint();
         SyncWindowBounds();
         RenderAlertsList();
+    }
+
+    private void AlertsTestStack_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var top = _notificationService.EnqueueDemoStack();
+        RenderAlertsList();
+        TransitionTo(NotchViewState.Collapsed);
+        ShowSingleDropletCard(top);
+    }
+
+    private void AlertsTestReminder_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        TransitionTo(NotchViewState.Collapsed);
+        PushDropletAlert("Call mom", $"Due {DateTime.Now:HH:mm} · from your to-do list", "REMINDER", kindOverride: AlertAppKind.Reminder);
     }
 
     private void AlertsTestUsb_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        PushDropletAlert("USB-C Device Connected", "Audio interface & power delivery active.", "Devices");
+        TransitionTo(NotchViewState.Collapsed);
+        ShowUsbHud("SanDisk Extreme SSD");
+        _notificationService.Enqueue("Connected", "SanDisk Extreme SSD · USB drive", "USB", kindOverride: AlertAppKind.Usb);
+        RenderAlertsList();
     }
 
     private void AlertsTestBattery_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        PushDropletAlert("Battery Status", $"Current level: {BatteryText.Text}", "Power");
+        var (pct, charging, _) = _batteryService.Read();
+        TransitionTo(NotchViewState.Collapsed);
+        ShowPowerHud(charging, pct);
     }
 
     private void AlertsTestChat_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        PushDropletAlert("Maya Chen · WhatsApp", "Ready for the Windows Notch v3.4.2 demo!", "WhatsApp");
+        TransitionTo(NotchViewState.Collapsed);
+        PushDropletAlert("Ana", "Are you coming tonight? We're at the usual place 🍕", "WHATSAPP", kindOverride: AlertAppKind.WhatsApp);
     }
 
     private void RenderAlertsList()
     {
-        int unread = _notificationService.History.Count(a => a.Unread);
-        AlertsSummaryText.Text = $"Notification History · {_notificationService.History.Count} total · {unread} unread";
+        int unread = _notificationService.UnreadCount;
+        AlertsSummaryText.Text = $"Notification History · {_notificationService.TotalCount} total · {unread} unread";
         AlertsListPanel.Children.Clear();
 
-        if (_notificationService.History.Count == 0)
+        if (_notificationService.TotalCount == 0)
         {
             AlertsListPanel.Children.Add(new TextBlock
             {
-                Text = "All caught up — no alerts yet.",
+                Text = "All caught up — click + 4 Stack or + Reminder to preview the frosted droplet banners.",
                 Foreground = (Brush)Application.Current.Resources["MutedInkBrush"],
                 FontSize = 11.5,
                 Margin = new Thickness(4, 10, 4, 4),
@@ -1033,9 +1103,10 @@ public partial class MainWindow
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock
             {
-                Text = $"{alert.Source} · {alert.Timestamp}",
+                Text = $"{NotificationService.GetIconGlyph(alert.AppKind)}  {alert.Source.ToUpperInvariant()} · {alert.RelativeTimeLabel}",
                 Foreground = (Brush)Application.Current.Resources["AccentCyanBrush"],
                 FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
             });
             sp.Children.Add(new TextBlock
             {
@@ -1164,7 +1235,7 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // BOTTOM JANGO VOICE LIVE & QUICK COMMAND BAR
+    // BOTTOM VOICE LIVE & QUICK COMMAND BAR
     // ========================================================================
     private async void VoiceLive_Click(object sender, RoutedEventArgs e)
     {
@@ -1174,21 +1245,20 @@ public partial class MainWindow
             await _voiceService.StopListeningAsync();
             _liveVoiceCaption = string.Empty;
             ShowSpeechBubble("Voice Live paused.", JangoMood.Neutral, speak: false);
-            UpdateMediaUi(_mediaService.Latest);
+            UpdateMediaUi(_mediaController.Latest);
             return;
         }
 
         VoiceLiveBtn.Content = "🎤 Connecting...";
-        var (started, message) = await _voiceService.StartListeningAsync();
+        var (started, _) = await _voiceService.StartListeningAsync();
         if (started)
         {
-            _liveVoiceCaption = "Listening... say hello, play, pause, or add a task";
+            _liveVoiceCaption = "Listening... say roam, dock, play, or add a task";
             ShowSpeechBubble("Voice Live is listening! Speak anytime.", JangoMood.Happy, speak: true, userInitiated: true);
-            UpdateMediaUi(_mediaService.Latest);
+            UpdateMediaUi(_mediaController.Latest);
         }
         else
         {
-            // Seamless fallback to Windows Voice Typing (Win+H) into the Ask Jango input
             Activate();
             CommandInputBox.Focus();
             Win32Native.ToggleWindowsVoiceTyping();
@@ -1208,11 +1278,7 @@ public partial class MainWindow
             if (_settingsStore.Current.LiveCaptionsEnabled)
             {
                 MediaCaptionText.Text = $"🎤 {partial}";
-            }
-            if (string.IsNullOrEmpty(_pendingPowerAction))
-            {
-                PrimaryStatusText.Text = "Voice Live · Listening";
-                SecondaryStatusText.Text = partial;
+                UpdateMediaUi(_mediaController.Latest);
             }
         });
     }
@@ -1239,7 +1305,7 @@ public partial class MainWindow
             if (!active)
             {
                 _liveVoiceCaption = string.Empty;
-                UpdateMediaUi(_mediaService.Latest);
+                UpdateMediaUi(_mediaController.Latest);
             }
         });
     }
@@ -1250,7 +1316,7 @@ public partial class MainWindow
         var moods = (JangoMood[])Enum.GetValues(typeof(JangoMood));
         int nextIdx = (Array.IndexOf(moods, _jangoMood) + 1) % moods.Length;
         SetJangoMood(moods[nextIdx]);
-        ShowSpeechBubble($"Jango mood: {moods[nextIdx]}", moods[nextIdx], speak: false);
+        ShowSpeechBubble($"Companion mood: {moods[nextIdx]}", moods[nextIdx], speak: false);
     }
 
     private void CommandAsk_Click(object sender, RoutedEventArgs e)
@@ -1275,9 +1341,28 @@ public partial class MainWindow
         CommandInputBox.Clear();
         var lower = text.ToLowerInvariant();
 
-        if (lower is "hello" or "hi" or "hey" || lower.StartsWith("hello ") || lower.StartsWith("hi ") || lower.StartsWith("hey jango"))
+        if (lower.Contains("roam") || lower.Contains("pop out"))
         {
-            ShowSpeechBubble("Hey! I'm Jango, live and listening. Ask me to control music, set reminders, or toggle captions.", JangoMood.Happy, speak: true, userInitiated: true);
+            LaunchOrRestoreRoamingCompanion();
+            ShowSpeechBubble("3D robot companion is now roaming your desktop!", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("dock") || lower.Contains("come back"))
+        {
+            DockRoamingCompanion();
+        }
+        else if (lower.Contains("volume"))
+        {
+            TransitionTo(NotchViewState.Collapsed);
+            ShowVolumeHud(_settingsStore.Current.Volume, _settingsStore.Current.Muted);
+        }
+        else if (lower.Contains("wifi") || lower.Contains("wi-fi"))
+        {
+            TransitionTo(NotchViewState.Collapsed);
+            ShowWifiHud(_networkService.GetActiveWifiName(_settingsStore.Current.LastWifiName));
+        }
+        else if (lower is "hello" or "hi" or "hey" || lower.StartsWith("hello ") || lower.StartsWith("hi ") || lower.StartsWith("hey jango"))
+        {
+            ShowSpeechBubble("Hey! I'm live and listening. Say roam, dock, play, captions, or add a reminder.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("how are you"))
         {
@@ -1290,6 +1375,8 @@ public partial class MainWindow
         else if (lower.Contains("battery"))
         {
             var (pct, charging, _) = _batteryService.Read();
+            TransitionTo(NotchViewState.Collapsed);
+            ShowPowerHud(charging, pct);
             ShowSpeechBubble($"Battery is at {pct}% and {(charging ? "charging" : "running on battery")}.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("caption") || lower.Contains("lyrics"))
@@ -1298,7 +1385,7 @@ public partial class MainWindow
             _settingsStore.Current.LiveCaptionsEnabled = enable;
             _settingsStore.Save();
             UpdateCaptionsButtonUi();
-            UpdateMediaUi(_mediaService.Latest);
+            UpdateMediaUi(_mediaController.Latest);
             ShowSpeechBubble(enable ? "Live captions and synced lyrics are ON." : "Live captions turned OFF.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("mute") || lower.Contains("unmute"))
@@ -1314,17 +1401,17 @@ public partial class MainWindow
         }
         else if (lower.Contains("previous") || lower.Contains("prev"))
         {
-            await _mediaService.PreviousAsync();
+            await _mediaController.PreviousAsync();
             ShowSpeechBubble("Playing previous track.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("play") || lower.Contains("pause"))
         {
-            await _mediaService.TogglePlayPauseAsync();
+            await _mediaController.TogglePlayPauseAsync();
             ShowSpeechBubble("Toggled media playback.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("next") || lower.Contains("skip"))
         {
-            await _mediaService.NextAsync();
+            await _mediaController.NextAsync();
             ShowSpeechBubble("Skipped to next track.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("lock"))
@@ -1348,7 +1435,7 @@ public partial class MainWindow
         }
         else
         {
-            ShowSpeechBubble($"Heard \"{text}\". Try 'hello', 'play', 'next', 'captions on', 'add call mom at 5pm', 'search lofi', or 'break'.", JangoMood.Happy, speak: true, userInitiated: true);
+            ShowSpeechBubble($"Heard \"{text}\". Try 'roam', 'dock', 'volume', 'wifi', 'play', 'captions', or 'add call mom at 5pm'.", JangoMood.Happy, speak: true, userInitiated: true);
         }
     }
 

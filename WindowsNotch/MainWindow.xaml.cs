@@ -17,18 +17,23 @@ namespace WindowsNotch;
 
 public enum NotchViewState { Droplet, Collapsed, Peek, Expanded, Hidden }
 
+public enum ActiveHudMode { None, Volume, Wifi, PowerCharging, PowerBattery, Usb }
+
 public partial class MainWindow : Window
 {
-    private const double CollapsedWidth = 436;
-    private const double CollapsedHeight = 48;
-    private const double PeekWidth = 516;
-    private const double PeekHeight = 58;
-    private const double ExpandedWidth = 744;
-    private const double ExpandedHeight = 418;
+    private const double CollapsedWidth = 416;
+    private const double CollapsedBaseHeight = 46;
+    private const double CollapsedLyricsHeight = 68;
+    private const double PowerHudHeight = 66;
+    private const double PeekWidth = 468;
+    private const double PeekBaseHeight = 54;
+    private const double PeekLyricsHeight = 74;
+    private const double ExpandedWidth = 748;
+    private const double ExpandedHeight = 444;
 
     private readonly string[] _startupArgs;
     private readonly SettingsStore _settingsStore = new();
-    private readonly MediaService _mediaService = new();
+    private readonly MediaController _mediaController = new();
     private readonly LyricsService _lyricsService = new();
     private readonly NotificationService _notificationService = new();
     private readonly ChatService _chatService = new();
@@ -48,12 +53,16 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _systemTick = new();
     private readonly DispatcherTimer _bubbleHideTimer = new();
     private readonly DispatcherTimer _dropletHideTimer = new();
+    private readonly DispatcherTimer _hudHideTimer = new();
     private readonly List<SearchTrackResult> _upNextQueue = new();
 
+    private CompanionWindow? _companionWindow;
     private NotchViewState _state = NotchViewState.Droplet;
+    private ActiveHudMode _hudMode = ActiveHudMode.None;
     private string _activeTab = "Media";
     private bool _isSystemLocked;
     private bool _isFullscreenAppActive;
+    private bool? _lastChargingState;
     private IntPtr _hwnd;
     private int _tickCount;
     private bool _suppressSliderEvents;
@@ -78,12 +87,21 @@ public partial class MainWindow : Window
             SyncWindowBounds();
         };
 
-        _dropletHideTimer.Interval = TimeSpan.FromSeconds(7);
+        _dropletHideTimer.Interval = TimeSpan.FromSeconds(8);
         _dropletHideTimer.Tick += (_, _) =>
         {
+            if (_notificationService.IsStackExpanded) return;
             _dropletHideTimer.Stop();
-            DropletBannerBorder.Visibility = Visibility.Collapsed;
+            DropletSingleHost.Visibility = Visibility.Collapsed;
+            ApplyCurrentSurfaceTint();
             SyncWindowBounds();
+        };
+
+        _hudHideTimer.Interval = TimeSpan.FromMilliseconds(2600);
+        _hudHideTimer.Tick += (_, _) =>
+        {
+            _hudHideTimer.Stop();
+            ClearHudMode();
         };
 
         Loaded += OnLoaded;
@@ -93,16 +111,15 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
-        // NOTE: Do NOT apply DWMWA_SYSTEMBACKDROP_TYPE or DWMWA_WINDOW_CORNER_PREFERENCE to an
-        // AllowsTransparency=True layered WPF window — Windows 11 DWM fills the entire HWND
-        // rectangle with an opaque/gray acrylic backdrop behind the floating pill.
         Win32Native.RegisterPrivacyHotkey(_hwnd);
 
         var source = HwndSource.FromHwnd(_hwnd);
         source?.AddHook(WndProc);
 
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
+        ApplyCurrentSurfaceTint();
         SyncWindowBounds();
         InitializeControlTabBindings();
         InitializeChatsSeed();
@@ -110,21 +127,45 @@ public partial class MainWindow : Window
         RenderTodoList();
         RenderAlertsList();
         UpdateCaptionsButtonUi();
+        UpdateGlassFinishButtonsUi();
+        UpdateRoamCompanionUi();
         SelectTab("Media");
 
-        _lyricsService.LyricsUpdated += () => Dispatcher.BeginInvoke(() => UpdateMediaUi(_mediaService.Latest));
+        _lyricsService.LyricsUpdated += () => Dispatcher.BeginInvoke(() => UpdateMediaUi(_mediaController.Latest));
         _voiceService.HypothesisReceived += OnVoiceHypothesis;
         _voiceService.FinalTranscriptReceived += OnVoiceFinalTranscript;
         _voiceService.ListeningStateChanged += OnVoiceListeningStateChanged;
 
         InitializeGpuJango();
+        NotchShell.MouseWheel += (_, wheelArgs) =>
+        {
+            if (_state == NotchViewState.Expanded) return;
+            wheelArgs.Handled = true;
+            int delta = wheelArgs.Delta > 0 ? 4 : -4;
+            int next = Math.Clamp(_settingsStore.Current.Volume + delta, 0, 100);
+            _settingsStore.Current.Volume = next;
+            _settingsStore.Current.Muted = next == 0;
+            _settingsStore.Save();
+            Win32Native.SendVirtualKey(delta > 0 ? Win32Native.VkVolumeUp : Win32Native.VkVolumeDown);
+            InitializeControlTabBindings();
+            ShowVolumeHud(next, _settingsStore.Current.Muted);
+        };
         StartDropletIntroMorph();
-        UpdateCompactTelemetry();
+        UpdateCompactTelemetry(triggerPowerHudOnChange: false);
         RefreshOpenAppsAndActivity();
 
         _systemTick.Interval = TimeSpan.FromSeconds(1);
         _systemTick.Tick += OnSystemTick;
         _systemTick.Start();
+
+        bool isAutomation = Array.Exists(_startupArgs, a =>
+            string.Equals(a, "--design-qa", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase));
+
+        if (!isAutomation && _settingsStore.Current.CompanionRoaming)
+        {
+            LaunchOrRestoreRoamingCompanion();
+        }
 
         if (Array.Exists(_startupArgs, a => string.Equals(a, "--design-qa", StringComparison.OrdinalIgnoreCase)))
         {
@@ -138,12 +179,17 @@ public partial class MainWindow : Window
         {
             var hour = DateTime.Now.Hour;
             var greeting = hour < 12
-                ? "Good morning! Click the pill to open all 9 tabs."
+                ? "Good morning! Click the pill to expand or double-click my eyes to roam."
                 : hour < 18
-                    ? "Good afternoon! Jango is running on GPU transforms."
+                    ? "Good afternoon! Double-click my eyes anytime to pop out the 3D robot."
                     : "Good evening! Drop files on the pill to pin to Shelf.";
             ShowSpeechBubble(greeting, JangoMood.Happy, speak: false);
         }
+    }
+
+    private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        Dispatcher.BeginInvoke(ApplyCurrentSurfaceTint);
     }
 
     private void StartDropletIntroMorph()
@@ -151,9 +197,16 @@ public partial class MainWindow : Window
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         var dur = TimeSpan.FromMilliseconds(320);
 
-        NotchScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
-        NotchScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
-        NotchTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, dur) { EasingFunction = ease });
+        var sx = new DoubleAnimation(1.0, dur) { EasingFunction = ease };
+        var sy = new DoubleAnimation(1.0, dur) { EasingFunction = ease };
+        var ty = new DoubleAnimation(0.0, dur) { EasingFunction = ease };
+        Timeline.SetDesiredFrameRate(sx, 60);
+        Timeline.SetDesiredFrameRate(sy, 60);
+        Timeline.SetDesiredFrameRate(ty, 60);
+
+        NotchScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+        NotchScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+        NotchTranslate.BeginAnimation(TranslateTransform.YProperty, ty);
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(340) };
         timer.Tick += (_, _) =>
@@ -164,40 +217,79 @@ public partial class MainWindow : Window
         timer.Start();
     }
 
+    private double ComputeTargetPillHeight(NotchViewState targetState)
+    {
+        if (targetState == NotchViewState.Expanded) return ExpandedHeight;
+        if (_hudMode is ActiveHudMode.PowerCharging or ActiveHudMode.PowerBattery or ActiveHudMode.Usb)
+            return PowerHudHeight;
+
+        bool hasLyrics = PillLyricsRow.Visibility == Visibility.Visible;
+        if (targetState == NotchViewState.Peek)
+            return hasLyrics ? PeekLyricsHeight : PeekBaseHeight;
+        return hasLyrics ? CollapsedLyricsHeight : CollapsedBaseHeight;
+    }
+
     public void TransitionTo(NotchViewState next)
     {
-        if (_state == next) return;
+        if (_state == next && next != NotchViewState.Collapsed) return;
         _state = next;
 
         if (next == NotchViewState.Hidden)
         {
             Visibility = Visibility.Hidden;
+            _companionWindow?.PauseForLockOrFullscreen(true);
             return;
         }
 
         Visibility = Visibility.Visible;
-        var (w, h) = next switch
+        _companionWindow?.PauseForLockOrFullscreen(false);
+
+        if (next == NotchViewState.Expanded)
         {
-            NotchViewState.Peek => (PeekWidth, PeekHeight),
-            NotchViewState.Expanded => (ExpandedWidth, ExpandedHeight),
-            _ => (CollapsedWidth, CollapsedHeight),
+            ClearHudMode();
+            PillLyricsRow.Visibility = Visibility.Collapsed;
+            DropletSingleHost.Visibility = Visibility.Collapsed;
+            DropletStackBorder.Visibility = Visibility.Collapsed;
+            _notificationService.IsStackExpanded = false;
+        }
+
+        var w = next switch
+        {
+            NotchViewState.Peek => PeekWidth,
+            NotchViewState.Expanded => ExpandedWidth,
+            _ => CollapsedWidth,
         };
+        var h = ComputeTargetPillHeight(next);
 
         ExpandedPanel.Visibility = next == NotchViewState.Expanded ? Visibility.Visible : Visibility.Collapsed;
         CollapseBtn.Visibility = next == NotchViewState.Expanded ? Visibility.Visible : Visibility.Collapsed;
+        RoamQuickBtn.Visibility = next == NotchViewState.Expanded ? Visibility.Visible : Visibility.Collapsed;
 
         SyncWindowBounds();
-
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var dur = TimeSpan.FromMilliseconds(220);
-
-        NotchShell.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(w, dur) { EasingFunction = ease });
-        NotchShell.BeginAnimation(FrameworkElement.HeightProperty, new DoubleAnimation(h, dur) { EasingFunction = ease });
+        AnimateNotchSize(w, h);
 
         if (next == NotchViewState.Expanded)
         {
             RefreshOpenAppsAndActivity();
         }
+        else
+        {
+            UpdateMediaUi(_mediaController.Latest);
+        }
+    }
+
+    private void AnimateNotchSize(double width, double height)
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(220);
+
+        var animW = new DoubleAnimation(width, dur) { EasingFunction = ease };
+        var animH = new DoubleAnimation(height, dur) { EasingFunction = ease };
+        Timeline.SetDesiredFrameRate(animW, 60);
+        Timeline.SetDesiredFrameRate(animH, 60);
+
+        NotchShell.BeginAnimation(FrameworkElement.WidthProperty, animW);
+        NotchShell.BeginAnimation(FrameworkElement.HeightProperty, animH);
     }
 
     private void SyncWindowBounds()
@@ -208,20 +300,20 @@ public partial class MainWindow : Window
             NotchViewState.Peek => PeekWidth + 56,
             _ => CollapsedWidth + 56,
         };
-        double baseH = _state switch
-        {
-            NotchViewState.Expanded => ExpandedHeight + 52,
-            NotchViewState.Peek => PeekHeight + 52,
-            _ => CollapsedHeight + 52,
-        };
+        double baseH = ComputeTargetPillHeight(_state) + 46;
 
         if (SpeechBubbleBorder.Visibility == Visibility.Visible)
         {
             baseH += 76;
         }
-        if (DropletBannerBorder.Visibility == Visibility.Visible)
+        if (DropletSingleHost.Visibility == Visibility.Visible)
         {
-            baseH += 136;
+            baseH += DropletReminderActions.Visibility == Visibility.Visible ? 156 : 126;
+        }
+        if (DropletStackBorder.Visibility == Visibility.Visible)
+        {
+            int count = Math.Max(1, Math.Min(4, _notificationService.TotalCount));
+            baseH += 92 + (count * 84);
         }
 
         Width = baseW;
@@ -236,23 +328,298 @@ public partial class MainWindow : Window
         Top = area.Top + 4;
     }
 
-    private void UpdateCompactTelemetry()
+    // ========================================================================
+    // SURFACE FINISH & EVENT-TINTED HUD ENGINE
+    // ========================================================================
+    private void ApplyCurrentSurfaceTint()
+    {
+        var tint = _hudMode switch
+        {
+            ActiveHudMode.PowerCharging => NotchSurfaceTint.ChargingEmerald,
+            ActiveHudMode.PowerBattery => NotchSurfaceTint.OnBatteryWarm,
+            ActiveHudMode.Volume => NotchSurfaceTint.VolumeWarm,
+            ActiveHudMode.Wifi => NotchSurfaceTint.WifiCool,
+            ActiveHudMode.Usb => NotchSurfaceTint.UsbBlue,
+            _ => DropletSingleHost.Visibility == Visibility.Visible && _activeDropletAlert is not null
+                ? _activeDropletAlert.AppKind switch
+                {
+                    AlertAppKind.WhatsApp => NotchSurfaceTint.WhatsAppEmerald,
+                    AlertAppKind.Reminder => NotchSurfaceTint.ReminderAmber,
+                    _ => _mediaController.IsPlaying ? NotchSurfaceTint.MediaWarm : NotchSurfaceTint.Default,
+                }
+                : _mediaController.IsPlaying
+                    ? NotchSurfaceTint.MediaWarm
+                    : NotchSurfaceTint.Default,
+        };
+
+        BlurHelper.ApplyPillSurface(NotchShell, _settingsStore.Current.GlassFinish, tint);
+        if (_activeDropletAlert is not null)
+        {
+            BlurHelper.ApplyDropletSurface(DropletBannerBorder, _settingsStore.Current.GlassFinish, _activeDropletAlert.AppKind);
+        }
+        BlurHelper.ApplyStackContainerSurface(DropletStackBorder, _settingsStore.Current.GlassFinish);
+    }
+
+    public void ShowVolumeHud(int level, bool muted)
+    {
+        if (_state == NotchViewState.Expanded) return;
+
+        _hudMode = ActiveHudMode.Volume;
+        PillNormalGrid.Visibility = Visibility.Visible;
+        PillLeftCluster.Visibility = Visibility.Collapsed;
+        PillRightCluster.Visibility = Visibility.Collapsed;
+        HudWifiGrid.Visibility = Visibility.Collapsed;
+        HudPowerGrid.Visibility = Visibility.Collapsed;
+        HudUsbGrid.Visibility = Visibility.Collapsed;
+
+        HudVolumeIcon.Text = muted || level <= 0 ? "🔇" : "🔊";
+        HudVolumeText.Text = muted ? "0" : level.ToString();
+        HudVolumeFill.Width = Math.Clamp((muted ? 0 : level) / 100.0 * 68.0, 2, 68);
+        HudVolumeGrid.Visibility = Visibility.Visible;
+
+        ApplyCurrentSurfaceTint();
+        AnimateNotchSize(_state == NotchViewState.Peek ? PeekWidth : CollapsedWidth, ComputeTargetPillHeight(_state));
+        SyncWindowBounds();
+
+        _hudHideTimer.Interval = TimeSpan.FromMilliseconds(2200);
+        _hudHideTimer.Stop();
+        _hudHideTimer.Start();
+    }
+
+    public void ShowWifiHud(string networkName)
+    {
+        if (_state == NotchViewState.Expanded) return;
+
+        _hudMode = ActiveHudMode.Wifi;
+        PillNormalGrid.Visibility = Visibility.Visible;
+        PillLeftCluster.Visibility = Visibility.Collapsed;
+        PillRightCluster.Visibility = Visibility.Collapsed;
+        HudVolumeGrid.Visibility = Visibility.Collapsed;
+        HudPowerGrid.Visibility = Visibility.Collapsed;
+        HudUsbGrid.Visibility = Visibility.Collapsed;
+
+        HudWifiNameText.Text = string.IsNullOrWhiteSpace(networkName) ? "Home Wi-Fi" : networkName;
+        HudWifiGrid.Visibility = Visibility.Visible;
+
+        ApplyCurrentSurfaceTint();
+        AnimateNotchSize(_state == NotchViewState.Peek ? PeekWidth : CollapsedWidth, ComputeTargetPillHeight(_state));
+        SyncWindowBounds();
+
+        _hudHideTimer.Interval = TimeSpan.FromMilliseconds(2600);
+        _hudHideTimer.Stop();
+        _hudHideTimer.Start();
+    }
+
+    public void ShowPowerHud(bool charging, int percent)
+    {
+        if (_state == NotchViewState.Expanded) return;
+
+        _hudMode = charging ? ActiveHudMode.PowerCharging : ActiveHudMode.PowerBattery;
+        PillNormalGrid.Visibility = Visibility.Collapsed;
+        PillLyricsRow.Visibility = Visibility.Collapsed;
+        HudVolumeGrid.Visibility = Visibility.Collapsed;
+        HudWifiGrid.Visibility = Visibility.Collapsed;
+        HudUsbGrid.Visibility = Visibility.Collapsed;
+
+        HudPowerGlowRing1.Visibility = charging ? Visibility.Visible : Visibility.Collapsed;
+        HudPowerGlowRing2.Visibility = charging ? Visibility.Visible : Visibility.Collapsed;
+        HudPowerBolt.Visibility = charging ? Visibility.Visible : Visibility.Collapsed;
+
+        var emerald = (Brush)Application.Current.Resources["AccentEmeraldBrush"];
+        var white = (Brush)Application.Current.Resources["PrimaryInkBrush"];
+
+        HudPowerBatteryFill.Background = charging ? emerald : white;
+        HudPowerBatteryFill.Width = Math.Clamp(percent / 100.0 * 20.0, 3, 20);
+        HudPowerTitleText.Text = charging ? "Charging" : "On battery";
+        HudPowerSubtitleText.Text = charging ? "Power adapter connected" : "Running on battery power";
+        HudPowerPercentText.Text = $"{percent}%";
+        HudPowerPercentText.Foreground = charging ? emerald : white;
+
+        HudPowerGrid.Visibility = Visibility.Visible;
+        ApplyCurrentSurfaceTint();
+        AnimateNotchSize(CollapsedWidth, PowerHudHeight);
+        SyncWindowBounds();
+
+        _hudHideTimer.Interval = TimeSpan.FromMilliseconds(3200);
+        _hudHideTimer.Stop();
+        _hudHideTimer.Start();
+    }
+
+    public void ShowUsbHud(string deviceName)
+    {
+        if (_state == NotchViewState.Expanded) return;
+
+        _hudMode = ActiveHudMode.Usb;
+        PillNormalGrid.Visibility = Visibility.Collapsed;
+        PillLyricsRow.Visibility = Visibility.Collapsed;
+        HudVolumeGrid.Visibility = Visibility.Collapsed;
+        HudWifiGrid.Visibility = Visibility.Collapsed;
+        HudPowerGrid.Visibility = Visibility.Collapsed;
+
+        HudUsbTitleText.Text = "Connected";
+        HudUsbDeviceText.Text = string.IsNullOrWhiteSpace(deviceName) ? "USB-C Drive" : deviceName;
+        HudUsbGrid.Visibility = Visibility.Visible;
+
+        ApplyCurrentSurfaceTint();
+        AnimateNotchSize(CollapsedWidth, PowerHudHeight);
+        SyncWindowBounds();
+
+        _hudHideTimer.Interval = TimeSpan.FromMilliseconds(3000);
+        _hudHideTimer.Stop();
+        _hudHideTimer.Start();
+    }
+
+    private void ClearHudMode()
+    {
+        if (_hudMode == ActiveHudMode.None) return;
+        _hudMode = ActiveHudMode.None;
+        HudVolumeGrid.Visibility = Visibility.Collapsed;
+        HudWifiGrid.Visibility = Visibility.Collapsed;
+        HudPowerGrid.Visibility = Visibility.Collapsed;
+        HudUsbGrid.Visibility = Visibility.Collapsed;
+
+        PillNormalGrid.Visibility = Visibility.Visible;
+        PillLeftCluster.Visibility = Visibility.Visible;
+        PillRightCluster.Visibility = Visibility.Visible;
+
+        UpdateMediaUi(_mediaController.Latest);
+        ApplyCurrentSurfaceTint();
+        if (_state != NotchViewState.Expanded)
+        {
+            AnimateNotchSize(_state == NotchViewState.Peek ? PeekWidth : CollapsedWidth, ComputeTargetPillHeight(_state));
+            SyncWindowBounds();
+        }
+    }
+
+    // ========================================================================
+    // FLOATING / ROAMING 3D ROBOT COMPANION LIFECYCLE
+    // ========================================================================
+    public void ToggleCompanionRoaming()
+    {
+        if (_companionWindow is not null && _companionWindow.IsRoamingActive)
+        {
+            DockRoamingCompanion();
+        }
+        else
+        {
+            LaunchOrRestoreRoamingCompanion();
+        }
+    }
+
+    private void LaunchOrRestoreRoamingCompanion()
+    {
+        if (_companionWindow is null)
+        {
+            _companionWindow = new CompanionWindow();
+            _companionWindow.DockRequested += () => Dispatcher.BeginInvoke(DockRoamingCompanion);
+            _companionWindow.PositionChanged += (x, y) =>
+            {
+                _settingsStore.Current.CompanionLeft = x;
+                _settingsStore.Current.CompanionTop = y;
+                _settingsStore.Save();
+            };
+            _companionWindow.Poked += () =>
+            {
+                Dispatcher.BeginInvoke(() => SetJangoMood(JangoMood.Happy));
+            };
+        }
+
+        _settingsStore.Current.CompanionRoaming = true;
+        _settingsStore.Save();
+
+        double startLeft = Left + (Width / 2.0) - 48;
+        double startTop = Top + 8;
+        _companionWindow.SetMood(_jangoMood);
+        _companionWindow.SetMusicDancing(_mediaController.IsPlaying);
+        _companionWindow.RoamFromNotch(
+            startLeft,
+            startTop,
+            _settingsStore.Current.CompanionLeft,
+            _settingsStore.Current.CompanionTop);
+
+        UpdateRoamCompanionUi();
+    }
+
+    private void DockRoamingCompanion()
+    {
+        _settingsStore.Current.CompanionRoaming = false;
+        _settingsStore.Save();
+
+        if (_companionWindow is null)
+        {
+            UpdateRoamCompanionUi();
+            return;
+        }
+
+        double centerX = Left + (Width / 2.0);
+        double topY = Top + 6;
+        _companionWindow.GlideBackAndDock(centerX, topY, () =>
+        {
+            UpdateRoamCompanionUi();
+            ShowSpeechBubble("Docked back in your Notch!", JangoMood.Happy, speak: false);
+        });
+    }
+
+    private void UpdateRoamCompanionUi()
+    {
+        bool roaming = _settingsStore.Current.CompanionRoaming;
+        if (RoamCompanionBtn is not null)
+        {
+            RoamCompanionBtn.Content = roaming ? "🧲 Dock to Notch" : "🤖 Roam 3D Robot";
+            RoamCompanionBtn.Style = (Style)Application.Current.Resources[roaming ? "EmeraldButtonStyle" : "AccentButtonStyle"];
+        }
+        if (RoamQuickBtn is not null)
+        {
+            RoamQuickBtn.Content = roaming ? "🧲 Dock" : "🤖 Roam";
+            RoamQuickBtn.Style = (Style)Application.Current.Resources[roaming ? "EmeraldButtonStyle" : "GlassButtonStyle"];
+        }
+        if (RoamStatusText is not null)
+        {
+            RoamStatusText.Text = roaming ? "Roaming desktop" : "Docked";
+            RoamStatusText.Foreground = (Brush)Application.Current.Resources[roaming ? "AccentEmeraldBrush" : "MutedInkBrush"];
+        }
+    }
+
+    private void RoamCompanion_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ToggleCompanionRoaming();
+    }
+
+    // ========================================================================
+    // TELEMETRY, SPEECH BUBBLE & DROPLET / UNFOLDING STACK NOTIFICATIONS
+    // ========================================================================
+    private void UpdateCompactTelemetry(bool triggerPowerHudOnChange = true)
     {
         ClockText.Text = DateTime.Now.ToString("HH:mm");
         var (pct, charging, _) = _batteryService.Read();
-        BatteryText.Text = charging ? $"⚡{pct}%" : $"{pct}%";
+
+        BatteryText.Text = $"{pct}%";
         var batBrush = pct <= 20 && !charging
             ? (Brush)Application.Current.Resources["AccentRoseBrush"]
             : charging
                 ? (Brush)Application.Current.Resources["AccentEmeraldBrush"]
-                : (Brush)Application.Current.Resources["SecondaryInkBrush"];
-        BatteryText.Foreground = batBrush;
+                : (Brush)Application.Current.Resources["PrimaryInkBrush"];
+
+        BatteryText.Foreground = charging
+            ? (Brush)Application.Current.Resources["AccentEmeraldBrush"]
+            : (Brush)Application.Current.Resources["SecondaryInkBrush"];
+
+        BatteryFillBar.Background = batBrush;
+        BatteryFillBar.Width = Math.Clamp(pct / 100.0 * 18.0, 2.5, 18.0);
+        BatteryBoltIcon.Visibility = charging ? Visibility.Visible : Visibility.Collapsed;
 
         if (ControlBatteryText is not null)
         {
             ControlBatteryText.Text = charging ? $"⚡ {pct}% AC" : $"🔋 {pct}% Bat";
             ControlBatteryText.Foreground = batBrush;
         }
+
+        if (triggerPowerHudOnChange && _lastChargingState.HasValue && _lastChargingState.Value != charging)
+        {
+            ShowPowerHud(charging, pct);
+        }
+        _lastChargingState = charging;
     }
 
     private void ShowSpeechBubble(string message, JangoMood? mood = null, bool speak = true, bool userInitiated = false)
@@ -264,30 +631,229 @@ public partial class MainWindow : Window
         _bubbleHideTimer.Stop();
         _bubbleHideTimer.Start();
 
-        bool allowWhileMusic = userInitiated || !(_mediaService.IsPlaying && _settingsStore.Current.QuietVoiceDuringMusic);
+        if (_companionWindow is not null && _companionWindow.IsRoamingActive)
+        {
+            _companionWindow.ShowBubble(message.Length > 48 ? message[..45] + "..." : message);
+        }
+
+        bool allowWhileMusic = userInitiated || !(_mediaController.IsPlaying && _settingsStore.Current.QuietVoiceDuringMusic);
         if (speak && _settingsStore.Current.TtsVoiceEnabled && !_isSystemLocked && allowWhileMusic)
         {
             SpeakTextAsync(message);
         }
     }
 
-    private void PushDropletAlert(string title, string body, string source, string? todoId = null)
+    private void PushDropletAlert(string title, string body, string source, string? todoId = null, AlertAppKind? kindOverride = null)
     {
-        var entry = _notificationService.Enqueue(title, body, source, todoId);
+        var entry = _notificationService.Enqueue(title, body, source, todoId, kindOverride);
+        ShowSingleDropletCard(entry);
+        RenderAlertsList();
+    }
+
+    private void ShowSingleDropletCard(AlertEntry entry)
+    {
         _activeDropletAlert = entry;
-        DropletSourceText.Text = $"{entry.Source} · {entry.Timestamp}";
+        _notificationService.IsStackExpanded = false;
+        DropletStackBorder.Visibility = Visibility.Collapsed;
+
+        DropletIconText.Text = NotificationService.GetIconGlyph(entry.AppKind);
+        DropletSourceText.Text = entry.Source.ToUpperInvariant();
+        DropletTimeText.Text = entry.RelativeTimeLabel;
         DropletTitleText.Text = entry.Title;
         DropletBodyText.Text = entry.Body;
-        DropletBannerBorder.Visibility = Visibility.Visible;
-        SyncWindowBounds();
+
+        bool isReminder = entry.AppKind == AlertAppKind.Reminder || !string.IsNullOrEmpty(entry.TodoId);
+        DropletReminderActions.Visibility = isReminder ? Visibility.Visible : Visibility.Collapsed;
+
+        int total = _notificationService.TotalCount;
+        bool showStackBadge = total > 1 && !isReminder;
+        DropletViewAllBtn.Content = $"View all · {total}";
+        DropletViewAllBtn.Visibility = showStackBadge ? Visibility.Visible : Visibility.Collapsed;
+        DropletStackPeek.Visibility = showStackBadge ? Visibility.Visible : Visibility.Collapsed;
+
+        BlurHelper.ApplyDropletSurface(DropletBannerBorder, _settingsStore.Current.GlassFinish, entry.AppKind);
+        ApplyCurrentSurfaceTint();
+
+        if (_state != NotchViewState.Expanded)
+        {
+            DropletSingleHost.Visibility = Visibility.Visible;
+            var slideIn = new DoubleAnimation(-14, 0, TimeSpan.FromMilliseconds(260))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            };
+            Timeline.SetDesiredFrameRate(slideIn, 60);
+            DropletSlideTransform.BeginAnimation(TranslateTransform.YProperty, slideIn);
+
+            SyncWindowBounds();
+            _dropletHideTimer.Stop();
+            if (!isReminder) _dropletHideTimer.Start();
+        }
+    }
+
+    private void UnfoldNotificationStack()
+    {
+        if (_notificationService.TotalCount == 0) return;
+
         _dropletHideTimer.Stop();
-        _dropletHideTimer.Start();
+        _notificationService.IsStackExpanded = true;
+        DropletSingleHost.Visibility = Visibility.Collapsed;
+
+        StackCountText.Text = $"{_notificationService.TotalCount} notification{(_notificationService.TotalCount == 1 ? "" : "s")}";
+        BlurHelper.ApplyStackContainerSurface(DropletStackBorder, _settingsStore.Current.GlassFinish);
+        RenderNotificationStackItems();
+
+        DropletStackBorder.Visibility = Visibility.Visible;
+        SyncWindowBounds();
+
+        // Smooth 60fps spring unfold matching 1e3-viewall-unfold.png -> 1e4-viewall.png
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(260);
+        var sy = new DoubleAnimation(0.84, 1.0, dur) { EasingFunction = ease };
+        var ty = new DoubleAnimation(-12, 0, dur) { EasingFunction = ease };
+        var op = new DoubleAnimation(0.3, 1.0, dur) { EasingFunction = ease };
+        Timeline.SetDesiredFrameRate(sy, 60);
+        Timeline.SetDesiredFrameRate(ty, 60);
+        Timeline.SetDesiredFrameRate(op, 60);
+
+        StackUnfoldScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+        StackUnfoldTranslate.BeginAnimation(TranslateTransform.YProperty, ty);
+        DropletStackBorder.BeginAnimation(OpacityProperty, op);
+    }
+
+    private void RenderNotificationStackItems()
+    {
+        StackItemsPanel.Children.Clear();
+        int idx = 0;
+        foreach (var alert in _notificationService.History.ToList())
+        {
+            var subCard = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(15),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 8),
+                RenderTransform = new TranslateTransform(0, 0),
+            };
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var iconBox = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 1, 11, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                Child = new TextBlock
+                {
+                    Text = NotificationService.GetIconGlyph(alert.AppKind),
+                    FontSize = 15,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
+            Grid.SetColumn(iconBox, 0);
+            grid.Children.Add(iconBox);
+
+            var contentStack = new StackPanel();
+            var topDock = new DockPanel();
+            var timeTxt = new TextBlock
+            {
+                Text = alert.RelativeTimeLabel,
+                Foreground = new SolidColorBrush(Color.FromArgb(148, 203, 213, 225)),
+                FontSize = 10.5,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            DockPanel.SetDock(timeTxt, Dock.Right);
+            topDock.Children.Add(timeTxt);
+
+            topDock.Children.Add(new TextBlock
+            {
+                Text = alert.Source.ToUpperInvariant(),
+                Foreground = new SolidColorBrush(Color.FromArgb(190, 226, 232, 240)),
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            contentStack.Children.Add(topDock);
+
+            contentStack.Children.Add(new TextBlock
+            {
+                Text = alert.Title,
+                Foreground = (Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 1, 0, 1),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+
+            contentStack.Children.Add(new TextBlock
+            {
+                Text = alert.Body,
+                Foreground = new SolidColorBrush(Color.FromArgb(212, 226, 232, 240)),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+            Grid.SetColumn(contentStack, 1);
+            grid.Children.Add(contentStack);
+            subCard.Child = grid;
+
+            // Staggered slide-in animation per stacked card
+            var slide = new DoubleAnimation(-14 - idx * 8, 0, TimeSpan.FromMilliseconds(220 + idx * 45))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            };
+            Timeline.SetDesiredFrameRate(slide, 60);
+            ((TranslateTransform)subCard.RenderTransform).BeginAnimation(TranslateTransform.YProperty, slide);
+
+            StackItemsPanel.Children.Add(subCard);
+            idx++;
+        }
+    }
+
+    private void DropletViewAll_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        UnfoldNotificationStack();
+    }
+
+    private void DropletShowLess_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _notificationService.IsStackExpanded = false;
+        DropletStackBorder.Visibility = Visibility.Collapsed;
+        if (_notificationService.Latest is { } latest)
+        {
+            ShowSingleDropletCard(latest);
+        }
+        else
+        {
+            SyncWindowBounds();
+        }
+    }
+
+    private void DropletStackClear_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _notificationService.ClearAll();
+        DropletStackBorder.Visibility = Visibility.Collapsed;
+        DropletSingleHost.Visibility = Visibility.Collapsed;
+        ApplyCurrentSurfaceTint();
+        SyncWindowBounds();
         RenderAlertsList();
     }
 
     private void NotchShell_MouseEnter(object sender, MouseEventArgs e)
     {
-        if (_state == NotchViewState.Collapsed)
+        if (_state == NotchViewState.Collapsed && _hudMode == ActiveHudMode.None)
         {
             TransitionTo(NotchViewState.Peek);
         }
@@ -327,7 +893,8 @@ public partial class MainWindow : Window
     {
         e.Handled = true;
         _dropletHideTimer.Stop();
-        DropletBannerBorder.Visibility = Visibility.Collapsed;
+        DropletSingleHost.Visibility = Visibility.Collapsed;
+        ApplyCurrentSurfaceTint();
         SyncWindowBounds();
     }
 
@@ -347,9 +914,11 @@ public partial class MainWindow : Window
                     RenderTodoList();
                 }
             }
+            _notificationService.Dismiss(_activeDropletAlert.Id);
         }
         _dropletHideTimer.Stop();
-        DropletBannerBorder.Visibility = Visibility.Collapsed;
+        DropletSingleHost.Visibility = Visibility.Collapsed;
+        ApplyCurrentSurfaceTint();
         SyncWindowBounds();
         RenderAlertsList();
     }
@@ -370,7 +939,8 @@ public partial class MainWindow : Window
             }
         }
         _dropletHideTimer.Stop();
-        DropletBannerBorder.Visibility = Visibility.Collapsed;
+        DropletSingleHost.Visibility = Visibility.Collapsed;
+        ApplyCurrentSurfaceTint();
         SyncWindowBounds();
         ShowSpeechBubble("Snoozed reminder for 10 minutes.", JangoMood.Neutral, speak: false);
     }
@@ -380,7 +950,8 @@ public partial class MainWindow : Window
         if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText))
         {
             e.Effects = DragDropEffects.Copy;
-            PrimaryStatusText.Text = "Drop to pin onto Shelf";
+            PrimaryStatusText.Text = "Drop to pin";
+            PrimaryStatusText.Visibility = Visibility.Visible;
         }
         else
         {
@@ -392,6 +963,7 @@ public partial class MainWindow : Window
     private void NotchShell_Drop(object sender, DragEventArgs e)
     {
         e.Handled = true;
+        PrimaryStatusText.Visibility = Visibility.Collapsed;
         int added = 0;
 
         if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files)
@@ -438,7 +1010,7 @@ public partial class MainWindow : Window
         if (_isSystemLocked) return;
         _tickCount++;
 
-        UpdateCompactTelemetry();
+        UpdateCompactTelemetry(triggerPowerHudOnChange: true);
 
         // Fullscreen detection
         bool fs = Win32Native.IsForegroundWindowFullscreen(_hwnd);
@@ -469,16 +1041,18 @@ public partial class MainWindow : Window
             else
             {
                 var label = _pendingPowerAction == "restart" ? "Restarting" : "Shutting down";
-                PowerCountdownText.Text = $"{label} in {_powerCountdownSec}s — click Cancel Now to stop";
-                PrimaryStatusText.Text = $"{label} in {_powerCountdownSec}s";
+                PowerCountdownText.Text = $"{label} in {_powerCountdownSec}s — click Cancel to stop";
+                PrimaryStatusText.Text = $"{label} {_powerCountdownSec}s";
+                PrimaryStatusText.Visibility = Visibility.Visible;
             }
         }
 
-        // Poll real Windows SMTC media every 1 second while playing (2s when idle) for smooth karaoke & timestamps
-        if (_mediaService.IsPlaying || _tickCount % 2 == 0)
+        // Poll live Windows SMTC media every 1 second while playing (2s when idle)
+        if (_mediaController.IsPlaying || _tickCount % 2 == 0)
         {
-            var media = await _mediaService.PollAsync();
+            var media = await _mediaController.PollAsync();
             UpdateMediaUi(media);
+            _companionWindow?.SetMusicDancing(media.IsPlaying);
         }
 
         // Refresh open Windows apps & coding activity every 3 seconds when expanded
@@ -496,7 +1070,7 @@ public partial class MainWindow : Window
             {
                 todo.Reminded = true;
                 todoUpdated = true;
-                PushDropletAlert($"Reminder Due · {todo.Title}", $"Scheduled for {todo.DueLabel}", "To-do", todo.Id);
+                PushDropletAlert(todo.Title, $"Due {now:HH:mm} · from your to-do list", "REMINDER", todo.Id, AlertAppKind.Reminder);
                 ShowSpeechBubble($"Reminder: {todo.Title}", JangoMood.Surprised, speak: true);
             }
         }
@@ -508,13 +1082,13 @@ public partial class MainWindow : Window
 
         // Sleepy mood after 75s idle
         int idle = Win32Native.GetUserIdleSeconds();
-        if (idle >= 75 && !_mediaService.IsPlaying && _jangoMood != JangoMood.Sleepy)
+        if (idle >= 75 && !_mediaController.IsPlaying && _jangoMood != JangoMood.Sleepy)
         {
             SetJangoMood(JangoMood.Sleepy);
         }
         else if (idle < 5 && _jangoMood == JangoMood.Sleepy)
         {
-            SetJangoMood(JangoMood.Neutral);
+            SetJangoMood(JangoMood.Happy);
         }
 
         TickHealthyBreakAndStandby();
@@ -527,6 +1101,7 @@ public partial class MainWindow : Window
             _isSystemLocked = true;
             _pendingPowerAction = null;
             PowerCountdownBanner.Visibility = Visibility.Collapsed;
+            _companionWindow?.PauseForLockOrFullscreen(true);
             _gestureService.PauseForLock();
             _clapService.PauseForLock();
             _voiceService.StopForLock();
@@ -535,6 +1110,7 @@ public partial class MainWindow : Window
         else if (e.Reason == SessionSwitchReason.SessionUnlock)
         {
             _isSystemLocked = false;
+            _companionWindow?.PauseForLockOrFullscreen(false);
             if (_settingsStore.Current.HandGesturesEnabled) _gestureService.ResumeAfterUnlock();
             if (_settingsStore.Current.ClapControlsEnabled) _clapService.ResumeAfterUnlock();
             ShowSpeechBubble("Welcome back!", JangoMood.Happy, speak: false);
@@ -557,11 +1133,18 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         Win32Native.UnregisterPrivacyHotkey(_hwnd);
         _systemTick.Stop();
         _bubbleHideTimer.Stop();
         _dropletHideTimer.Stop();
+        _hudHideTimer.Stop();
         StopPrivacyAndBreakForLock();
+        if (_companionWindow is not null)
+        {
+            try { _companionWindow.Close(); } catch { }
+            _companionWindow = null;
+        }
         _gestureService.Dispose();
         _clapService.Dispose();
         _voiceService.Dispose();
