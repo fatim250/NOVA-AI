@@ -245,13 +245,19 @@ export default function App() {
     settings.standbyIdleSeconds,
   ]);
 
-  // Global keyboard shortcut: Ctrl+Alt+P for Privacy Standby
+  // Global keyboard shortcuts: Ctrl+Alt+P (Privacy Standby) & Ctrl+Alt+T (Talk with the Notch)
+  const toggleVoiceLiveRef = useRef<() => void>(() => {});
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
         if (!desktopLocked && !fullscreenAppActive) {
           setPrivacyOpen((v) => !v);
+        }
+      } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        if (!desktopLocked) {
+          toggleVoiceLiveRef.current();
         }
       }
     };
@@ -396,11 +402,13 @@ export default function App() {
     setDesktopLocked(true);
   }, []);
 
-  // Clap sequence handler (2 claps = lock or cancel countdown, 3 claps = restart countdown)
+  // Clap sequence handler (2 claps = lock/cancel, 3 claps = restart, 4 claps = start/stop Gemini Live)
   const handleClapAction = useCallback(
-    (action: "lock_or_cancel" | "restart_countdown") => {
-      if (desktopLocked) return;
-      if (action === "lock_or_cancel") {
+    (action: "lock_or_cancel" | "restart_countdown" | "toggle_talk") => {
+      if (desktopLocked || voiceStatus === "speaking") return;
+      if (action === "toggle_talk") {
+        toggleVoiceLiveRef.current();
+      } else if (action === "lock_or_cancel") {
         if (powerCountdown) {
           setPowerCountdown(null);
           sayAsJango("Double clap detected — power countdown cancelled.", "happy");
@@ -413,10 +421,10 @@ export default function App() {
         sayAsJango("Triple clap detected — restart countdown started (10s).", "surprised");
       }
     },
-    [desktopLocked, powerCountdown, sayAsJango, handleLockPc]
+    [desktopLocked, voiceStatus, powerCountdown, sayAsJango, handleLockPc]
   );
 
-  // Sync optional local Web Audio clap monitor cleanly
+  // Sync optional local Web Audio clap monitor cleanly (suppressed while talking or playing)
   useEffect(() => {
     if (!settings.clapControlsEnabled || desktopLocked || isPlaying || voiceStatus !== "disconnected") {
       clapMonitorRef.current?.stop();
@@ -432,7 +440,13 @@ export default function App() {
         isSuppressed: () => desktopLocked || isPlaying || voiceStatus !== "disconnected",
         onLevel: (lvl) => setClapLevel(lvl),
         onAction: (action) =>
-          handleClapAction(action === "double_clap" ? "lock_or_cancel" : "restart_countdown"),
+          handleClapAction(
+            action === "double_clap"
+              ? "lock_or_cancel"
+              : action === "triple_clap"
+              ? "restart_countdown"
+              : "toggle_talk"
+          ),
       })
       .then((ok) => {
         if (active) setClapListening(ok);
@@ -543,7 +557,7 @@ export default function App() {
     [sayAsJango]
   );
 
-  // Voice Live Session toggle (Gemini 3.8 Live)
+  // Voice Live Session toggle (Talk with the Notch · Gemini 3.8 Live)
   const handleToggleVoiceLive = useCallback(() => {
     if (voiceStatus !== "disconnected") {
       liveSessionRef.current?.stop();
@@ -560,9 +574,11 @@ export default function App() {
         if (st === "speaking") setJangoMood("happy");
       },
       onInputTranscript: (delta) => {
+        setLiveAssistantCaption("");
         setLiveUserCaption((prev) => mergeTranscriptSegment(prev, delta));
       },
       onOutputTranscript: (delta) => {
+        setLiveUserCaption("");
         setLiveAssistantCaption((prev) => mergeTranscriptSegment(prev, delta));
       },
       onTurnComplete: () => {
@@ -572,11 +588,100 @@ export default function App() {
             ...prev.recentConversations.slice(-8),
             {
               role: "assistant",
-              text: "Completed live voice turn.",
+              text: "Completed Gemini Live voice turn.",
               timestamp: nowClock(),
             },
           ],
         }));
+      },
+      onToolCall: (call) => {
+        const args = call.args ?? {};
+        switch (call.name) {
+          case "set_volume": {
+            const mute = typeof args.mute === "boolean" ? args.mute : undefined;
+            const lvl = typeof args.level === "number" ? Math.max(0, Math.min(100, Math.round(args.level))) : undefined;
+            setSettings((s) => ({
+              ...s,
+              ...(lvl !== undefined ? { volume: lvl, muted: lvl === 0 } : {}),
+              ...(mute !== undefined ? { muted: mute } : {}),
+            }));
+            return mute ? "Volume muted." : `Volume set to ${lvl ?? settings.volume}%.`;
+          }
+          case "set_brightness": {
+            const lvl = typeof args.level === "number" ? Math.max(10, Math.min(100, Math.round(args.level))) : 80;
+            setSettings((s) => ({ ...s, brightness: lvl }));
+            return `Screen brightness set to ${lvl}%.`;
+          }
+          case "control_media": {
+            const act = String(args.action ?? "play_pause").toLowerCase();
+            if (act.includes("next")) {
+              setCurrentTrackIndex((i) => (i + 1) % tracks.length);
+              setProgressSec(0);
+            } else if (act.includes("prev")) {
+              setCurrentTrackIndex((i) => (i - 1 + tracks.length) % tracks.length);
+              setProgressSec(0);
+            } else {
+              setIsPlaying((p) => !p);
+            }
+            return `Executed media action: ${act}.`;
+          }
+          case "add_todo": {
+            const title = String(args.title ?? "New reminder");
+            handleAddTodo(title);
+            return `Added reminder: ${title}.`;
+          }
+          case "open_app": {
+            const target = String(args.name ?? "").toLowerCase();
+            const match = apps.find((a) => a.name.toLowerCase().includes(target));
+            if (match) handleFocusApp(match.id);
+            return `Focused ${match ? match.name : args.name}.`;
+          }
+          case "switch_tab": {
+            const tab = String(args.tab ?? "media").toLowerCase() as NotchTabId;
+            setNotchState("expanded");
+            setActiveTab(tab);
+            return `Opened ${tab} tab.`;
+          }
+          case "control_power": {
+            const act = String(args.action ?? "").toLowerCase();
+            if (act === "lock") {
+              handleLockPc();
+              return "Locking desktop.";
+            }
+            if (act === "restart" || act === "shutdown") {
+              setPowerCountdown({ action: act, secondsLeft: 10 });
+              return `Started 10-second ${act} countdown.`;
+            }
+            if (act === "cancel") {
+              setPowerCountdown(null);
+              return "Cancelled countdown.";
+            }
+            setPrivacyOpen(true);
+            return "Entered standby.";
+          }
+          case "toggle_roaming": {
+            const roam = Boolean(args.roam);
+            setSettings((s) => ({ ...s, companionRoaming: roam }));
+            return roam ? "3D robot companion is now roaming." : "Docked companion back to Notch.";
+          }
+          case "start_break": {
+            setBreakSecondsLeft(settings.breakDurationSeconds);
+            setBreakActive(true);
+            return "Started healthy break overlay.";
+          }
+          case "open_privacy_standby": {
+            setPrivacyOpen((v) => !v);
+            return "Toggled Privacy Standby screen.";
+          }
+          default:
+            return `Completed ${call.name}.`;
+        }
+      },
+      onAutoEnded: (reason) => {
+        sayAsJango(reason, "neutral", 4500);
+        setVoiceStatus("disconnected");
+        setLiveUserCaption("");
+        setLiveAssistantCaption("");
       },
       onError: (msg) => {
         sayAsJango(msg, "sad", 6000);
@@ -584,14 +689,29 @@ export default function App() {
       },
     });
     liveSessionRef.current = session;
-    const contextNote = `User is ${userMemory.name}. Hobbies: ${userMemory.hobbies.join(
-      ", "
-    )}. Open apps: ${apps.map((a) => a.name).join(", ")}. Active todos: ${todos
+    const contextNote = `User is ${userMemory.name}. Open apps: ${apps.map((a) => a.name).join(", ")}. Active todos: ${todos
       .filter((t) => !t.completed)
       .map((t) => `${t.title} (${t.dueLabel})`)
       .join("; ")}.`;
-    void session.start(contextNote);
-  }, [voiceStatus, userMemory, apps, todos, sayAsJango]);
+    void session.start(contextNote, settings.geminiVoiceName || "Kore");
+  }, [
+    voiceStatus,
+    userMemory,
+    apps,
+    todos,
+    tracks.length,
+    settings.volume,
+    settings.breakDurationSeconds,
+    settings.geminiVoiceName,
+    sayAsJango,
+    handleAddTodo,
+    handleFocusApp,
+    handleLockPc,
+  ]);
+
+  useEffect(() => {
+    toggleVoiceLiveRef.current = handleToggleVoiceLive;
+  }, [handleToggleVoiceLive]);
 
   // Structured Assistant Command Execution (/api/notch/assistant)
   const handleSubmitAssistantPrompt = useCallback(
@@ -1102,7 +1222,13 @@ export default function App() {
             }
           }}
           onSimulateClaps={(count) =>
-            handleClapAction(count === 2 ? "lock_or_cancel" : "restart_countdown")
+            handleClapAction(
+              count === 2
+                ? "lock_or_cancel"
+                : count === 3
+                ? "restart_countdown"
+                : "toggle_talk"
+            )
           }
           onCheckUpdates={handleCheckUpdates}
           conversations={conversations}

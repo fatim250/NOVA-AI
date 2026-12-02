@@ -341,6 +341,15 @@ test("v3.5.0 release metadata: WindowsNotch v3.5.0 workflow, modular services, H
   const coreCs = fs.readFileSync(path.join(winRoot, "Services/CoreServices.cs"), "utf8");
   assert.ok(coreCs.includes("using Windows.Media.SpeechRecognition;"));
   assert.ok(coreCs.includes('Type.GetTypeFromProgID("SAPI.SpVoice")'));
+  assert.ok(coreCs.includes("TrySelectPreferredSapiVoice"));
+  assert.ok(coreCs.includes("TryStartOfflineSpeechWorkerAsync"));
+  assert.ok(coreCs.includes("System.Speech.Recognition.SpeechRecognitionEngine"));
+  assert.equal(coreCs.includes("ToggleWindowsVoiceTyping"), false, "Win+H Windows Voice Typing must not exist in CoreServices.cs");
+
+  const tabsCs = fs.readFileSync(path.join(winRoot, "MainWindow.Tabs.cs"), "utf8");
+  assert.equal(tabsCs.includes("ToggleWindowsVoiceTyping"), false, "VoiceLive_Click must never trigger Win+H Windows Voice Typing");
+  assert.ok(tabsCs.includes("void SpeakBriefing_Click("), "SpeakBriefing_Click must exist for mic-free Notch speech");
+  assert.ok(tabsCs.includes("void SpeakLiveBriefing("), "SpeakLiveBriefing must exist for mic-free Notch speech");
 
   // Verify ZERO duplicate type declarations across WindowsNotch/Services/*.cs (prevents CS0101)
   const servicesDir = path.join(winRoot, "Services");
@@ -379,6 +388,15 @@ test("v3.5.0 release metadata: WindowsNotch v3.5.0 workflow, modular services, H
     "DropletStackClearBtn",
     "DropletShowLessBtn",
     "RoamCompanionBtn",
+    "HeaderVoiceMicBtn",
+    "VoiceSetupPanel",
+    "GeminiApiKeyInput",
+    "VoiceKoreBtn",
+    "VoicePuckBtn",
+    "VoiceAoedeBtn",
+    "VoiceCharonBtn",
+    "TestClap4Btn",
+    "SpeakBriefingBtn",
     "VoiceLiveBtn",
     "MediaCaptionsBtn",
     "WinCaptionsBtn",
@@ -392,6 +410,20 @@ test("v3.5.0 release metadata: WindowsNotch v3.5.0 workflow, modular services, H
     assert.ok(mainXaml.includes(`x:Name="${name}"`), `Missing x:Name="${name}" in MainWindow.xaml`);
   }
   assert.ok(mainXaml.includes('CornerRadius="22"'), "Pill must use CornerRadius=\"22\"");
+
+  const geminiLiveCs = fs.readFileSync(path.join(winRoot, "Services/GeminiLiveService.cs"), "utf8");
+  assert.ok(geminiLiveCs.includes("CryptProtectData"));
+  assert.ok(geminiLiveCs.includes("CryptUnprotectData"));
+  assert.ok(geminiLiveCs.includes("models/gemini-3.8-live"));
+  assert.ok(geminiLiveCs.includes('"Kore"'));
+  assert.ok(geminiLiveCs.includes('"Puck"'));
+  assert.ok(geminiLiveCs.includes('"Aoede"'));
+  assert.ok(geminiLiveCs.includes('"Charon"'));
+  assert.ok(geminiLiveCs.includes("SilenceTimeoutSeconds = 60"));
+  assert.ok(geminiLiveCs.includes("waveInOpen"));
+  assert.ok(geminiLiveCs.includes("waveOutOpen"));
+  assert.ok(coreCs.includes("RegisterTalkHotkey"));
+  assert.ok(coreCs.includes("QuadClap"));
 
   // Verify Floating / Roaming 3D Robot CompanionWindow.xaml & .cs
   const compXaml = fs.readFileSync(path.join(winRoot, "CompanionWindow.xaml"), "utf8");
@@ -460,7 +492,7 @@ test("todoParser: parses natural-language dates, relative times, and quick prese
   assert.equal(quick1h.dueAtMs, fixedNow + 3600 * 1000);
 });
 
-test("clapDetector: classifies 2 claps, 3 claps, rejects echoes/applause, and honors suppression", () => {
+test("clapDetector: classifies 2 claps, 3 claps, 4 claps, rejects 5+ applause, and honors suppression", () => {
   const classifier = new ClapSequenceClassifier();
 
   // Two distinct claps -> double_clap
@@ -476,17 +508,25 @@ test("clapDetector: classifies 2 claps, 3 claps, rejects echoes/applause, and ho
   classifier.recordImpulse(3520, false);
   assert.equal(classifier.evaluate(4300), "triple_clap");
 
-  // Four rapid impulses (applause) -> rejected
+  // Four distinct claps -> quad_clap (Talk with Notch / Voice toggle)
   classifier.recordImpulse(5000, false);
   classifier.recordImpulse(5220, false);
   classifier.recordImpulse(5440, false);
   classifier.recordImpulse(5660, false);
-  assert.equal(classifier.evaluate(6500), null);
+  assert.equal(classifier.evaluate(6500), "quad_clap");
 
-  // Suppressed during music/lock -> resets buffer
+  // Five rapid impulses (applause) -> rejected
   classifier.recordImpulse(7000, false);
-  assert.equal(classifier.recordImpulse(7250, true), 0);
-  assert.equal(classifier.evaluate(8100), null);
+  classifier.recordImpulse(7200, false);
+  classifier.recordImpulse(7400, false);
+  classifier.recordImpulse(7600, false);
+  classifier.recordImpulse(7800, false);
+  assert.equal(classifier.evaluate(8600), null);
+
+  // Suppressed during speaking/music/lock -> resets buffer
+  classifier.recordImpulse(9000, false);
+  assert.equal(classifier.recordImpulse(9250, true), 0);
+  assert.equal(classifier.evaluate(10100), null);
 });
 
 test("WindowsNotch v3.5.0: native WPF modular files, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
@@ -509,6 +549,7 @@ test("WindowsNotch v3.5.0: native WPF modular files, XAML StaticResources, every
     "Services/BlurHelper.cs",
     "Services/MediaController.cs",
     "Services/NotificationService.cs",
+    "Services/GeminiLiveService.cs",
     "Services/CoreServices.cs",
   ];
   for (const rel of expectedFiles) {

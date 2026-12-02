@@ -167,6 +167,10 @@ export interface WindowsNotchSettings {
   batteryPercent: number;
   batteryCharging: boolean;
   lowStorageGb: number;
+  companionRoaming: boolean;
+  companionLastX?: number;
+  companionLastY?: number;
+  geminiVoiceName: "Kore" | "Puck" | "Aoede" | "Charon" | "Fenrir" | "Zephyr";
 }
 
 export interface PowerCountdownState {

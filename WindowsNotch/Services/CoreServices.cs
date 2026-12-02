@@ -36,9 +36,11 @@ public static class Win32Native
     public const int WmHotkey = 0x0312;
     public const int WmClose = 0x0010;
     public const int PrivacyHotkeyId = 0x5041;
+    public const int TalkHotkeyId = 0x5441;
     private const uint ModControl = 0x0002;
     private const uint ModAlt = 0x0001;
     private const uint VkP = 0x50;
+    private const uint VkT = 0x54;
     private const int SwRestore = 9;
     private const uint KeyEventFKeyUp = 0x0002;
 
@@ -93,21 +95,13 @@ public static class Win32Native
     public static Point GetCursorScreenPosition() => GetCursorPos(out var pt) ? pt : default;
     public static void RegisterPrivacyHotkey(IntPtr hwnd) => RegisterHotKey(hwnd, PrivacyHotkeyId, ModControl | ModAlt, VkP);
     public static void UnregisterPrivacyHotkey(IntPtr hwnd) => UnregisterHotKey(hwnd, PrivacyHotkeyId);
+    public static void RegisterTalkHotkey(IntPtr hwnd) => RegisterHotKey(hwnd, TalkHotkeyId, ModControl | ModAlt, VkT);
+    public static void UnregisterTalkHotkey(IntPtr hwnd) => UnregisterHotKey(hwnd, TalkHotkeyId);
 
     public static void SendVirtualKey(byte vk)
     {
         keybd_event(vk, 0, 0, UIntPtr.Zero);
         keybd_event(vk, 0, KeyEventFKeyUp, UIntPtr.Zero);
-    }
-
-    public static void ToggleWindowsVoiceTyping()
-    {
-        const byte vkLWin = 0x5B;
-        const byte vkH = 0x48;
-        keybd_event(vkLWin, 0, 0, UIntPtr.Zero);
-        keybd_event(vkH, 0, 0, UIntPtr.Zero);
-        keybd_event(vkH, 0, KeyEventFKeyUp, UIntPtr.Zero);
-        keybd_event(vkLWin, 0, KeyEventFKeyUp, UIntPtr.Zero);
     }
 
     public static void ToggleWindowsLiveCaptions()
@@ -435,12 +429,77 @@ public sealed class NetworkService
 public sealed class BrightnessVolumeService { public int Volume { get; set; } = 62; }
 public sealed class PhoneLinkService { public bool IsLinked { get; set; } }
 
+public enum ClapActionKind { DoubleClap = 2, TripleClap = 3, QuadClap = 4 }
+
+/// <summary>
+/// Local-only transient clap sequence classifier (2 claps = Lock/Cancel, 3 claps = Restart,
+/// 4 claps = Start/Stop Gemini Live when key is set OR toggle speaking voice when no key is set;
+/// 5+ claps rejected as applause; suppressed whenever Notch is speaking or PC is locked).
+/// </summary>
 public sealed class ClapDetectionService : IDisposable
 {
+    private const long MinGapMs = 130;
+    private const long MaxGapMs = 780;
+    private const long SettleWindowMs = 680;
+    private const int ApplauseRejectCount = 5;
+
+    private readonly List<long> _timestamps = new();
     public bool IsPaused { get; private set; }
-    public void PauseForLock() => IsPaused = true;
+    public Func<bool>? IsSuppressed { get; set; }
+    public event Action<ClapActionKind>? ClapDetected;
+
+    public void PauseForLock()
+    {
+        IsPaused = true;
+        _timestamps.Clear();
+    }
+
     public void ResumeAfterUnlock() => IsPaused = false;
-    public void Dispose() { }
+
+    public void RecordImpulse(long nowMs)
+    {
+        if (IsPaused || (IsSuppressed?.Invoke() == true))
+        {
+            _timestamps.Clear();
+            return;
+        }
+
+        if (_timestamps.Count > 0)
+        {
+            long delta = nowMs - _timestamps[^1];
+            if (delta < MinGapMs) return;
+            if (delta > MaxGapMs) _timestamps.Clear();
+        }
+        _timestamps.Add(nowMs);
+    }
+
+    public void Evaluate(long nowMs)
+    {
+        if (_timestamps.Count == 0) return;
+        if (IsPaused || (IsSuppressed?.Invoke() == true))
+        {
+            _timestamps.Clear();
+            return;
+        }
+
+        if (nowMs - _timestamps[^1] < SettleWindowMs) return;
+
+        int count = _timestamps.Count;
+        _timestamps.Clear();
+        if (count >= ApplauseRejectCount) return;
+
+        if (count == 2) ClapDetected?.Invoke(ClapActionKind.DoubleClap);
+        else if (count == 3) ClapDetected?.Invoke(ClapActionKind.TripleClap);
+        else if (count == 4) ClapDetected?.Invoke(ClapActionKind.QuadClap);
+    }
+
+    public void TriggerManual(ClapActionKind kind)
+    {
+        if (IsPaused || (IsSuppressed?.Invoke() == true)) return;
+        ClapDetected?.Invoke(kind);
+    }
+
+    public void Dispose() => _timestamps.Clear();
 }
 
 public sealed class GestureTrackingService : IDisposable
@@ -452,9 +511,13 @@ public sealed class GestureTrackingService : IDisposable
 }
 
 /// <summary>
-/// Native Windows Voice Live engine:
-/// - Instant COM SAPI.SpVoice talk-back (zero latency, purges previous utterance)
-/// - WinRT SpeechRecognizer continuous dictation with live captions & echo-loop suppression
+/// Native Windows In-App Voice Engine (Zero Windows Voice Typing / Win+H popups):
+/// - Independent COM SAPI.SpVoice TTS talk-back with automatic best-voice selection
+///   (works anytime without turning on any microphone)
+/// - Tier 1: Built-in offline Windows System.Speech Recognition (hidden STA worker,
+///   high-accuracy Notch Command Grammar + Dictation, no Online Speech privacy blocker)
+/// - Tier 2: WinRT SpeechRecognizer automatic in-app fallback
+/// - Built-in acoustic echo-loop suppression while Notch is speaking
 /// </summary>
 public sealed class SpeechAndGeminiService : IDisposable
 {
@@ -462,13 +525,15 @@ public sealed class SpeechAndGeminiService : IDisposable
 
     private object? _sapiVoice;
     private Type? _sapiVoiceType;
-    private SpeechRecognizer? _recognizer;
+    private SpeechRecognizer? _winRtRecognizer;
+    private Process? _offlineRecoProcess;
     private DateTimeOffset _muteMicUntilUtc = DateTimeOffset.MinValue;
     private string _lastTranscript = string.Empty;
     private DateTimeOffset _lastTranscriptAtUtc = DateTimeOffset.MinValue;
 
     public bool IsSessionActive { get; private set; }
     public bool IsSpeakingNow => DateTimeOffset.UtcNow < _muteMicUntilUtc;
+    public string ActiveEngineName { get; private set; } = "In-App Voice";
 
     public event Action<string>? HypothesisReceived;
     public event Action<string>? FinalTranscriptReceived;
@@ -489,8 +554,9 @@ public sealed class SpeechAndGeminiService : IDisposable
                 _sapiVoice = Activator.CreateInstance(_sapiVoiceType);
                 if (_sapiVoice is not null)
                 {
+                    TrySelectPreferredSapiVoice();
                     _sapiVoiceType.InvokeMember("Rate", BindingFlags.SetProperty, null, _sapiVoice, new object[] { 1 });
-                    _sapiVoiceType.InvokeMember("Volume", BindingFlags.SetProperty, null, _sapiVoice, new object[] { 96 });
+                    _sapiVoiceType.InvokeMember("Volume", BindingFlags.SetProperty, null, _sapiVoice, new object[] { 100 });
                 }
             }
         }
@@ -500,12 +566,54 @@ public sealed class SpeechAndGeminiService : IDisposable
         }
     }
 
+    private void TrySelectPreferredSapiVoice()
+    {
+        if (_sapiVoice is null || _sapiVoiceType is null) return;
+        try
+        {
+            var voices = _sapiVoiceType.InvokeMember("GetVoices", BindingFlags.InvokeMethod, null, _sapiVoice, null);
+            if (voices is null) return;
+            var voicesType = voices.GetType();
+            int count = Convert.ToInt32(voicesType.InvokeMember("Count", BindingFlags.GetProperty, null, voices, null));
+
+            string[] preferred = { "aria", "jenny", "guy", "zira", "mark", "david" };
+            object? bestToken = null;
+            int bestRank = int.MaxValue;
+
+            for (int i = 0; i < count; i++)
+            {
+                var token = voicesType.InvokeMember("Item", BindingFlags.InvokeMethod, null, voices, new object[] { i });
+                if (token is null) continue;
+                var descObj = token.GetType().InvokeMember("GetDescription", BindingFlags.InvokeMethod, null, token, null);
+                var desc = (descObj?.ToString() ?? string.Empty).ToLowerInvariant();
+                for (int r = 0; r < preferred.Length; r++)
+                {
+                    if (desc.Contains(preferred[r]) && r < bestRank)
+                    {
+                        bestRank = r;
+                        bestToken = token;
+                        break;
+                    }
+                }
+            }
+
+            if (bestToken is not null)
+            {
+                _sapiVoiceType.InvokeMember("Voice", BindingFlags.SetProperty, null, _sapiVoice, new object[] { bestToken });
+            }
+        }
+        catch
+        {
+            // Keep default Windows SAPI voice cleanly
+        }
+    }
+
     public void Speak(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
 
         int wordCount = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-        double estSeconds = Math.Clamp(wordCount * 0.42 + 0.9, 1.4, 9.0);
+        double estSeconds = Math.Clamp(wordCount * 0.42 + 0.9, 1.4, 10.0);
         _muteMicUntilUtc = DateTimeOffset.UtcNow.AddSeconds(estSeconds);
 
         try
@@ -523,7 +631,7 @@ public sealed class SpeechAndGeminiService : IDisposable
         }
         catch
         {
-            // Ignore audio device contention errors
+            // Ignore transient audio device contention
         }
     }
 
@@ -548,33 +656,205 @@ public sealed class SpeechAndGeminiService : IDisposable
     public async Task<(bool Started, string Message)> StartListeningAsync()
     {
         if (IsSessionActive)
-            return (true, "Voice Live already listening.");
+            return (true, $"Voice Live already listening ({ActiveEngineName}).");
 
+        // Tier 1: Local offline Windows System.Speech engine (no Win+H popup, no Online Speech privacy blocker)
+        var offline = await TryStartOfflineSpeechWorkerAsync();
+        if (offline.Started)
+        {
+            IsSessionActive = true;
+            ActiveEngineName = "Offline In-App Speech";
+            ListeningStateChanged?.Invoke(true, "Listening...");
+            return (true, ActiveEngineName);
+        }
+
+        // Tier 2: In-app WinRT SpeechRecognizer fallback (still 100% inside Notch, never opens Win+H)
         try
         {
-            CleanupRecognizer();
-            _recognizer = new SpeechRecognizer();
-            var compile = await _recognizer.CompileConstraintsAsync();
+            CleanupWinRtRecognizer();
+            _winRtRecognizer = new SpeechRecognizer();
+            var compile = await _winRtRecognizer.CompileConstraintsAsync();
             if (compile.Status != SpeechRecognitionResultStatus.Success)
             {
-                CleanupRecognizer();
-                return (false, "Speech grammar compile failed");
+                CleanupWinRtRecognizer();
+                return (false, offline.Message);
             }
 
-            _recognizer.HypothesisGenerated += OnHypothesisGenerated;
-            _recognizer.ContinuousRecognitionSession.ResultGenerated += OnResultGenerated;
-            _recognizer.ContinuousRecognitionSession.Completed += OnSessionCompleted;
+            _winRtRecognizer.HypothesisGenerated += OnHypothesisGenerated;
+            _winRtRecognizer.ContinuousRecognitionSession.ResultGenerated += OnResultGenerated;
+            _winRtRecognizer.ContinuousRecognitionSession.Completed += OnSessionCompleted;
 
-            await _recognizer.ContinuousRecognitionSession.StartAsync();
+            await _winRtRecognizer.ContinuousRecognitionSession.StartAsync();
             IsSessionActive = true;
+            ActiveEngineName = "WinRT In-App Speech";
             ListeningStateChanged?.Invoke(true, "Listening...");
-            return (true, "Voice Live active");
+            return (true, ActiveEngineName);
         }
         catch (Exception ex)
         {
-            CleanupRecognizer();
+            CleanupWinRtRecognizer();
             IsSessionActive = false;
             ListeningStateChanged?.Invoke(false, "Voice Live");
+            return (false, string.IsNullOrWhiteSpace(offline.Message) ? ex.Message : offline.Message);
+        }
+    }
+
+    private async Task<(bool Started, string Message)> TryStartOfflineSpeechWorkerAsync()
+    {
+        try
+        {
+            CleanupOfflineWorker();
+
+            const string script = """
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Speech
+$engine = $null
+try {
+  $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine([System.Globalization.CultureInfo]::CurrentUICulture)
+} catch {
+  $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
+}
+$choices = New-Object System.Speech.Recognition.Choices
+$phrases = @(
+  'hello', 'hi', 'hey notch', 'hey jango', 'how are you',
+  'good morning', 'good evening', 'what time is it', 'what day is it',
+  'status briefing', 'read status', 'battery status', 'battery',
+  'play music', 'pause music', 'play', 'pause', 'next song', 'previous song',
+  'mute', 'unmute', 'volume up', 'volume down', 'wifi',
+  'captions on', 'captions off', 'roam', 'dock',
+  'take a break', 'privacy mode', 'standby', 'lock computer',
+  'open media', 'open apps', 'open shelf', 'open control', 'open chats',
+  'open search', 'open activity', 'open alerts', 'open todo',
+  'stop listening', 'stop speaking', 'quiet'
+)
+$choices.Add([string[]]$phrases)
+$gb = New-Object System.Speech.Recognition.GrammarBuilder
+$gb.Culture = $engine.RecognizerInfo.Culture
+$gb.Append($choices)
+$cmdGrammar = New-Object System.Speech.Recognition.Grammar($gb)
+$cmdGrammar.Name = 'NotchCommands'
+$cmdGrammar.Priority = 127
+$engine.LoadGrammar($cmdGrammar)
+try {
+  $dict = New-Object System.Speech.Recognition.DictationGrammar
+  $dict.Name = 'Dictation'
+  $engine.LoadGrammar($dict)
+} catch {}
+$engine.SetInputToDefaultAudioDevice()
+$null = Register-ObjectEvent -InputObject $engine -EventName SpeechHypothesized -SourceIdentifier 'Hyp'
+$null = Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -SourceIdentifier 'Fin'
+$engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
+[Console]::Out.WriteLine('READY')
+[Console]::Out.Flush()
+try {
+  while ($true) {
+    $ev = Wait-Event -Timeout 1
+    if ($null -ne $ev) {
+      $id = $ev.SourceIdentifier
+      $res = $ev.SourceEventArgs.Result
+      if ($null -ne $res -and -not [string]::IsNullOrWhiteSpace($res.Text)) {
+        if ($id -eq 'Hyp') {
+          [Console]::Out.WriteLine("HYP:$($res.Text)")
+          [Console]::Out.Flush()
+        } elseif ($id -eq 'Fin' -and $res.Confidence -ge 0.45) {
+          [Console]::Out.WriteLine("FIN:$($res.Text)")
+          [Console]::Out.Flush()
+        }
+      }
+      Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue
+    }
+  }
+} finally {
+  try { $engine.RecognizeAsyncCancel() } catch {}
+  try { $engine.Dispose() } catch {}
+}
+""";
+
+            var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+
+            var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            var readyTcs = new TaskCompletionSource<(bool Ok, string Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var stderrBuf = new StringBuilder();
+
+            proc.OutputDataReceived += (_, e) =>
+            {
+                var line = e.Data;
+                if (string.IsNullOrWhiteSpace(line)) return;
+
+                if (line == "READY")
+                {
+                    readyTcs.TrySetResult((true, string.Empty));
+                    return;
+                }
+
+                if (!IsSessionActive || IsSpeakingNow) return;
+
+                if (line.StartsWith("HYP:", StringComparison.Ordinal))
+                {
+                    var partial = line[4..].Trim();
+                    if (!string.IsNullOrWhiteSpace(partial))
+                    {
+                        HypothesisReceived?.Invoke(partial);
+                    }
+                }
+                else if (line.StartsWith("FIN:", StringComparison.Ordinal))
+                {
+                    EmitDedupedFinal(line[4..].Trim());
+                }
+            };
+
+            proc.ErrorDataReceived += (_, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Data))
+                {
+                    stderrBuf.AppendLine(e.Data);
+                }
+            };
+
+            proc.Exited += (_, _) =>
+            {
+                readyTcs.TrySetResult((false, stderrBuf.ToString().Trim()));
+                if (IsSessionActive && ReferenceEquals(_offlineRecoProcess, proc))
+                {
+                    IsSessionActive = false;
+                    ListeningStateChanged?.Invoke(false, "Voice Live");
+                }
+            };
+
+            if (!proc.Start())
+            {
+                proc.Dispose();
+                return (false, "Could not launch offline speech worker.");
+            }
+
+            _offlineRecoProcess = proc;
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+
+            var completed = await Task.WhenAny(readyTcs.Task, Task.Delay(5500));
+            if (completed == readyTcs.Task && readyTcs.Task.Result.Ok)
+            {
+                return (true, string.Empty);
+            }
+
+            var err = completed == readyTcs.Task ? readyTcs.Task.Result.Error : "Offline speech worker timed out.";
+            CleanupOfflineWorker();
+            return (false, err);
+        }
+        catch (Exception ex)
+        {
+            CleanupOfflineWorker();
             return (false, ex.Message);
         }
     }
@@ -582,15 +862,16 @@ public sealed class SpeechAndGeminiService : IDisposable
     public async Task StopListeningAsync()
     {
         IsSessionActive = false;
+        CleanupOfflineWorker();
         try
         {
-            if (_recognizer is not null)
+            if (_winRtRecognizer is not null)
             {
-                await _recognizer.ContinuousRecognitionSession.StopAsync();
+                await _winRtRecognizer.ContinuousRecognitionSession.StopAsync();
             }
         }
         catch { }
-        CleanupRecognizer();
+        CleanupWinRtRecognizer();
         ListeningStateChanged?.Invoke(false, "Voice Live");
     }
 
@@ -609,7 +890,11 @@ public sealed class SpeechAndGeminiService : IDisposable
         if (!IsSessionActive || IsSpeakingNow) return;
         if (args.Result is null || args.Result.Confidence == SpeechRecognitionConfidence.Rejected) return;
 
-        var text = args.Result.Text?.Trim();
+        EmitDedupedFinal(args.Result.Text?.Trim() ?? string.Empty);
+    }
+
+    private void EmitDedupedFinal(string text)
+    {
         if (string.IsNullOrWhiteSpace(text)) return;
 
         var now = DateTimeOffset.UtcNow;
@@ -633,25 +918,42 @@ public sealed class SpeechAndGeminiService : IDisposable
         }
     }
 
-    private void CleanupRecognizer()
+    private void CleanupOfflineWorker()
     {
-        if (_recognizer is null) return;
+        if (_offlineRecoProcess is null) return;
+        var proc = _offlineRecoProcess;
+        _offlineRecoProcess = null;
         try
         {
-            _recognizer.HypothesisGenerated -= OnHypothesisGenerated;
-            _recognizer.ContinuousRecognitionSession.ResultGenerated -= OnResultGenerated;
-            _recognizer.ContinuousRecognitionSession.Completed -= OnSessionCompleted;
-            _recognizer.Dispose();
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+            }
         }
         catch { }
-        _recognizer = null;
+        try { proc.Dispose(); } catch { }
+    }
+
+    private void CleanupWinRtRecognizer()
+    {
+        if (_winRtRecognizer is null) return;
+        try
+        {
+            _winRtRecognizer.HypothesisGenerated -= OnHypothesisGenerated;
+            _winRtRecognizer.ContinuousRecognitionSession.ResultGenerated -= OnResultGenerated;
+            _winRtRecognizer.ContinuousRecognitionSession.Completed -= OnSessionCompleted;
+            _winRtRecognizer.Dispose();
+        }
+        catch { }
+        _winRtRecognizer = null;
     }
 
     public void StopForLock()
     {
         IsSessionActive = false;
         StopSpeaking();
-        CleanupRecognizer();
+        CleanupOfflineWorker();
+        CleanupWinRtRecognizer();
         ListeningStateChanged?.Invoke(false, "Voice Live");
     }
 

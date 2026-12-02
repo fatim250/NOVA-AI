@@ -229,13 +229,22 @@
                 <Border Width="2" Height="5" CornerRadius="0,1.2,1.2,0" Background="#99FFFFFF" Margin="1,0,0,0" VerticalAlignment="Center"/>
               </StackPanel>
 
+              <Button x:Name="HeaderVoiceMicBtn"
+                      Content="🎙"
+                      Click="HeaderVoiceMic_Click"
+                      Style="{StaticResource GlassButtonStyle}"
+                      Padding="6,2"
+                      Margin="7,0,0,0"
+                      FontSize="10.5"
+                      ToolTip="Talk with the Notch (Gemini Live · Ctrl+Alt+T or 4 claps)"/>
+
               <Button x:Name="RoamQuickBtn"
                       Content="🤖 Roam"
                       Visibility="Collapsed"
                       Click="RoamCompanion_Click"
                       Style="{StaticResource GlassButtonStyle}"
                       Padding="8,2"
-                      Margin="8,0,0,0"
+                      Margin="6,0,0,0"
                       FontSize="10.5"
                       ToolTip="Pop out or dock the floating 3D Robot Companion"/>
 
@@ -353,7 +362,7 @@
         <!-- ============================================================ -->
         <Grid x:Name="PillLyricsRow" Grid.Row="1" Visibility="Collapsed" Margin="4,3,4,2">
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-            <TextBlock Text="♪" Foreground="#EFA070" FontSize="11.5" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <TextBlock x:Name="PillLyricPrefixText" Text="♪" Foreground="#EFA070" FontSize="11.5" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,0"/>
             <TextBlock MaxWidth="360"
                        FontFamily="Segoe UI Variable Text, Segoe UI"
                        FontSize="12"
@@ -585,10 +594,10 @@
                       </DockPanel>
                     </Button>
 
-                    <Button x:Name="TileVoiceAssistant" Tag="TtsVoiceEnabled" Click="ControlTile_Click" Style="{StaticResource ToggleTileActiveStyle}">
+                    <Button x:Name="TileVoiceAssistant" Tag="VoiceSetup" Click="VoiceSetupChip_Click" Style="{StaticResource ToggleTileActiveStyle}" ToolTip="Open Gemini Live Voice Setup (voice picker &amp; encrypted API key)">
                       <DockPanel>
-                        <TextBlock x:Name="CheckVoiceAssistant" DockPanel.Dock="Right" Text="✓" Foreground="{StaticResource AccentCyanBrush}" FontSize="11"/>
-                        <TextBlock Text="✦ Voice Assistant" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="CheckVoiceAssistant" DockPanel.Dock="Right" Text="🎙" Foreground="{StaticResource AccentCyanBrush}" FontSize="11"/>
+                        <TextBlock x:Name="VoiceChipLabelText" Text="🎙 Voice · Kore" TextTrimming="CharacterEllipsis"/>
                       </DockPanel>
                     </Button>
                     <Button x:Name="TileStandbyPrivacy" Tag="StandbyPrivacyEnabled" Click="ControlTile_Click" Style="{StaticResource ToggleTileActiveStyle}">
@@ -625,6 +634,40 @@
                     </DockPanel>
                   </Border>
 
+                  <!-- Row 4B: Talk with the Notch (Gemini Live) Voice Setup Panel (opened from Voice chip) -->
+                  <Border x:Name="VoiceSetupPanel" Visibility="Collapsed" Background="#141826" BorderBrush="#3338BDF8" BorderThickness="1" CornerRadius="12" Padding="11,9" Margin="0,0,0,6">
+                    <StackPanel>
+                      <DockPanel Margin="0,0,0,7">
+                        <Button x:Name="VoiceSetupCloseBtn" DockPanel.Dock="Right" Content="Done" Click="VoiceSetupChip_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,2" FontSize="10.5"/>
+                        <Button x:Name="TtsVoiceToggleBtn" DockPanel.Dock="Right" Content="Speaking Voice: ON" Click="TtsVoiceToggle_Click" Style="{StaticResource AccentButtonStyle}" Padding="8,2" FontSize="10.5" Margin="0,0,6,0"/>
+                        <StackPanel VerticalAlignment="Center">
+                          <TextBlock Text="🎙 Talk with the Notch · Gemini Live Setup" Foreground="{StaticResource PrimaryInkBrush}" FontSize="11.5" FontWeight="SemiBold"/>
+                          <TextBlock x:Name="VoiceKeyStatusText" Text="No Gemini key saved · 4 claps toggles speaking voice" Foreground="{StaticResource MutedInkBrush}" FontSize="10"/>
+                        </StackPanel>
+                      </DockPanel>
+
+                      <!-- Voice Selector (Kore default; Puck, Aoede, Charon, Fenrir, Zephyr) -->
+                      <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                        <TextBlock Text="Voice:" Foreground="{StaticResource SecondaryInkBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                        <Button x:Name="VoiceKoreBtn" Content="Kore" Tag="Kore" Click="GeminiVoiceSelect_Click" Style="{StaticResource AccentButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button x:Name="VoicePuckBtn" Content="Puck" Tag="Puck" Click="GeminiVoiceSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button x:Name="VoiceAoedeBtn" Content="Aoede" Tag="Aoede" Click="GeminiVoiceSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button x:Name="VoiceCharonBtn" Content="Charon" Tag="Charon" Click="GeminiVoiceSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button x:Name="VoiceFenrirBtn" Content="Fenrir" Tag="Fenrir" Click="GeminiVoiceSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button x:Name="VoiceZephyrBtn" Content="Zephyr" Tag="Zephyr" Click="GeminiVoiceSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5"/>
+                      </StackPanel>
+
+                      <!-- Local DPAPI-encrypted Gemini API Key Setup -->
+                      <DockPanel>
+                        <Button x:Name="GetGeminiKeyBtn" DockPanel.Dock="Right" Content="Get Key ↗" Click="OpenAiStudioKey_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="10.5" Margin="5,0,0,0" ToolTip="Open aistudio.google.com to create a Gemini API key"/>
+                        <Button x:Name="ClearGeminiKeyBtn" DockPanel.Dock="Right" Content="Clear" Click="ClearGeminiKey_Click" Style="{StaticResource DangerButtonStyle}" Padding="8,4" FontSize="10.5" Margin="5,0,0,0"/>
+                        <Button x:Name="SaveGeminiKeyBtn" DockPanel.Dock="Right" Content="Save Encrypted" Click="SaveGeminiKey_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="9,4" FontSize="10.5" Margin="6,0,0,0"/>
+                        <PasswordBox x:Name="GeminiApiKeyInput" Height="28" Padding="8,4" Background="#14FFFFFF" BorderBrush="#2AFFFFFF" Foreground="#F8FAFC" CaretBrush="#38BDF8" FontSize="11" ToolTip="Stored encrypted on this PC only via Windows DPAPI"/>
+                      </DockPanel>
+                      <TextBlock Text="Stored encrypted on this PC only (Windows DPAPI). Ctrl+Alt+T or 4 claps starts/stops Talk with the Notch." Foreground="#8894A3B8" FontSize="9.8" Margin="0,5,0,0"/>
+                    </StackPanel>
+                  </Border>
+
                   <!-- Row 5: Expandable Local Camera Calibration Panel -->
                   <Border x:Name="CameraCalibrationPanel" Visibility="Collapsed" Background="#6604060A" BorderBrush="{StaticResource GlassBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="10" Margin="0,0,0,6">
                     <DockPanel>
@@ -646,12 +689,13 @@
                   <Border x:Name="ClapSensorBar" Background="#0AFFFFFF" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="11" Padding="10,6">
                     <DockPanel>
                       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button x:Name="TestClap2Btn" Content="2 Claps (Lock / Cancel)" Click="TestDoubleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5" Margin="0,0,5,0"/>
-                        <Button x:Name="TestClap3Btn" Content="3 Claps (Restart)" Click="TestTripleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5"/>
+                        <Button x:Name="TestClap2Btn" Content="2 Claps" Click="TestDoubleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,3" FontSize="10.5" Margin="0,0,4,0" ToolTip="2 claps: Lock PC or cancel countdown"/>
+                        <Button x:Name="TestClap3Btn" Content="3 Claps" Click="TestTripleClap_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,3" FontSize="10.5" Margin="0,0,4,0" ToolTip="3 claps: Start restart countdown"/>
+                        <Button x:Name="TestClap4Btn" Content="4 Claps (Talk)" Click="TestQuadClap_Click" Style="{StaticResource AccentButtonStyle}" Padding="7,3" FontSize="10.5" ToolTip="4 claps: Start/stop Gemini Live (with key) or toggle speaking voice (without key)"/>
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock x:Name="ClapSensorText" Text="Clap Sensor (Standby · never recorded)" Foreground="{StaticResource SecondaryInkBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <Border Width="56" Height="5" CornerRadius="2.5" Background="#1FFFFFFF" VerticalAlignment="Center">
+                        <TextBlock x:Name="ClapSensorText" Text="Clap Sensor (Ignored while talking)" Foreground="{StaticResource SecondaryInkBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Border Width="50" Height="5" CornerRadius="2.5" Background="#1FFFFFFF" VerticalAlignment="Center">
                           <Border x:Name="ClapLevelFill" Width="14" HorizontalAlignment="Left" CornerRadius="2.5" Background="{StaticResource AccentCyanBrush}"/>
                         </Border>
                       </StackPanel>
@@ -781,12 +825,13 @@
             </Grid>
           </Border>
 
-          <!-- BOTTOM VOICE LIVE, MOOD & QUICK COMMAND BAR -->
+          <!-- BOTTOM VOICE LIVE, SPEAK, MOOD & QUICK COMMAND BAR -->
           <DockPanel Grid.Row="2" Margin="0,10,0,0">
-            <Button x:Name="VoiceLiveBtn" DockPanel.Dock="Left" Content="🎤 Voice Live" Click="VoiceLive_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Speak live to Notch (WinRT Speech + SAPI Talk-Back)"/>
+            <Button x:Name="SpeakBriefingBtn" DockPanel.Dock="Left" Content="🔊 Speak" Click="SpeakBriefing_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Have Notch speak a live status briefing or answer your text aloud (no mic required)"/>
+            <Button x:Name="VoiceLiveBtn" DockPanel.Dock="Left" Content="🎤 Voice Live" Click="VoiceLive_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Private in-app voice commands inside Notch (never opens Windows Voice Typing)"/>
             <Button x:Name="MoodCycleBtn" DockPanel.Dock="Left" Content="Mood" Click="MoodCycle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Cycle companion eyes mood"/>
             <Button x:Name="CommandAskBtn" DockPanel.Dock="Right" Content="Ask Jango" Click="CommandAsk_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
-            <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" ToolTip='Try "roam", "dock", "hello", "add call mom at 5pm", "play", "captions", "break"'/>
+            <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" ToolTip='Try "status briefing", "roam", "dock", "hello", "add call mom at 5pm", "play", "captions", "break"'/>
           </DockPanel>
         </Grid>
       </Grid>

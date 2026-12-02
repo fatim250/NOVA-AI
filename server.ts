@@ -5,6 +5,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { WebSocketServer, WebSocket } from "ws";
 import {
+  type FunctionDeclaration,
   GoogleGenAI,
   type LiveServerMessage,
   Modality,
@@ -884,7 +885,7 @@ Live desktop state: ${contextSummary}`;
     }
   });
 
-  wss.on("connection", async (clientWs: WebSocket) => {
+  wss.on("connection", async (clientWs: WebSocket, request: http.IncomingMessage) => {
     // Gemini Live API (BidiGenerateContent) requires apiVersion: "v1beta" in @google/genai v3+
     const ai = getGeminiClient("v1beta");
     if (!ai) {
@@ -897,6 +898,122 @@ Live desktop state: ${contextSummary}`;
       clientWs.close();
       return;
     }
+
+    const ALLOWED_VOICES = new Set(["Kore", "Puck", "Aoede", "Charon", "Fenrir", "Zephyr"]);
+    const reqUrl = new URL(request.url ?? "/ws/live", `http://${request.headers.host || "localhost"}`);
+    const requestedVoice = reqUrl.searchParams.get("voice") ?? "Kore";
+    const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : "Kore";
+
+    const liveFunctionDeclarations: FunctionDeclaration[] = [
+      {
+        name: "set_volume",
+        description: "Set system volume (0-100) or toggle mute.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            level: { type: Type.INTEGER, description: "Volume percentage 0-100." },
+            mute: { type: Type.BOOLEAN, description: "True to mute, false to unmute." },
+          },
+        },
+      },
+      {
+        name: "set_brightness",
+        description: "Set screen brightness (10-100).",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            level: { type: Type.INTEGER, description: "Brightness percentage 10-100." },
+          },
+          required: ["level"],
+        },
+      },
+      {
+        name: "control_media",
+        description: "Control active music playback (play_pause, next, previous).",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            action: { type: Type.STRING, description: "play_pause, next, or previous" },
+          },
+          required: ["action"],
+        },
+      },
+      {
+        name: "add_todo",
+        description: "Add a reminder or task to the Notch to-do list.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING, description: "Task with optional due time like 'call mom at 5pm'." },
+          },
+          required: ["title"],
+        },
+      },
+      {
+        name: "open_app",
+        description: "Focus or launch a desktop app.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            name: { type: Type.STRING, description: "App name (e.g. VS Code, Spotify, Chrome, Terminal)." },
+          },
+          required: ["name"],
+        },
+      },
+      {
+        name: "switch_tab",
+        description: "Open a Windows Notch tab (media, apps, shelf, control, chats, search, activity, alerts, todo).",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            tab: { type: Type.STRING, description: "Tab identifier." },
+          },
+          required: ["tab"],
+        },
+      },
+      {
+        name: "control_power",
+        description: "Lock, sleep, start restart/shutdown countdown, or cancel countdown.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            action: { type: Type.STRING, description: "lock, sleep, restart, shutdown, or cancel" },
+          },
+          required: ["action"],
+        },
+      },
+      {
+        name: "toggle_roaming",
+        description: "Pop out or dock the floating 3D robot companion.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            roam: { type: Type.BOOLEAN, description: "True to roam, false to dock." },
+          },
+          required: ["roam"],
+        },
+      },
+      {
+        name: "start_break",
+        description: "Start a healthy eye-rest break overlay right now.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            confirm: { type: Type.BOOLEAN },
+          },
+        },
+      },
+      {
+        name: "open_privacy_standby",
+        description: "Toggle the Privacy Standby clock screen.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            confirm: { type: Type.BOOLEAN },
+          },
+        },
+      },
+    ];
 
     let closed = false;
     let session: Awaited<ReturnType<GoogleGenAI["live"]["connect"]>> | null = null;
@@ -915,13 +1032,14 @@ Live desktop state: ${contextSummary}`;
               responseModalities: [Modality.AUDIO],
               speechConfig: {
                 voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: "Zephyr" },
+                  prebuiltVoiceConfig: { voiceName },
                 },
               },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
+              tools: [{ functionDeclarations: liveFunctionDeclarations }],
               systemInstruction:
-                "You are NOVA, a calm, concise real-time Windows desktop voice assistant. Respond naturally once per user turn in 1 to 2 short spoken sentences. Never repeat greetings or echo the user's words back in a loop; after answering, wait quietly for the next user request.",
+                "You are Windows Notch, a friendly, concise real-time Windows desktop voice assistant floating at the top of the screen. When the conversation begins, greet the user warmly in one short sentence and ask how you can help. Answer naturally in 1 to 2 short spoken sentences, and use your PC tools whenever the user asks to control volume, brightness, music, reminders, apps, tabs, breaks, privacy standby, power, or roaming. Never repeat greetings or echo the user's words in a loop.",
             },
             callbacks: {
               onmessage: (message: LiveServerMessage) => {
@@ -941,6 +1059,19 @@ Live desktop state: ${contextSummary}`;
                 for (const part of content?.modelTurn?.parts ?? []) {
                   if (part.inlineData?.data) {
                     clientWs.send(JSON.stringify({ audio: part.inlineData.data }));
+                  }
+                }
+                if (message.toolCall?.functionCalls?.length) {
+                  for (const call of message.toolCall.functionCalls) {
+                    clientWs.send(
+                      JSON.stringify({
+                        toolCall: {
+                          id: call.id ?? `call-${Date.now()}`,
+                          name: call.name ?? "",
+                          args: call.args ?? {},
+                        },
+                      })
+                    );
                   }
                 }
                 if (content?.interrupted) {
@@ -990,12 +1121,28 @@ Live desktop state: ${contextSummary}`;
 
     clientWs.on("message", (raw) => {
       try {
-        const msg = JSON.parse(raw.toString()) as { audio?: string; text?: string };
+        const msg = JSON.parse(raw.toString()) as {
+          audio?: string;
+          text?: string;
+          toolResponse?: { id: string; name: string; result: string };
+        };
         if (!session) {
           // Only queue optional text setup notes; never burst stale mic audio frames before ready
           if (typeof msg.text === "string" && msg.text.trim().length > 0 && pendingMessages.length < 4) {
             pendingMessages.push({ text: msg.text.trim().slice(0, 500) });
           }
+          return;
+        }
+        if (msg.toolResponse && msg.toolResponse.id && msg.toolResponse.name) {
+          session.sendToolResponse({
+            functionResponses: [
+              {
+                id: msg.toolResponse.id,
+                name: msg.toolResponse.name,
+                response: { result: msg.toolResponse.result ?? "Done." },
+              },
+            ],
+          });
           return;
         }
         if (typeof msg.audio === "string" && msg.audio.length > 0) {
@@ -1027,7 +1174,7 @@ Live desktop state: ${contextSummary}`;
         return;
       }
       if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.send(JSON.stringify({ ready: true, model: LIVE_MODEL }));
+        clientWs.send(JSON.stringify({ ready: true, model: LIVE_MODEL, voiceName }));
       }
       for (const queued of pendingMessages.splice(0)) {
         if (queued.text) {

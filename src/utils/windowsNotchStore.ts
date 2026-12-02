@@ -39,6 +39,8 @@ export const DEFAULT_WINDOWS_NOTCH_SETTINGS: WindowsNotchSettings = {
   batteryPercent: 86,
   batteryCharging: true,
   lowStorageGb: 142,
+  companionRoaming: false,
+  geminiVoiceName: "Kore",
 };
 
 export const INITIAL_MEDIA_TRACKS: MediaTrackItem[] = [

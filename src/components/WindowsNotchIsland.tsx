@@ -115,7 +115,7 @@ interface WindowsNotchIslandProps {
   onStartBreakNow: () => void;
   onOpenPrivacyScreen: () => void;
   onSimulateGesture: (gesture: "fist" | "palm" | "hold_cancel") => void;
-  onSimulateClaps: (count: 2 | 3) => void;
+  onSimulateClaps: (count: 2 | 3 | 4) => void;
   onCheckUpdates: () => void;
 
   // Chats
@@ -388,8 +388,12 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-sky-200 truncate">
                         {voiceStatus === "speaking"
-                          ? liveAssistantCaption || "Jango is speaking..."
-                          : liveUserCaption || "Listening via Gemini Live..."}
+                          ? `✨ ${liveAssistantCaption || `Notch (${settings.geminiVoiceName || "Kore"}) is speaking...`}`
+                          : liveUserCaption
+                          ? `🗣 ${liveUserCaption}`
+                          : liveAssistantCaption
+                          ? `✨ ${liveAssistantCaption}`
+                          : `🎙 Listening (${settings.geminiVoiceName || "Kore"})...`}
                       </p>
                     </div>
                   ) : isPlaying ? (
@@ -475,6 +479,33 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                 <span className="text-xs font-mono tabular-nums font-semibold text-white">
                   {clockText}
                 </span>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    props.onToggleVoiceLive();
+                  }}
+                  title={
+                    voiceStatus !== "disconnected"
+                      ? "Stop Talk with the Notch (Ctrl+Alt+T or 4 claps)"
+                      : "Talk with the Notch · Gemini Live (Ctrl+Alt+T or 4 claps)"
+                  }
+                  aria-label={voiceStatus !== "disconnected" ? "Stop Gemini Live" : "Talk with the Notch"}
+                  className={`p-1 rounded-lg border transition-colors ${
+                    voiceStatus === "speaking"
+                      ? "bg-emerald-500/25 border-emerald-400/50 text-emerald-200 animate-pulse"
+                      : voiceStatus !== "disconnected"
+                      ? "bg-rose-500/25 border-rose-400/50 text-rose-200"
+                      : "bg-white/[0.06] hover:bg-white/14 border-white/10 text-sky-200"
+                  }`}
+                >
+                  {voiceStatus !== "disconnected" ? (
+                    <MicOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Mic className="w-3.5 h-3.5" />
+                  )}
+                </button>
 
                 {isExpanded && (
                   <button

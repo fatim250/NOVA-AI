@@ -46,6 +46,10 @@ public sealed class AppSettings
     public bool CompanionRoaming { get; set; } = false;
     public double? CompanionLeft { get; set; }
     public double? CompanionTop { get; set; }
+
+    // Talk with the Notch (Gemini Live) local-only encrypted setup
+    public string GeminiVoiceName { get; set; } = "Kore";
+    public string EncryptedGeminiApiKey { get; set; } = string.Empty;
 }
 
 public sealed class ShelfEntryRecord
@@ -116,7 +120,27 @@ public sealed class SettingsStore
         {
             cfg.CompanionTop = null;
         }
+        if (string.IsNullOrWhiteSpace(cfg.GeminiVoiceName))
+        {
+            cfg.GeminiVoiceName = "Kore";
+        }
         return cfg;
+    }
+
+    public bool HasGeminiApiKey => !string.IsNullOrWhiteSpace(GetDecryptedGeminiApiKey());
+
+    public string GetDecryptedGeminiApiKey()
+    {
+        if (string.IsNullOrWhiteSpace(Current.EncryptedGeminiApiKey)) return string.Empty;
+        return LocalDpapiSecretStore.UnprotectString(Current.EncryptedGeminiApiKey);
+    }
+
+    public void SetGeminiApiKey(string plainKey)
+    {
+        Current.EncryptedGeminiApiKey = string.IsNullOrWhiteSpace(plainKey)
+            ? string.Empty
+            : LocalDpapiSecretStore.ProtectString(plainKey.Trim());
+        Save();
     }
 
     private static List<TodoItemRecord> CreateStarterTodos() => new()

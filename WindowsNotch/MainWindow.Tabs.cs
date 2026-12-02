@@ -162,14 +162,30 @@ public partial class MainWindow
             && _hudMode is not (ActiveHudMode.PowerCharging or ActiveHudMode.PowerBattery or ActiveHudMode.Usb);
 
         bool wasVisible = PillLyricsRow.Visibility == Visibility.Visible;
-        if (allowLyricsRow && _voiceService.IsSessionActive && !string.IsNullOrWhiteSpace(_liveVoiceCaption))
+        if (allowLyricsRow && _geminiLiveService.IsActive)
         {
+            PillLyricPrefixText.Text = _geminiCaptionPrefix;
+            PillLyricPrefixText.Foreground = _geminiCaptionPrefix == "🗣"
+                ? (Brush)Application.Current.Resources["AccentCyanBrush"]
+                : (Brush)Application.Current.Resources["AccentAmberBrush"];
+            PillLyricSungRun.Text = string.IsNullOrWhiteSpace(_geminiLiveCaption)
+                ? $"Listening ({_settingsStore.Current.GeminiVoiceName})..."
+                : _geminiLiveCaption;
+            PillLyricRestRun.Text = string.Empty;
+            PillLyricsRow.Visibility = Visibility.Visible;
+        }
+        else if (allowLyricsRow && _voiceService.IsSessionActive && !string.IsNullOrWhiteSpace(_liveVoiceCaption))
+        {
+            PillLyricPrefixText.Text = "🗣";
+            PillLyricPrefixText.Foreground = (Brush)Application.Current.Resources["AccentCyanBrush"];
             PillLyricSungRun.Text = _liveVoiceCaption;
             PillLyricRestRun.Text = string.Empty;
             PillLyricsRow.Visibility = Visibility.Visible;
         }
         else if (allowLyricsRow && snap.IsPlaying && captionsOn)
         {
+            PillLyricPrefixText.Text = "♪";
+            PillLyricPrefixText.Foreground = new SolidColorBrush(Color.FromRgb(239, 160, 112));
             var displayLine = !string.IsNullOrWhiteSpace(currLine) ? currLine : $"{snap.Title} — {snap.Artist}";
             int splitIdx = Math.Clamp((int)Math.Round(displayLine.Length * (string.IsNullOrWhiteSpace(currLine) ? 0.55 : progress)), 1, displayLine.Length);
             PillLyricSungRun.Text = displayLine[..splitIdx];
@@ -569,7 +585,8 @@ public partial class MainWindow
         ApplyTile(TileHandGestures, CheckHandGestures, cfg.HandGesturesEnabled);
         ApplyTile(TileClapControls, CheckClapControls, cfg.ClapControlsEnabled);
         ApplyTile(TileHealthyBreaks, CheckHealthyBreaks, cfg.HealthyBreaksEnabled);
-        ApplyTile(TileVoiceAssistant, CheckVoiceAssistant, cfg.TtsVoiceEnabled);
+        TileVoiceAssistant.Style = (_settingsStore.HasGeminiApiKey || cfg.TtsVoiceEnabled) ? activeStyle : idleStyle;
+        CheckVoiceAssistant.Visibility = Visibility.Visible;
         ApplyTile(TileStandbyPrivacy, CheckStandbyPrivacy, cfg.StandbyPrivacyEnabled);
         ApplyTile(TileHideFullscreen, CheckHideFullscreen, cfg.HideInFullscreen);
         ApplyTile(TileAutoUpdates, CheckAutoUpdates, cfg.AutoUpdatesEnabled);
@@ -577,6 +594,7 @@ public partial class MainWindow
         ClapSensorBar.Visibility = cfg.ClapControlsEnabled ? Visibility.Visible : Visibility.Collapsed;
         ControlWifiBtn.Content = cfg.WifiEnabled ? "📶 Wi-Fi HUD" : "📶 Wi-Fi Off";
         ControlBtBtn.Content = cfg.BluetoothEnabled ? "ᛒ BT On" : "ᛒ BT Off";
+        UpdateVoiceSetupUi();
     }
 
     private void ControlTile_Click(object sender, RoutedEventArgs e)
@@ -781,25 +799,433 @@ public partial class MainWindow
     private void TestDoubleClap_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        ClapLevelFill.Width = 48;
-        if (!string.IsNullOrEmpty(_pendingPowerAction))
-        {
-            _pendingPowerAction = null;
-            PowerCountdownBanner.Visibility = Visibility.Collapsed;
-            PrimaryStatusText.Visibility = Visibility.Collapsed;
-            ShowSpeechBubble("Double clap detected — countdown cancelled!", JangoMood.Happy, speak: true, userInitiated: true);
-        }
-        else
-        {
-            ShowSpeechBubble("Double clap calibrated: locks PC or cancels countdown.", JangoMood.Surprised, speak: true, userInitiated: true);
-        }
+        ClapLevelFill.Width = 42;
+        _clapService.TriggerManual(ClapActionKind.DoubleClap);
     }
 
     private void TestTripleClap_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        ClapLevelFill.Width = 54;
-        StartPowerCountdown("restart");
+        ClapLevelFill.Width = 48;
+        _clapService.TriggerManual(ClapActionKind.TripleClap);
+    }
+
+    private void TestQuadClap_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ClapLevelFill.Width = 50;
+        _clapService.TriggerManual(ClapActionKind.QuadClap);
+    }
+
+    private void OnClapDetected(ClapActionKind kind)
+    {
+        Dispatcher.BeginInvoke(async () =>
+        {
+            if (_geminiLiveService.IsSpeaking || _voiceService.IsSpeakingNow) return;
+
+            switch (kind)
+            {
+                case ClapActionKind.DoubleClap:
+                    if (!string.IsNullOrEmpty(_pendingPowerAction))
+                    {
+                        _pendingPowerAction = null;
+                        PowerCountdownBanner.Visibility = Visibility.Collapsed;
+                        PrimaryStatusText.Visibility = Visibility.Collapsed;
+                        ShowSpeechBubble("Double clap detected — countdown cancelled!", JangoMood.Happy, speak: true, userInitiated: true);
+                    }
+                    else
+                    {
+                        ShowSpeechBubble("Double clap calibrated: locks PC or cancels countdown.", JangoMood.Surprised, speak: true, userInitiated: true);
+                    }
+                    break;
+                case ClapActionKind.TripleClap:
+                    StartPowerCountdown("restart");
+                    break;
+                case ClapActionKind.QuadClap:
+                    if (_settingsStore.HasGeminiApiKey)
+                    {
+                        await ToggleTalkWithNotchAsync();
+                    }
+                    else
+                    {
+                        _settingsStore.Current.TtsVoiceEnabled = !_settingsStore.Current.TtsVoiceEnabled;
+                        _settingsStore.Current.VoiceAssistantEnabled = _settingsStore.Current.TtsVoiceEnabled;
+                        _settingsStore.Save();
+                        UpdateVoiceSetupUi();
+                        ShowSpeechBubble(
+                            _settingsStore.Current.TtsVoiceEnabled
+                                ? "4 claps: Speaking voice turned ON."
+                                : "4 claps: Speaking voice turned OFF.",
+                            JangoMood.Happy,
+                            speak: _settingsStore.Current.TtsVoiceEnabled,
+                            userInitiated: true);
+                    }
+                    break;
+            }
+        });
+    }
+
+    // ========================================================================
+    // GEMINI LIVE VOICE SETUP (CONTROL VOICE CHIP) & TALK WITH THE NOTCH
+    // ========================================================================
+    private void UpdateVoiceSetupUi()
+    {
+        var cfg = _settingsStore.Current;
+        bool hasKey = _settingsStore.HasGeminiApiKey;
+        string voice = string.IsNullOrWhiteSpace(cfg.GeminiVoiceName) ? "Kore" : cfg.GeminiVoiceName;
+
+        if (VoiceChipLabelText is not null)
+        {
+            VoiceChipLabelText.Text = hasKey ? $"🎙 Voice · {voice}" : "🎙 Voice Setup";
+        }
+        if (VoiceKeyStatusText is not null)
+        {
+            VoiceKeyStatusText.Text = hasKey
+                ? $"Gemini key encrypted on this PC · Voice: {voice} · 4 claps starts/stops Talk"
+                : "No Gemini key saved · 4 claps toggles speaking voice on/off";
+            VoiceKeyStatusText.Foreground = (Brush)Application.Current.Resources[hasKey ? "AccentEmeraldBrush" : "MutedInkBrush"];
+        }
+        if (TtsVoiceToggleBtn is not null)
+        {
+            TtsVoiceToggleBtn.Content = cfg.TtsVoiceEnabled ? "Speaking Voice: ON" : "Speaking Voice: OFF";
+            TtsVoiceToggleBtn.Style = (Style)Application.Current.Resources[cfg.TtsVoiceEnabled ? "AccentButtonStyle" : "GlassButtonStyle"];
+        }
+        if (TestClap4Btn is not null)
+        {
+            TestClap4Btn.Content = hasKey ? "4 Claps (Talk)" : "4 Claps (Voice)";
+        }
+
+        var active = (Style)Application.Current.Resources["AccentButtonStyle"];
+        var idle = (Style)Application.Current.Resources["GlassButtonStyle"];
+        if (VoiceKoreBtn is not null) VoiceKoreBtn.Style = voice.Equals("Kore", StringComparison.OrdinalIgnoreCase) ? active : idle;
+        if (VoicePuckBtn is not null) VoicePuckBtn.Style = voice.Equals("Puck", StringComparison.OrdinalIgnoreCase) ? active : idle;
+        if (VoiceAoedeBtn is not null) VoiceAoedeBtn.Style = voice.Equals("Aoede", StringComparison.OrdinalIgnoreCase) ? active : idle;
+        if (VoiceCharonBtn is not null) VoiceCharonBtn.Style = voice.Equals("Charon", StringComparison.OrdinalIgnoreCase) ? active : idle;
+        if (VoiceFenrirBtn is not null) VoiceFenrirBtn.Style = voice.Equals("Fenrir", StringComparison.OrdinalIgnoreCase) ? active : idle;
+        if (VoiceZephyrBtn is not null) VoiceZephyrBtn.Style = voice.Equals("Zephyr", StringComparison.OrdinalIgnoreCase) ? active : idle;
+    }
+
+    private void VoiceSetupChip_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        bool open = VoiceSetupPanel.Visibility != Visibility.Visible;
+        VoiceSetupPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        UpdateVoiceSetupUi();
+    }
+
+    private void TtsVoiceToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _settingsStore.Current.TtsVoiceEnabled = !_settingsStore.Current.TtsVoiceEnabled;
+        _settingsStore.Current.VoiceAssistantEnabled = _settingsStore.Current.TtsVoiceEnabled;
+        _settingsStore.Save();
+        UpdateVoiceSetupUi();
+    }
+
+    private void GeminiVoiceSelect_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is Button btn && btn.Tag is string voice)
+        {
+            _settingsStore.Current.GeminiVoiceName = voice;
+            _settingsStore.Save();
+            UpdateVoiceSetupUi();
+            ShowSpeechBubble($"Gemini Live voice set to {voice}.", JangoMood.Happy, speak: false);
+        }
+    }
+
+    private void SaveGeminiKey_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var key = GeminiApiKeyInput.Password?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            ShowSpeechBubble("Paste your Gemini API key from aistudio.google.com first.", JangoMood.Sad, speak: false);
+            return;
+        }
+        _settingsStore.SetGeminiApiKey(key);
+        GeminiApiKeyInput.Clear();
+        UpdateVoiceSetupUi();
+        ShowSpeechBubble("Gemini API key encrypted on this PC! Click 🎙 or press Ctrl+Alt+T to talk.", JangoMood.Happy, speak: true, userInitiated: true);
+    }
+
+    private void ClearGeminiKey_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _settingsStore.SetGeminiApiKey(string.Empty);
+        GeminiApiKeyInput.Clear();
+        UpdateVoiceSetupUi();
+        ShowSpeechBubble("Removed saved Gemini API key from this PC.", JangoMood.Neutral, speak: false);
+    }
+
+    private void OpenAiStudioKey_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        TryShellOpen("https://aistudio.google.com/apikey");
+    }
+
+    private async void HeaderVoiceMic_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        await ToggleTalkWithNotchAsync();
+    }
+
+    private async System.Threading.Tasks.Task ToggleTalkWithNotchAsync()
+    {
+        if (_geminiLiveService.IsActive)
+        {
+            await _geminiLiveService.StopAsync("Conversation ended.");
+            return;
+        }
+
+        var apiKey = _settingsStore.GetDecryptedGeminiApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            TransitionTo(NotchViewState.Expanded);
+            SelectTab("Control");
+            VoiceSetupPanel.Visibility = Visibility.Visible;
+            UpdateVoiceSetupUi();
+            GeminiApiKeyInput.Focus();
+            ShowSpeechBubble(
+                "Add your Gemini API key in Voice Setup to talk live with Gemini (stored encrypted on this PC only).",
+                JangoMood.Happy,
+                speak: true,
+                userInitiated: true);
+            return;
+        }
+
+        if (_voiceService.IsSessionActive)
+        {
+            await _voiceService.StopListeningAsync();
+        }
+        _voiceService.StopSpeaking();
+
+        var (pct, charging, _) = _batteryService.Read();
+        int openTodos = _settingsStore.Todos.Count(t => !t.Completed);
+        string ctx = $"Time {DateTime.Now:HH:mm}, Battery {pct}% ({(charging ? "charging" : "on battery")}), " +
+                     $"Volume {_settingsStore.Current.Volume}%, Brightness {_settingsStore.Current.Brightness}%, " +
+                     $"Media: {(_mediaController.IsPlaying ? _mediaController.Latest.Title : "none")}, Pending tasks: {openTodos}.";
+
+        _geminiCaptionPrefix = "✨";
+        _geminiLiveCaption = $"Connecting ({_settingsStore.Current.GeminiVoiceName})...";
+        UpdateMediaUi(_mediaController.Latest);
+
+        var (started, msg) = await _geminiLiveService.StartAsync(apiKey, _settingsStore.Current.GeminiVoiceName, ctx);
+        if (!started)
+        {
+            _geminiLiveCaption = string.Empty;
+            UpdateMediaUi(_mediaController.Latest);
+            ShowSpeechBubble(msg, JangoMood.Sad, speak: false);
+        }
+    }
+
+    private void OnGeminiLiveStatusChanged(string status)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            bool live = status is "connecting" or "live" or "speaking";
+            HeaderVoiceMicBtn.Content = status switch
+            {
+                "connecting" => "⏳",
+                "speaking" => "⏹",
+                "live" => "⏹",
+                _ => "🎙",
+            };
+            HeaderVoiceMicBtn.Style = (Style)Application.Current.Resources[
+                status == "speaking" ? "EmeraldButtonStyle"
+                : live ? "DangerButtonStyle"
+                : "GlassButtonStyle"];
+            HeaderVoiceMicBtn.ToolTip = live
+                ? "Stop Talk with the Notch (Ctrl+Alt+T or 4 claps)"
+                : "Talk with the Notch (Gemini Live · Ctrl+Alt+T or 4 claps)";
+
+            VoiceLiveBtn.Content = status switch
+            {
+                "connecting" => "🎙 Connecting...",
+                "speaking" => "⏹ Notch Speaking",
+                "live" => "⏹ End Talk",
+                _ => "🎤 Voice Live",
+            };
+            VoiceLiveBtn.Style = (Style)Application.Current.Resources[live ? "DangerButtonStyle" : "GlassButtonStyle"];
+
+            if (status == "speaking")
+            {
+                SetJangoMood(JangoMood.Happy);
+            }
+            else if (status == "disconnected")
+            {
+                _geminiLiveCaption = string.Empty;
+            }
+            UpdateMediaUi(_mediaController.Latest);
+        });
+    }
+
+    private void OnGeminiLiveUserCaption(string text)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _geminiCaptionPrefix = "🗣";
+            _geminiLiveCaption = text.Trim();
+            MediaCaptionText.Text = $"🗣 {_geminiLiveCaption}";
+            UpdateMediaUi(_mediaController.Latest);
+        });
+    }
+
+    private void OnGeminiLiveNotchCaption(string text)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _geminiCaptionPrefix = "✨";
+            _geminiLiveCaption = text.Trim();
+            MediaCaptionText.Text = $"✨ {_geminiLiveCaption}";
+            UpdateMediaUi(_mediaController.Latest);
+        });
+    }
+
+    private void OnGeminiLiveSessionEnded(string reason)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _geminiLiveCaption = string.Empty;
+            UpdateMediaUi(_mediaController.Latest);
+            ShowSpeechBubble(reason, JangoMood.Neutral, speak: false);
+        });
+    }
+
+    private void OnGeminiLiveError(string error)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _geminiLiveCaption = string.Empty;
+            UpdateMediaUi(_mediaController.Latest);
+            ShowSpeechBubble(error, JangoMood.Sad, speak: false);
+        });
+    }
+
+    private System.Threading.Tasks.Task<string> ExecuteGeminiLiveToolAsync(GeminiLiveToolCall call)
+    {
+        return Dispatcher.InvokeAsync(() =>
+        {
+            switch (call.Name)
+            {
+                case "set_volume":
+                {
+                    bool? mute = call.Args["mute"]?.GetValue<bool>();
+                    int? level = call.Args["level"]?.GetValue<int>();
+                    if (mute.HasValue)
+                    {
+                        _settingsStore.Current.Muted = mute.Value;
+                        Win32Native.SendVirtualKey(Win32Native.VkVolumeMute);
+                    }
+                    if (level.HasValue)
+                    {
+                        int next = Math.Clamp(level.Value, 0, 100);
+                        int prev = _settingsStore.Current.Volume;
+                        _settingsStore.Current.Volume = next;
+                        _settingsStore.Current.Muted = next == 0;
+                        int steps = Math.Clamp(Math.Abs(next - prev) / 4, 1, 12);
+                        byte vk = next >= prev ? Win32Native.VkVolumeUp : Win32Native.VkVolumeDown;
+                        for (int i = 0; i < steps; i++) Win32Native.SendVirtualKey(vk);
+                    }
+                    _settingsStore.Save();
+                    InitializeControlTabBindings();
+                    ShowVolumeHud(_settingsStore.Current.Volume, _settingsStore.Current.Muted);
+                    return _settingsStore.Current.Muted ? "Volume muted." : $"Volume set to {_settingsStore.Current.Volume}%.";
+                }
+                case "set_brightness":
+                {
+                    int lvl = Math.Clamp(call.Args["level"]?.GetValue<int>() ?? 80, 10, 100);
+                    _settingsStore.Current.Brightness = lvl;
+                    _settingsStore.Save();
+                    InitializeControlTabBindings();
+                    Win32Native.SetScreenBrightness(lvl);
+                    return $"Screen brightness set to {lvl}%.";
+                }
+                case "control_media":
+                {
+                    var act = (call.Args["action"]?.GetValue<string>() ?? "play_pause").ToLowerInvariant();
+                    if (act.Contains("next")) _mediaController.NextTrack();
+                    else if (act.Contains("prev")) _mediaController.PreviousTrack();
+                    else _mediaController.TogglePlayPause();
+                    return $"Executed media action: {act}.";
+                }
+                case "add_todo":
+                {
+                    var rawTitle = call.Args["title"]?.GetValue<string>() ?? "New reminder";
+                    var parsed = _todoService.Parse(rawTitle, DateTimeOffset.Now);
+                    _settingsStore.Todos.Insert(0, parsed);
+                    _settingsStore.SaveTodos();
+                    RenderTodoList();
+                    return $"Added reminder: {parsed.Title} ({parsed.DueLabel}).";
+                }
+                case "open_app":
+                {
+                    var appName = (call.Args["name"]?.GetValue<string>() ?? string.Empty).Trim();
+                    var lower = appName.ToLowerInvariant();
+                    string exe = lower switch
+                    {
+                        "notepad" => "notepad.exe",
+                        "calc" or "calculator" => "calc.exe",
+                        "explorer" or "files" => "explorer.exe",
+                        "vscode" or "vs code" or "code" => "code",
+                        "terminal" or "cmd" => "wt.exe",
+                        "chrome" => "chrome.exe",
+                        "edge" => "msedge.exe",
+                        "spotify" => "spotify:",
+                        _ => appName,
+                    };
+                    TryShellOpen(exe);
+                    return $"Opened {appName}.";
+                }
+                case "switch_tab":
+                {
+                    var tab = call.Args["tab"]?.GetValue<string>() ?? "Media";
+                    TransitionTo(NotchViewState.Expanded);
+                    SelectTab(tab);
+                    return $"Opened {tab} tab.";
+                }
+                case "control_power":
+                {
+                    var act = (call.Args["action"]?.GetValue<string>() ?? string.Empty).ToLowerInvariant();
+                    if (act == "lock") { Win32Native.LockWorkStation(); return "Locking Windows."; }
+                    if (act == "sleep") { Win32Native.PutPcToSleep(); return "Putting PC to sleep."; }
+                    if (act == "restart" || act == "shutdown") { StartPowerCountdown(act); return $"Started 10-second {act} countdown."; }
+                    if (act == "cancel")
+                    {
+                        _pendingPowerAction = null;
+                        PowerCountdownBanner.Visibility = Visibility.Collapsed;
+                        PrimaryStatusText.Visibility = Visibility.Collapsed;
+                        return "Cancelled power countdown.";
+                    }
+                    return "Unknown power command.";
+                }
+                case "toggle_roaming":
+                {
+                    bool roam = call.Args["roam"]?.GetValue<bool>() ?? !_settingsStore.Current.CompanionRoaming;
+                    if (roam) LaunchOrRestoreRoamingCompanion();
+                    else DockRoamingCompanion();
+                    return roam ? "3D robot companion is now roaming." : "3D robot companion docked back into Notch.";
+                }
+                case "start_break":
+                {
+                    LaunchHealthyBreakOverlay();
+                    return "Started healthy break overlay.";
+                }
+                case "open_privacy_standby":
+                {
+                    TogglePrivacyScreen();
+                    return "Toggled Privacy Standby screen.";
+                }
+                case "get_system_status":
+                {
+                    var (pct, charging, _) = _batteryService.Read();
+                    int openTodos = _settingsStore.Todos.Count(t => !t.Completed);
+                    return $"Time {DateTime.Now:h:mm tt}, battery {pct}% ({(charging ? "charging" : "on battery")}), volume {_settingsStore.Current.Volume}%, pending tasks {openTodos}.";
+                }
+                default:
+                    return $"Action {call.Name} acknowledged.";
+            }
+        }).Task;
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
@@ -1235,36 +1661,72 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // BOTTOM VOICE LIVE & QUICK COMMAND BAR
+    // BOTTOM VOICE LIVE (IN-APP ONLY — NO WIN+H), SPEAK & QUICK COMMAND BAR
     // ========================================================================
+    private void SpeakBriefing_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var typed = CommandInputBox.Text.Trim();
+        if (!string.IsNullOrEmpty(typed))
+        {
+            ExecuteQuickCommand(typed);
+            return;
+        }
+        SpeakLiveBriefing();
+    }
+
+    private void SpeakLiveBriefing()
+    {
+        var (pct, charging, _) = _batteryService.Read();
+        int openTodos = _settingsStore.Todos.Count(t => !t.Completed);
+        var hour = DateTime.Now.Hour;
+        string greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+        string powerPart = charging ? $"charging at {pct} percent" : $"on battery at {pct} percent";
+        string mediaPart = _mediaController.IsPlaying
+            ? $" Playing {_mediaController.Latest.Title}."
+            : string.Empty;
+        string todoPart = openTodos > 0
+            ? $" You have {openTodos} pending {(openTodos == 1 ? "task" : "tasks")}."
+            : " Your to-do list is clear.";
+
+        var briefing = $"{greeting}! It's {DateTime.Now:h:mm tt}, {powerPart}.{mediaPart}{todoPart}";
+        ShowSpeechBubble(briefing, JangoMood.Happy, speak: true, userInitiated: true);
+    }
+
     private async void VoiceLive_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        if (_geminiLiveService.IsActive || _settingsStore.HasGeminiApiKey)
+        {
+            await ToggleTalkWithNotchAsync();
+            return;
+        }
         if (_voiceService.IsSessionActive)
         {
             await _voiceService.StopListeningAsync();
             _liveVoiceCaption = string.Empty;
-            ShowSpeechBubble("Voice Live paused.", JangoMood.Neutral, speak: false);
+            ShowSpeechBubble("Voice listener paused. I can still speak whenever you type or click Speak.", JangoMood.Neutral, speak: true, userInitiated: true);
             UpdateMediaUi(_mediaController.Latest);
             return;
         }
 
-        VoiceLiveBtn.Content = "🎤 Connecting...";
+        VoiceLiveBtn.Content = "🎤 Starting...";
         var (started, _) = await _voiceService.StartListeningAsync();
         if (started)
         {
-            _liveVoiceCaption = "Listening... say roam, dock, play, or add a task";
-            ShowSpeechBubble("Voice Live is listening! Speak anytime.", JangoMood.Happy, speak: true, userInitiated: true);
+            _liveVoiceCaption = "Listening inside Notch... say status, play, roam, or add a task";
+            ShowSpeechBubble("I'm listening right here inside Notch. How can I help?", JangoMood.Happy, speak: true, userInitiated: true);
             UpdateMediaUi(_mediaController.Latest);
         }
         else
         {
-            Activate();
+            // Never launch Windows Voice Typing (Win+H); stay 100% inside Notch and speak clearly via TTS
+            VoiceLiveBtn.Content = "🎤 Voice Live";
+            VoiceLiveBtn.Style = (Style)Application.Current.Resources["GlassButtonStyle"];
             CommandInputBox.Focus();
-            Win32Native.ToggleWindowsVoiceTyping();
             ShowSpeechBubble(
-                "Opened Windows Voice Typing (Win+H). Speak and press Enter, or enable Online Speech Recognition in Windows Settings.",
-                JangoMood.Surprised,
+                "No active desktop microphone was available, so I kept Windows mic off. Type a command or click Speak and I'll talk back directly!",
+                JangoMood.Happy,
                 speak: true,
                 userInitiated: true);
         }
@@ -1300,8 +1762,8 @@ public partial class MainWindow
     {
         Dispatcher.BeginInvoke(() =>
         {
-            VoiceLiveBtn.Content = active ? "🎤 Listening..." : "🎤 Voice Live";
-            VoiceLiveBtn.Style = (Style)Application.Current.Resources[active ? "AccentButtonStyle" : "GlassButtonStyle"];
+            VoiceLiveBtn.Content = active ? "🔴 Listening..." : "🎤 Voice Live";
+            VoiceLiveBtn.Style = (Style)Application.Current.Resources[active ? "EmeraldButtonStyle" : "GlassButtonStyle"];
             if (!active)
             {
                 _liveVoiceCaption = string.Empty;
@@ -1341,7 +1803,21 @@ public partial class MainWindow
         CommandInputBox.Clear();
         var lower = text.ToLowerInvariant();
 
-        if (lower.Contains("roam") || lower.Contains("pop out"))
+        if (lower.Contains("stop listening"))
+        {
+            await _voiceService.StopListeningAsync();
+            ShowSpeechBubble("Stopped listening. I'm here whenever you need me.", JangoMood.Neutral, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("stop speaking") || lower == "quiet" || lower == "be quiet")
+        {
+            _voiceService.StopSpeaking();
+            ShowSpeechBubble("Muted my voice for now.", JangoMood.Neutral, speak: false);
+        }
+        else if (lower.Contains("briefing") || lower.Contains("read status") || lower == "status")
+        {
+            SpeakLiveBriefing();
+        }
+        else if (lower.Contains("roam") || lower.Contains("pop out"))
         {
             LaunchOrRestoreRoamingCompanion();
             ShowSpeechBubble("3D robot companion is now roaming your desktop!", JangoMood.Happy, speak: true, userInitiated: true);
@@ -1350,34 +1826,92 @@ public partial class MainWindow
         {
             DockRoamingCompanion();
         }
+        else if (lower.Contains("volume up"))
+        {
+            int next = Math.Clamp(_settingsStore.Current.Volume + 10, 0, 100);
+            _settingsStore.Current.Volume = next;
+            _settingsStore.Current.Muted = false;
+            _settingsStore.Save();
+            Win32Native.SendVirtualKey(Win32Native.VkVolumeUp);
+            InitializeControlTabBindings();
+            TransitionTo(NotchViewState.Collapsed);
+            ShowVolumeHud(next, false);
+            ShowSpeechBubble($"Volume raised to {next} percent.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("volume down"))
+        {
+            int next = Math.Clamp(_settingsStore.Current.Volume - 10, 0, 100);
+            _settingsStore.Current.Volume = next;
+            _settingsStore.Current.Muted = next == 0;
+            _settingsStore.Save();
+            Win32Native.SendVirtualKey(Win32Native.VkVolumeDown);
+            InitializeControlTabBindings();
+            TransitionTo(NotchViewState.Collapsed);
+            ShowVolumeHud(next, next == 0);
+            ShowSpeechBubble($"Volume lowered to {next} percent.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
         else if (lower.Contains("volume"))
         {
             TransitionTo(NotchViewState.Collapsed);
             ShowVolumeHud(_settingsStore.Current.Volume, _settingsStore.Current.Muted);
+            ShowSpeechBubble($"Volume is at {_settingsStore.Current.Volume} percent.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("wifi") || lower.Contains("wi-fi"))
         {
+            var ssid = _networkService.GetActiveWifiName(_settingsStore.Current.LastWifiName);
             TransitionTo(NotchViewState.Collapsed);
-            ShowWifiHud(_networkService.GetActiveWifiName(_settingsStore.Current.LastWifiName));
+            ShowWifiHud(ssid);
+            ShowSpeechBubble($"Connected to {ssid}.", JangoMood.Happy, speak: true, userInitiated: true);
         }
-        else if (lower is "hello" or "hi" or "hey" || lower.StartsWith("hello ") || lower.StartsWith("hi ") || lower.StartsWith("hey jango"))
+        else if (lower.StartsWith("open "))
         {
-            ShowSpeechBubble("Hey! I'm live and listening. Say roam, dock, play, captions, or add a reminder.", JangoMood.Happy, speak: true, userInitiated: true);
+            var target = lower[5..].Trim();
+            string? matchedTab = target switch
+            {
+                "media" => "Media",
+                "apps" => "Apps",
+                "shelf" => "Shelf",
+                "control" or "controls" => "Control",
+                "chats" or "chat" => "Chats",
+                "search" => "Search",
+                "activity" => "Activity",
+                "alerts" or "notifications" => "Alerts",
+                "todo" or "to-do" or "tasks" => "Todo",
+                _ => null,
+            };
+            if (matchedTab is not null)
+            {
+                TransitionTo(NotchViewState.Expanded);
+                SelectTab(matchedTab);
+                ShowSpeechBubble($"Opened {matchedTab}.", JangoMood.Happy, speak: true, userInitiated: true);
+            }
+            else
+            {
+                ShowSpeechBubble($"Try opening Media, Apps, Shelf, Control, Chats, Search, Activity, Alerts, or To-do.", JangoMood.Neutral, speak: true, userInitiated: true);
+            }
+        }
+        else if (lower is "hello" or "hi" or "hey" || lower.StartsWith("hello ") || lower.StartsWith("hi ") || lower.StartsWith("hey jango") || lower.StartsWith("hey notch") || lower.Contains("good morning") || lower.Contains("good evening"))
+        {
+            ShowSpeechBubble("Hey! I'm Notch, speaking directly from my built-in voice. Ask me for a status briefing, music control, or reminders.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("how are you"))
         {
-            ShowSpeechBubble("Doing great! Smooth 60 FPS GPU transforms and ready to help.", JangoMood.Love, speak: true, userInitiated: true);
+            ShowSpeechBubble("Doing great! Smooth 60 FPS GPU animations and ready to help.", JangoMood.Love, speak: true, userInitiated: true);
         }
         else if (lower.Contains("what time") || lower == "time")
         {
             ShowSpeechBubble($"It is currently {DateTime.Now:h:mm tt}.", JangoMood.Happy, speak: true, userInitiated: true);
+        }
+        else if (lower.Contains("what day") || lower == "date" || lower.Contains("today's date"))
+        {
+            ShowSpeechBubble($"Today is {DateTime.Now:dddd, MMMM d}.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("battery"))
         {
             var (pct, charging, _) = _batteryService.Read();
             TransitionTo(NotchViewState.Collapsed);
             ShowPowerHud(charging, pct);
-            ShowSpeechBubble($"Battery is at {pct}% and {(charging ? "charging" : "running on battery")}.", JangoMood.Happy, speak: true, userInitiated: true);
+            ShowSpeechBubble($"Battery is at {pct} percent and {(charging ? "charging" : "running on battery")}.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("caption") || lower.Contains("lyrics"))
         {
@@ -1386,7 +1920,7 @@ public partial class MainWindow
             _settingsStore.Save();
             UpdateCaptionsButtonUi();
             UpdateMediaUi(_mediaController.Latest);
-            ShowSpeechBubble(enable ? "Live captions and synced lyrics are ON." : "Live captions turned OFF.", JangoMood.Happy, speak: true, userInitiated: true);
+            ShowSpeechBubble(enable ? "Live captions and synced lyrics are now on." : "Live captions turned off.", JangoMood.Happy, speak: true, userInitiated: true);
         }
         else if (lower.Contains("mute") || lower.Contains("unmute"))
         {
@@ -1435,7 +1969,7 @@ public partial class MainWindow
         }
         else
         {
-            ShowSpeechBubble($"Heard \"{text}\". Try 'roam', 'dock', 'volume', 'wifi', 'play', 'captions', or 'add call mom at 5pm'.", JangoMood.Happy, speak: true, userInitiated: true);
+            ShowSpeechBubble($"Got it: \"{text}\". Try 'status briefing', 'roam', 'play', 'volume up', 'wifi', or 'add call mom at 5pm'.", JangoMood.Happy, speak: true, userInitiated: true);
         }
     }
 

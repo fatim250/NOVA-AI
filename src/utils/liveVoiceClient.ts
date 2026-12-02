@@ -6,16 +6,25 @@
  * nextStartTime scheduling for model audio playback.
  */
 
+export interface LiveVoiceToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
 export interface LiveVoiceCallbacks {
   onStatusChange: (status: "connecting" | "live" | "speaking" | "disconnected") => void;
   onInputTranscript: (delta: string) => void;
   onOutputTranscript: (delta: string) => void;
   onTurnComplete: () => void;
+  onToolCall?: (call: LiveVoiceToolCall) => string | Promise<string>;
+  onAutoEnded?: (reason: string) => void;
   onError: (message: string, retryable: boolean) => void;
 }
 
 const TARGET_INPUT_SAMPLE_RATE = 16000;
 const ECHO_COOLDOWN_MS = 550;
+const SILENCE_AUTO_END_MS = 60_000;
 
 /**
  * Downsamples mono Float32 PCM from any browser hardware sample rate (e.g. 48kHz / 44.1kHz)
@@ -135,17 +144,20 @@ export class LiveVoiceSession {
   private modelTurnActive = false;
   private echoCooldownUntil = 0;
   private silentFrameBase64 = "";
+  private lastActivityMs = 0;
+  private silenceTimer: number | null = null;
   private callbacks: LiveVoiceCallbacks;
 
   constructor(callbacks: LiveVoiceCallbacks) {
     this.callbacks = callbacks;
   }
 
-  async start(memoryContextNote?: string): Promise<void> {
+  async start(memoryContextNote?: string, voiceName = "Kore"): Promise<void> {
     this.disposed = false;
     this.micStarted = false;
     this.modelTurnActive = false;
     this.echoCooldownUntil = 0;
+    this.lastActivityMs = Date.now();
     this.callbacks.onStatusChange("connecting");
 
     try {
@@ -167,21 +179,32 @@ export class LiveVoiceSession {
     }
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live`);
+    const ws = new WebSocket(
+      `${protocol}//${window.location.host}/ws/live?voice=${encodeURIComponent(voiceName || "Kore")}`
+    );
     this.ws = ws;
 
     this.inputCtx = new AudioContext({ sampleRate: TARGET_INPUT_SAMPLE_RATE });
     this.outputCtx = new AudioContext({ sampleRate: 24000 });
     this.nextStartTime = this.outputCtx.currentTime;
 
+    this.silenceTimer = window.setInterval(() => {
+      if (this.disposed || this.isEchoGated()) return;
+      if (Date.now() - this.lastActivityMs >= SILENCE_AUTO_END_MS) {
+        this.callbacks.onAutoEnded?.("Ended live voice conversation after 1 minute of silence.");
+        this.stop();
+      }
+    }, 2000);
+
     ws.onopen = () => {
       if (this.disposed) {
         ws.close();
         return;
       }
-      if (memoryContextNote) {
-        ws.send(JSON.stringify({ text: memoryContextNote }));
-      }
+      const greetingPrompt = memoryContextNote
+        ? `${memoryContextNote} Please greet the user warmly in one short sentence and ask how you can help.`
+        : "Hello! Please greet the user warmly in one short sentence and ask how you can help.";
+      ws.send(JSON.stringify({ text: greetingPrompt }));
     };
 
     ws.onmessage = (event) => {
@@ -192,6 +215,7 @@ export class LiveVoiceSession {
           audio?: string;
           inputTranscript?: string;
           outputTranscript?: string;
+          toolCall?: LiveVoiceToolCall;
           interrupted?: boolean;
           turnComplete?: boolean;
           sessionClosed?: boolean;
@@ -200,21 +224,40 @@ export class LiveVoiceSession {
         };
 
         if (msg.ready) {
+          this.lastActivityMs = Date.now();
           this.callbacks.onStatusChange("live");
           if (!this.micStarted) {
             void this.startMicStreaming();
           }
         }
         if (msg.inputTranscript) {
+          this.lastActivityMs = Date.now();
           this.callbacks.onInputTranscript(msg.inputTranscript);
         }
         if (msg.outputTranscript) {
+          this.lastActivityMs = Date.now();
           this.callbacks.onOutputTranscript(msg.outputTranscript);
         }
         if (msg.audio) {
+          this.lastActivityMs = Date.now();
           this.modelTurnActive = true;
           this.callbacks.onStatusChange("speaking");
           this.schedulePcm24kChunk(msg.audio);
+        }
+        if (msg.toolCall && this.callbacks.onToolCall) {
+          this.lastActivityMs = Date.now();
+          const call = msg.toolCall;
+          Promise.resolve(this.callbacks.onToolCall(call))
+            .then((result) => {
+              if (!this.disposed && this.ws && this.ws.readyState === WebSocket.OPEN) {
+                this.ws.send(
+                  JSON.stringify({
+                    toolResponse: { id: call.id, name: call.name, result: result || "Done." },
+                  })
+                );
+              }
+            })
+            .catch(() => {});
         }
         if (msg.interrupted) {
           this.modelTurnActive = false;
@@ -308,6 +351,13 @@ export class LiveVoiceSession {
       }
 
       const rawSamples = e.inputBuffer.getChannelData(0);
+      let sumSq = 0;
+      for (let i = 0; i < rawSamples.length; i += 4) {
+        sumSq += rawSamples[i] * rawSamples[i];
+      }
+      if (Math.sqrt(sumSq / Math.max(1, rawSamples.length / 4)) > 0.018) {
+        this.lastActivityMs = Date.now();
+      }
       const pcm16k = downsampleTo16k(rawSamples, actualRate);
       const base64 = float32ToPcm16Base64(pcm16k);
       this.ws.send(JSON.stringify({ audio: base64 }));
@@ -383,6 +433,10 @@ export class LiveVoiceSession {
     this.disposed = true;
     this.micStarted = false;
     this.modelTurnActive = false;
+    if (this.silenceTimer !== null) {
+      window.clearInterval(this.silenceTimer);
+      this.silenceTimer = null;
+    }
     this.flushPlaybackQueue();
 
     try {

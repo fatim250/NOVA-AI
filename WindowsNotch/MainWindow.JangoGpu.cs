@@ -159,7 +159,19 @@ public partial class MainWindow
         JangoIrisOffset.X += (_targetGazeX - JangoIrisOffset.X) * 0.22;
         JangoIrisOffset.Y += (_targetGazeY - JangoIrisOffset.Y) * 0.22;
 
-        if (_mediaController.IsPlaying)
+        bool isSpeaking = _geminiLiveService.IsSpeaking || _voiceService.IsSpeakingNow;
+        if (isSpeaking)
+        {
+            double t = Environment.TickCount64 / 120.0;
+            JangoBodyOffset.Y = Math.Sin(t * 1.9) * -2.1;
+            MediaEqPanel.Visibility = Visibility.Visible;
+            EqBar1.Height = 5.0 + Math.Abs(Math.Sin(t * 1.6)) * 9.0;
+            EqBar2.Height = 6.0 + Math.Abs(Math.Cos(t * 1.9)) * 9.5;
+            EqBar3.Height = 7.0 + Math.Abs(Math.Sin(t * 1.5 + 0.6)) * 9.5;
+            EqBar4.Height = 5.5 + Math.Abs(Math.Cos(t * 1.7 + 1.2)) * 9.0;
+            EqBar5.Height = 4.5 + Math.Abs(Math.Sin(t * 1.4 + 2.0)) * 8.0;
+        }
+        else if (_mediaController.IsPlaying)
         {
             double t = Environment.TickCount64 / 150.0;
             JangoBodyOffset.Y = Math.Sin(t * 1.1) * -1.3;

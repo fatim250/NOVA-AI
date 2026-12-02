@@ -562,9 +562,18 @@ interface ControlTabProps {
   onStartBreakNow: () => void;
   onOpenPrivacyScreen: () => void;
   onSimulateGesture: (gesture: "fist" | "palm" | "hold_cancel") => void;
-  onSimulateClaps: (count: 2 | 3) => void;
+  onSimulateClaps: (count: 2 | 3 | 4) => void;
   onCheckUpdates: () => void;
 }
+
+const GEMINI_LIVE_VOICES: Array<WindowsNotchSettings["geminiVoiceName"]> = [
+  "Kore",
+  "Puck",
+  "Aoede",
+  "Charon",
+  "Fenrir",
+  "Zephyr",
+];
 
 export const ControlTabView: React.FC<ControlTabProps> = ({
   settings,
@@ -584,6 +593,7 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
   onCheckUpdates,
 }) => {
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [cameraError, setCameraError] = useState("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -755,12 +765,19 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
       {/* Feature Toggles Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
         {toggleRows.map((item) => {
-          const active = Boolean(settings[item.key]);
+          const isVoiceChip = item.key === "voiceAssistantEnabled";
+          const active = isVoiceChip ? voiceSetupOpen || Boolean(settings.voiceAssistantEnabled) : Boolean(settings[item.key]);
           return (
             <button
               key={item.key}
               type="button"
-              onClick={() => onUpdateSettings({ [item.key]: !active })}
+              onClick={() => {
+                if (isVoiceChip) {
+                  setVoiceSetupOpen((v) => !v);
+                } else {
+                  onUpdateSettings({ [item.key]: !Boolean(settings[item.key]) });
+                }
+              }}
               className={`px-2.5 py-2 rounded-xl border text-left transition-colors flex items-center justify-between gap-1.5 ${
                 active
                   ? "bg-sky-500/14 border-sky-400/35 text-white"
@@ -769,13 +786,62 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
             >
               <span className="flex items-center gap-1.5 text-[11px] font-medium truncate">
                 {item.icon}
-                <span className="truncate">{item.label}</span>
+                <span className="truncate">
+                  {isVoiceChip ? `Voice · ${settings.geminiVoiceName || "Kore"}` : item.label}
+                </span>
               </span>
               {active && <Check className="w-3 h-3 text-sky-300 shrink-0" />}
             </button>
           );
         })}
       </div>
+
+      {/* Gemini Live Voice Setup Drawer (opened from Voice chip) */}
+      {voiceSetupOpen && (
+        <div className="rounded-xl bg-sky-500/10 border border-sky-400/25 p-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold text-white">
+                🎙 Talk with the Notch · Gemini Live Voice
+              </p>
+              <p className="text-[10px] text-slate-300">
+                Click header mic, press Ctrl+Alt+T, or clap 4 times. Mic mutes automatically while Notch speaks.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ ttsEnabled: !settings.ttsEnabled })}
+              className={`px-2 py-1 rounded-lg border text-[10px] font-medium ${
+                settings.ttsEnabled
+                  ? "bg-sky-500/20 border-sky-400/40 text-sky-100"
+                  : "bg-white/[0.06] border-white/10 text-slate-300"
+              }`}
+            >
+              Speaking Voice: {settings.ttsEnabled ? "ON" : "OFF"}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] text-slate-400 mr-1">Voice:</span>
+            {GEMINI_LIVE_VOICES.map((voice) => {
+              const selected = (settings.geminiVoiceName || "Kore") === voice;
+              return (
+                <button
+                  key={voice}
+                  type="button"
+                  onClick={() => onUpdateSettings({ geminiVoiceName: voice })}
+                  className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-medium transition-colors ${
+                    selected
+                      ? "bg-sky-500/25 border-sky-400/50 text-white"
+                      : "bg-white/[0.05] border-white/10 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {voice}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Camera Calibration, Clap Monitor, Break & Standby Triggers, Updates */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/8">
@@ -900,14 +966,21 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
               onClick={() => onSimulateClaps(2)}
               className="px-2 py-0.5 rounded bg-white/8 hover:bg-white/14 text-slate-200"
             >
-              2 Claps (Lock / Cancel)
+              2 Claps
             </button>
             <button
               type="button"
               onClick={() => onSimulateClaps(3)}
               className="px-2 py-0.5 rounded bg-white/8 hover:bg-white/14 text-slate-200"
             >
-              3 Claps (Restart)
+              3 Claps
+            </button>
+            <button
+              type="button"
+              onClick={() => onSimulateClaps(4)}
+              className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-100"
+            >
+              4 Claps (Talk)
             </button>
           </div>
         </div>

@@ -1,4 +1,4 @@
-export type ClapAction = "double_clap" | "triple_clap";
+export type ClapAction = "double_clap" | "triple_clap" | "quad_clap";
 
 export interface ClapClassifierOptions {
   minGapMs?: number;
@@ -10,9 +10,10 @@ export interface ClapClassifierOptions {
 /**
  * Pure deterministic clap sequence state machine:
  * - Filters impulses too close together (< 130ms = echo/reverb or keyboard bounce)
- * - Rejects rapid bursts >= 4 impulses (applause, music beats, typing)
+ * - Rejects rapid bursts >= 5 impulses (applause, music beats, typing)
  * - Classifies 2 clean distinct claps -> "double_clap" (lock or cancel countdown)
  * - Classifies 3 clean distinct claps -> "triple_clap" (start restart countdown)
+ * - Classifies 4 clean distinct claps -> "quad_clap" (start/stop Gemini Live or toggle speaking voice)
  */
 export class ClapSequenceClassifier {
   private readonly minGapMs: number;
@@ -25,7 +26,7 @@ export class ClapSequenceClassifier {
     this.minGapMs = opts.minGapMs ?? 130;
     this.maxGapMs = opts.maxGapMs ?? 780;
     this.settleWindowMs = opts.settleWindowMs ?? 650;
-    this.applauseRejectCount = opts.applauseRejectCount ?? 4;
+    this.applauseRejectCount = opts.applauseRejectCount ?? 5;
   }
 
   public recordImpulse(nowMs: number, isSuppressed = false): number {
@@ -65,6 +66,7 @@ export class ClapSequenceClassifier {
     }
     if (count === 2) return "double_clap";
     if (count === 3) return "triple_clap";
+    if (count === 4) return "quad_clap";
     return null;
   }
 

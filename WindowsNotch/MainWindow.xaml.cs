@@ -48,6 +48,7 @@ public partial class MainWindow : Window
     private readonly GestureTrackingService _gestureService = new();
     private readonly UpdateService _updateService = new();
     private readonly SpeechAndGeminiService _voiceService = new();
+    private readonly GeminiLiveService _geminiLiveService = new();
     private readonly PhoneLinkService _phoneLinkService = new();
 
     private readonly DispatcherTimer _systemTick = new();
@@ -71,6 +72,8 @@ public partial class MainWindow : Window
     private int _powerCountdownSec;
     private AlertEntry? _activeDropletAlert;
     private string _liveVoiceCaption = string.Empty;
+    private string _geminiCaptionPrefix = "✨";
+    private string _geminiLiveCaption = string.Empty;
 
     public MainWindow(string[]? startupArgs = null)
     {
@@ -112,6 +115,7 @@ public partial class MainWindow : Window
     {
         _hwnd = new WindowInteropHelper(this).Handle;
         Win32Native.RegisterPrivacyHotkey(_hwnd);
+        Win32Native.RegisterTalkHotkey(_hwnd);
 
         var source = HwndSource.FromHwnd(_hwnd);
         source?.AddHook(WndProc);
@@ -129,12 +133,23 @@ public partial class MainWindow : Window
         UpdateCaptionsButtonUi();
         UpdateGlassFinishButtonsUi();
         UpdateRoamCompanionUi();
+        UpdateVoiceSetupUi();
         SelectTab("Media");
 
         _lyricsService.LyricsUpdated += () => Dispatcher.BeginInvoke(() => UpdateMediaUi(_mediaController.Latest));
         _voiceService.HypothesisReceived += OnVoiceHypothesis;
         _voiceService.FinalTranscriptReceived += OnVoiceFinalTranscript;
         _voiceService.ListeningStateChanged += OnVoiceListeningStateChanged;
+
+        _geminiLiveService.StatusChanged += OnGeminiLiveStatusChanged;
+        _geminiLiveService.UserCaptionReceived += OnGeminiLiveUserCaption;
+        _geminiLiveService.NotchCaptionReceived += OnGeminiLiveNotchCaption;
+        _geminiLiveService.SessionEnded += OnGeminiLiveSessionEnded;
+        _geminiLiveService.ErrorOccurred += OnGeminiLiveError;
+        _geminiLiveService.ToolExecutor = ExecuteGeminiLiveToolAsync;
+
+        _clapService.IsSuppressed = () => _isSystemLocked || _geminiLiveService.IsSpeaking || _voiceService.IsSpeakingNow;
+        _clapService.ClapDetected += OnClapDetected;
 
         InitializeGpuJango();
         NotchShell.MouseWheel += (_, wheelArgs) =>
@@ -1105,6 +1120,7 @@ public partial class MainWindow : Window
             _gestureService.PauseForLock();
             _clapService.PauseForLock();
             _voiceService.StopForLock();
+            _geminiLiveService.StopForLock();
             StopPrivacyAndBreakForLock();
         }
         else if (e.Reason == SessionSwitchReason.SessionUnlock)
@@ -1119,12 +1135,24 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == Win32Native.WmHotkey && wParam.ToInt32() == Win32Native.PrivacyHotkeyId)
+        if (msg == Win32Native.WmHotkey)
         {
-            if (!_isSystemLocked && !_isFullscreenAppActive)
+            int id = wParam.ToInt32();
+            if (id == Win32Native.PrivacyHotkeyId)
             {
-                TogglePrivacyScreen();
-                handled = true;
+                if (!_isSystemLocked && !_isFullscreenAppActive)
+                {
+                    TogglePrivacyScreen();
+                    handled = true;
+                }
+            }
+            else if (id == Win32Native.TalkHotkeyId)
+            {
+                if (!_isSystemLocked)
+                {
+                    _ = ToggleTalkWithNotchAsync();
+                    handled = true;
+                }
             }
         }
         return IntPtr.Zero;
@@ -1135,6 +1163,7 @@ public partial class MainWindow : Window
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         Win32Native.UnregisterPrivacyHotkey(_hwnd);
+        Win32Native.UnregisterTalkHotkey(_hwnd);
         _systemTick.Stop();
         _bubbleHideTimer.Stop();
         _dropletHideTimer.Stop();
@@ -1148,5 +1177,6 @@ public partial class MainWindow : Window
         _gestureService.Dispose();
         _clapService.Dispose();
         _voiceService.Dispose();
+        _geminiLiveService.Dispose();
     }
 }
