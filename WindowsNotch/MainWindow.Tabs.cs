@@ -1144,16 +1144,22 @@ public partial class MainWindow
                 case "control_media":
                 {
                     var act = (call.Args["action"]?.GetValue<string>() ?? "play_pause").ToLowerInvariant();
-                    if (act.Contains("next")) _mediaController.NextTrack();
-                    else if (act.Contains("prev")) _mediaController.PreviousTrack();
-                    else _mediaController.TogglePlayPause();
+                    if (act.Contains("next")) _ = _mediaController.NextAsync();
+                    else if (act.Contains("prev")) _ = _mediaController.PreviousAsync();
+                    else _ = _mediaController.TogglePlayPauseAsync();
                     return $"Executed media action: {act}.";
                 }
                 case "add_todo":
                 {
                     var rawTitle = call.Args["title"]?.GetValue<string>() ?? "New reminder";
                     var parsed = _todoService.Parse(rawTitle, DateTimeOffset.Now);
-                    _settingsStore.Todos.Insert(0, parsed);
+                    _settingsStore.Todos.Insert(0, new TodoItemRecord
+                    {
+                        Title = parsed.Title,
+                        DueAt = parsed.DueAt,
+                        DueLabel = parsed.DueLabel,
+                        Completed = false,
+                    });
                     _settingsStore.SaveTodos();
                     RenderTodoList();
                     return $"Added reminder: {parsed.Title} ({parsed.DueLabel}).";

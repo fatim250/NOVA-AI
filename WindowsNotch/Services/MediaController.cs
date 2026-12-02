@@ -235,7 +235,7 @@ public sealed class LyricsService
 
         try
         {
-            var (artist, track) = ParseArtistAndTrack(rawTitle, rawArtist);
+            var (artist, track) = ParseArtistAndTrack(rawTitle ?? string.Empty, rawArtist ?? string.Empty);
             var query = string.IsNullOrWhiteSpace(artist) ? track : $"{artist} {track}";
 
             using var req = new HttpRequestMessage(

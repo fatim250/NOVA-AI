@@ -337,6 +337,7 @@ test("v3.5.0 release metadata: WindowsNotch v3.5.0 workflow, modular services, H
   assert.ok(mediaCs.includes("lrclib.net/api/search"));
   assert.ok(mediaCs.includes("timeline.LastUpdatedTime"));
   assert.ok(mediaCs.includes("AlbumArt"));
+  assert.ok(mediaCs.includes("ParseArtistAndTrack(rawTitle ?? string.Empty, rawArtist ?? string.Empty)"));
 
   const coreCs = fs.readFileSync(path.join(winRoot, "Services/CoreServices.cs"), "utf8");
   assert.ok(coreCs.includes("using Windows.Media.SpeechRecognition;"));
@@ -348,6 +349,10 @@ test("v3.5.0 release metadata: WindowsNotch v3.5.0 workflow, modular services, H
 
   const tabsCs = fs.readFileSync(path.join(winRoot, "MainWindow.Tabs.cs"), "utf8");
   assert.equal(tabsCs.includes("ToggleWindowsVoiceTyping"), false, "VoiceLive_Click must never trigger Win+H Windows Voice Typing");
+  assert.equal(tabsCs.includes("_mediaController.NextTrack("), false, "Use _mediaController.NextAsync()");
+  assert.equal(tabsCs.includes("_mediaController.PreviousTrack("), false, "Use _mediaController.PreviousAsync()");
+  assert.equal(tabsCs.includes("_mediaController.TogglePlayPause("), false, "Use _mediaController.TogglePlayPauseAsync()");
+  assert.equal(tabsCs.includes("Todos.Insert(0, parsed)"), false, "Convert ParsedTodo to TodoItemRecord before inserting into Todos");
   assert.ok(tabsCs.includes("void SpeakBriefing_Click("), "SpeakBriefing_Click must exist for mic-free Notch speech");
   assert.ok(tabsCs.includes("void SpeakLiveBriefing("), "SpeakLiveBriefing must exist for mic-free Notch speech");
 
