@@ -289,27 +289,29 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.5.0 release metadata: WindowsNotch v3.5.0 workflow, modular services, HUDs, droplet stack, CompanionWindow, and release notes", () => {
+test("v3.5.1 release metadata: WindowsNotch v3.5.1 workflow, modular services, HUDs, droplet stack, CompanionWindow, and release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.5.0");
+  assert.equal(pkg.version, "3.5.1");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.5.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.5.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.5.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.5.1</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.5.1.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.5.1.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.5.0.0"'));
+  assert.ok(manifest.includes('version="3.5.1.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.5.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.5.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.5.0.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.5.1-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.5.1"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.5.1.md"));
+  assert.ok(workflow.includes("softprops/action-gh-release@v2"));
+  assert.ok(workflow.includes("make_latest: true"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
 
   // Regression guard: never apply DWMWA_SYSTEMBACKDROP_TYPE to an AllowsTransparency=True layered WPF window
@@ -466,9 +468,9 @@ test("v3.5.0 release metadata: WindowsNotch v3.5.0 workflow, modular services, H
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.5.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.5.1.md")),
     true,
-    "RELEASE_NOTES_v3.5.0.md must exist at repository root"
+    "RELEASE_NOTES_v3.5.1.md must exist at repository root"
   );
 });
 
@@ -534,7 +536,7 @@ test("clapDetector: classifies 2 claps, 3 claps, 4 claps, rejects 5+ applause, a
   assert.equal(classifier.evaluate(10100), null);
 });
 
-test("WindowsNotch v3.5.0: native WPF modular files, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
+test("WindowsNotch v3.5.1: native WPF modular files, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
   const repoRoot = process.cwd();
   const wpfRoot = path.join(repoRoot, "WindowsNotch");
   const expectedFiles = [

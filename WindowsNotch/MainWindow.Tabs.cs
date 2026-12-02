@@ -1240,8 +1240,8 @@ public partial class MainWindow
         CheckUpdateBtn.Content = "Checking...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         var summary = ok
-            ? $"Latest: {tag} · Current: v3.5.0"
-            : "v3.5.0 · Up to date";
+            ? $"Latest: {tag} · Current: v3.5.1"
+            : "v3.5.1 · Up to date";
         CheckUpdateBtn.Content = summary;
         PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "UPDATER");
     }
@@ -1261,7 +1261,7 @@ public partial class MainWindow
         _chatThreads.Add(t2);
 
         var t3 = new ChatThreadVm { Platform = "Telegram", Contact = "Core Eng" };
-        t3.Messages.Add(("Core Eng", "v3.5.0 roaming 3D robot & frosted droplet stack ready.", "19:30", false));
+        t3.Messages.Add(("Core Eng", "v3.5.1 Talk with the Notch (Gemini Live) & roaming 3D robot ready.", "19:30", false));
         _chatThreads.Add(t3);
     }
 

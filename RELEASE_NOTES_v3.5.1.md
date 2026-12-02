@@ -1,0 +1,7 @@
+# Windows Notch v3.5.1 (Windows x64)
+
+## What's New in v3.5.1
+- **Talk with the Notch 🎙 (Gemini Live)**: Click the header mic, press **`Ctrl+Alt+T`**, or clap **4 times** for a real spoken conversation. Gemini Live greets you immediately and replies in its own voice (**Kore** by default; **Puck, Aoede, Charon, Fenrir, Zephyr** in Control → Voice Setup), captions both sides live in the pill (`🗣` you, `✨` the notch), bobs the companion eyes while speaking, acts on your PC (volume, brightness, media, reminders, apps, tabs, breaks, privacy, roaming, power), mutes your mic + ignores claps while talking to prevent echo, auto-ends after 60s of silence or PC lock, and stores your Gemini API key locally encrypted via Windows DPAPI.
+- **Clean .NET 8 WPF Build**: Fixed async `MediaController` voice tool calls, `TodoItemRecord` creation from voice reminders, and nullable lyrics parsing warnings so the single-file `WindowsNotch.exe` compiles cleanly.
+- **Reliable GitHub Release Publishing**: Switched workflow release creation to `softprops/action-gh-release@v2` with `make_latest: true` so every version bump publishes a new Latest release cleanly on push to `main`/`master` or `v*` tags.
+- **Dynamic Island Pill, Frosted Droplets & Roaming 3D Robot**: Includes the `CornerRadius="22"` smoked-glass pill, live karaoke lyrics, event-tinted Volume/Wi-Fi/Power/USB HUDs, unfolding notification stack, reminder `Done`/`Snooze 10 min` actions, and the floating GPU-accelerated `CompanionWindow` robot.

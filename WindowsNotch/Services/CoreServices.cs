@@ -356,16 +356,16 @@ public sealed class UpdateService
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repoSlug}/releases/latest");
-            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.5.0");
+            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.5.1");
             using var resp = await Http.SendAsync(req);
-            if (!resp.IsSuccessStatusCode) return (false, "v3.5.0");
+            if (!resp.IsSuccessStatusCode) return (false, "v3.5.1");
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "v3.5.0" : "v3.5.0";
+            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "v3.5.1" : "v3.5.1";
             return (true, tag);
         }
         catch
         {
-            return (false, "v3.5.0");
+            return (false, "v3.5.1");
         }
     }
 }

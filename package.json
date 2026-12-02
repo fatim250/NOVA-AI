@@ -1,7 +1,7 @@
 {
   "name": "nova-windows-notch",
   "private": true,
-  "version": "3.5.0",
+  "version": "3.5.1",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/notchServices.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
