@@ -241,7 +241,7 @@ public sealed class LyricsService
             using var req = new HttpRequestMessage(
                 HttpMethod.Get,
                 $"https://lrclib.net/api/search?q={Uri.EscapeDataString(query)}");
-            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.5.1");
+            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.6.0");
 
             using var resp = await Http.SendAsync(req);
             if (!string.Equals(_loadedKey, key, StringComparison.OrdinalIgnoreCase)) return;

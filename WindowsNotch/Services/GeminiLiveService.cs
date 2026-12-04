@@ -139,6 +139,8 @@ public sealed class GeminiLiveService : IDisposable
     public static readonly string[] AvailableVoices = { "Kore", "Puck", "Aoede", "Charon", "Fenrir", "Zephyr" };
     private const string LiveModel = "models/gemini-3.8-live";
     private const int SilenceTimeoutSeconds = 60;
+    private const int MusicSilenceTimeoutSeconds = 900; // 15 quiet minutes while music plays
+    private const int AutoReconnectSeconds = 560; // ~9m20s seamless reconnect before Gemini's 10-min limit
     private const int EchoCooldownMs = 550;
 
     // WinMM native PCM audio constants
@@ -206,14 +208,21 @@ public sealed class GeminiLiveService : IDisposable
 
     private volatile bool _isActive;
     private volatile bool _modelTurnActive;
+    private volatile bool _isReconnecting;
     private int _pendingOutBuffers;
     private long _echoCooldownUntilTicks;
     private long _lastActivityUtcTicks;
+    private long _sessionStartedUtcTicks;
     private bool _setupCompleteSentGreeting;
+    private string _activeApiKey = string.Empty;
+    private string _activeInitialPrompt = string.Empty;
 
     public bool IsActive => _isActive;
     public bool IsSpeaking => _modelTurnActive || Volatile.Read(ref _pendingOutBuffers) > 0 || DateTimeOffset.UtcNow.UtcTicks < Interlocked.Read(ref _echoCooldownUntilTicks);
     public string VoiceName { get; private set; } = "Kore";
+
+    public Func<bool>? IsMusicPlayingProvider { get; set; }
+    public Func<string>? ContinuationContextProvider { get; set; }
 
     public event Action<string>? StatusChanged; // "connecting" | "live" | "speaking" | "disconnected"
     public event Action<string>? UserCaptionReceived;
@@ -222,10 +231,18 @@ public sealed class GeminiLiveService : IDisposable
     public event Action<string>? ErrorOccurred;
     public Func<GeminiLiveToolCall, Task<string>>? ToolExecutor { get; set; }
 
-    public async Task<(bool Started, string Message)> StartAsync(string apiKey, string voiceName, string desktopContextSummary)
+    public async Task<(bool Started, string Message)> StartAsync(
+        string apiKey,
+        string voiceName,
+        string desktopContextSummary,
+        string? initialPrompt = null)
     {
         if (_isActive)
         {
+            if (!string.IsNullOrWhiteSpace(initialPrompt))
+            {
+                await InjectPromptAsync(initialPrompt);
+            }
             return (true, "Already connected.");
         }
 
@@ -238,12 +255,16 @@ public sealed class GeminiLiveService : IDisposable
             ? voiceName
             : "Kore";
 
+        _activeApiKey = apiKey.Trim();
+        _activeInitialPrompt = initialPrompt?.Trim() ?? string.Empty;
         _cts = new CancellationTokenSource();
         _ws = new ClientWebSocket();
         _setupCompleteSentGreeting = false;
         _modelTurnActive = false;
+        _isReconnecting = false;
         Interlocked.Exchange(ref _pendingOutBuffers, 0);
         Interlocked.Exchange(ref _echoCooldownUntilTicks, 0);
+        Interlocked.Exchange(ref _sessionStartedUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
         TouchActivity();
 
         StatusChanged?.Invoke("connecting");
@@ -251,7 +272,7 @@ public sealed class GeminiLiveService : IDisposable
         try
         {
             var uri = new Uri(
-                $"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={Uri.EscapeDataString(apiKey.Trim())}");
+                $"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={Uri.EscapeDataString(_activeApiKey)}");
             await _ws.ConnectAsync(uri, _cts.Token);
 
             if (!OpenAudioDevices())
@@ -276,6 +297,31 @@ public sealed class GeminiLiveService : IDisposable
             ErrorOccurred?.Invoke(msg);
             return (false, msg);
         }
+    }
+
+    public async Task InjectPromptAsync(string text)
+    {
+        if (!_isActive || _ws is null || _ws.State != WebSocketState.Open || string.IsNullOrWhiteSpace(text))
+            return;
+
+        TouchActivity();
+        var trigger = new JsonObject
+        {
+            ["clientContent"] = new JsonObject
+            {
+                ["turns"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["role"] = "user",
+                        ["parts"] = new JsonArray { new JsonObject { ["text"] = text.Trim() } }
+                    }
+                },
+                ["turnComplete"] = true
+            }
+        };
+        try { await SendJsonAsync(trigger.ToJsonString(), _cts?.Token ?? CancellationToken.None); }
+        catch { }
     }
 
     private void TouchActivity()
@@ -313,10 +359,14 @@ public sealed class GeminiLiveService : IDisposable
                         new JsonObject
                         {
                             ["text"] =
-                                "You are Windows Notch, a friendly, crisp real-time Windows desktop assistant floating at the top of the screen. " +
-                                "Speak naturally in 1 to 2 concise sentences. When the conversation begins, greet the user warmly in one short sentence. " +
-                                "Use the provided PC tools whenever the user asks to adjust volume, brightness, music playback, reminders, apps, tabs, Wi-Fi, breaks, privacy standby, power actions, or companion roaming. " +
-                                $"Current PC snapshot: {contextSummary}"
+                                "You are Windows Notch, a warm, crisp real-time Windows desktop & Android phone companion floating at the top of the screen. " +
+                                "Speak naturally in 1 to 2 concise sentences. " +
+                                "SAFETY & PRIVACY RULES: " +
+                                "1) NEVER send any chat message without first calling draft_message, reading it back aloud verbatim ('To <name> on <platform>: \"<msg>\" Send it?'), and waiting for explicit user yes before calling confirm_send_message. If they change words, call update_message_draft and read back again. " +
+                                "2) NEVER restart or shut down the PC by voice (those stay strictly on buttons and gestures). " +
+                                "3) Save user's name, custom assistant name, and hobbies via update_user_profile; save personal goals, plans, deadlines, or agreements via save_long_term_note and follow up naturally; remove finished notes via complete_long_term_note. " +
+                                "4) After play_music, stay connected so the user can say 'stop it', 'next song', or keep chatting. " +
+                                $"Personalization, memory & live PC snapshot:\n{contextSummary}"
                         }
                     }
                 },
@@ -365,11 +415,99 @@ public sealed class GeminiLiveService : IDisposable
                 {
                     ["level"] = new JsonObject { ["type"] = "INTEGER", ["description"] = "Brightness percentage 10-100." }
                 }, "level"),
-            Decl("control_media", "Control active Windows music/video playback.",
+            Decl("play_music", "Search and play a song or artist while keeping the live conversation open.",
                 new JsonObject
                 {
-                    ["action"] = new JsonObject { ["type"] = "STRING", ["description"] = "One of: play_pause, next, previous" }
+                    ["query"] = new JsonObject { ["type"] = "STRING", ["description"] = "Song title or artist to play." }
+                }, "query"),
+            Decl("control_media", "Control active Windows music/video playback (play_pause, stop, next, previous).",
+                new JsonObject
+                {
+                    ["action"] = new JsonObject { ["type"] = "STRING", ["description"] = "One of: play_pause, stop, next, previous" }
                 }, "action"),
+            Decl("watch_screen", "Start or stop Watch & Help screen monitoring while coding or doing homework.",
+                new JsonObject
+                {
+                    ["action"] = new JsonObject { ["type"] = "STRING", ["description"] = "start or stop" },
+                    ["goal"] = new JsonObject { ["type"] = "STRING", ["description"] = "What to watch for, e.g. coding, homework, math." },
+                    ["duration_minutes"] = new JsonObject { ["type"] = "INTEGER", ["description"] = "Minutes to watch (default 60)." }
+                }, "action"),
+            Decl("find_my_phone", "Ring the linked Android phone loudly (even on silent) with vibration for 30 seconds.",
+                new JsonObject
+                {
+                    ["duration_seconds"] = new JsonObject { ["type"] = "INTEGER", ["description"] = "Ring duration in seconds (default 30)." }
+                }),
+            Decl("send_to_phone", "Send a local file path or web link to the linked Android phone (lands in Download/Notch).",
+                new JsonObject
+                {
+                    ["target"] = new JsonObject { ["type"] = "STRING", ["description"] = "Local file path or HTTPS link to send." }
+                }, "target"),
+            Decl("save_contact_nickname", "Save a person's nickname, full name, platform, and handle/phone locally.",
+                new JsonObject
+                {
+                    ["nickname"] = new JsonObject { ["type"] = "STRING", ["description"] = "Nickname e.g. Mama, Bro." },
+                    ["full_name"] = new JsonObject { ["type"] = "STRING", ["description"] = "Real display name e.g. Mukamana Alice." },
+                    ["platform"] = new JsonObject { ["type"] = "STRING", ["description"] = "WhatsApp, Instagram, Telegram, or SMS." },
+                    ["handle_or_phone"] = new JsonObject { ["type"] = "STRING", ["description"] = "Optional phone number or @username." }
+                }, "nickname", "full_name"),
+            Decl("draft_message", "Prepare a chat message draft (NEVER sends until user confirms). Always read back the returned prompt.",
+                new JsonObject
+                {
+                    ["recipient"] = new JsonObject { ["type"] = "STRING", ["description"] = "Nickname or contact name." },
+                    ["message"] = new JsonObject { ["type"] = "STRING", ["description"] = "Exact message text to send." },
+                    ["platform"] = new JsonObject { ["type"] = "STRING", ["description"] = "Optional platform: WhatsApp, Instagram, Telegram." }
+                }, "recipient", "message"),
+            Decl("update_message_draft", "Update wording of the pending chat draft and read back again for confirmation.",
+                new JsonObject
+                {
+                    ["message"] = new JsonObject { ["type"] = "STRING", ["description"] = "Revised message text." }
+                }, "message"),
+            Decl("confirm_send_message", "Send (confirm=true) or cancel (confirm=false) the pending chat draft ONLY after user explicitly says yes or no.",
+                new JsonObject
+                {
+                    ["confirm"] = new JsonObject { ["type"] = "BOOLEAN", ["description"] = "True only after explicit yes." }
+                }, "confirm"),
+            Decl("read_latest_messages", "Read the latest chat messages from Chats tab (optionally filtered by contact nickname/name).",
+                new JsonObject
+                {
+                    ["contact"] = new JsonObject { ["type"] = "STRING", ["description"] = "Optional contact name or nickname, e.g. Bro." }
+                }),
+            Decl("write_document", "Create a letter, email, essay, CV, note, list, or code file (.docx, .txt, .md, .py, etc.) safely on this PC.",
+                new JsonObject
+                {
+                    ["file_name"] = new JsonObject { ["type"] = "STRING", ["description"] = "Filename e.g. CoverLetter.docx or Notes.txt" },
+                    ["content"] = new JsonObject { ["type"] = "STRING", ["description"] = "Full document or code text." },
+                    ["location"] = new JsonObject { ["type"] = "STRING", ["description"] = "Desktop, Documents, Downloads, Documents\\Letters, or explicit path like D:\\School." },
+                    ["allow_overwrite"] = new JsonObject { ["type"] = "BOOLEAN", ["description"] = "False by default; only true if user explicitly asked to overwrite." }
+                }, "file_name", "content"),
+            Decl("update_user_profile", "Remember the user's name, custom assistant name, or hobbies locally in profile.json.",
+                new JsonObject
+                {
+                    ["user_name"] = new JsonObject { ["type"] = "STRING", ["description"] = "User's name." },
+                    ["assistant_name"] = new JsonObject { ["type"] = "STRING", ["description"] = "Custom name for the notch e.g. Zuri." },
+                    ["hobbies"] = new JsonObject { ["type"] = "STRING", ["description"] = "Comma-separated hobbies/interests." }
+                }),
+            Decl("save_long_term_note", "Save a short long-term goal, deadline, plan, or agreement to follow up on in future chats.",
+                new JsonObject
+                {
+                    ["note"] = new JsonObject { ["type"] = "STRING", ["description"] = "Short note e.g. 'Maths exam on 15 December'." },
+                    ["due_hint"] = new JsonObject { ["type"] = "STRING", ["description"] = "Optional date/timeframe hint." }
+                }, "note"),
+            Decl("complete_long_term_note", "Remove a finished long-term note once completed.",
+                new JsonObject
+                {
+                    ["query"] = new JsonObject { ["type"] = "STRING", ["description"] = "Keyword matching the completed note." }
+                }, "query"),
+            Decl("search_past_chats", "Search the last 300 stored conversation exchanges for an older topic.",
+                new JsonObject
+                {
+                    ["query"] = new JsonObject { ["type"] = "STRING", ["description"] = "Search keywords e.g. birthday plan." }
+                }, "query"),
+            Decl("forget_conversations", "Clear all stored conversation history (talk-memory.json) and long-term notes (talk-notes.json).",
+                new JsonObject
+                {
+                    ["confirm"] = new JsonObject { ["type"] = "BOOLEAN", ["description"] = "True when user asks to forget conversations." }
+                }, "confirm"),
             Decl("add_todo", "Add a reminder or to-do item to the Notch to-do list.",
                 new JsonObject
                 {
@@ -385,10 +523,10 @@ public sealed class GeminiLiveService : IDisposable
                 {
                     ["tab"] = new JsonObject { ["type"] = "STRING", ["description"] = "Tab name." }
                 }, "tab"),
-            Decl("control_power", "Lock, sleep, schedule restart/shutdown countdown, or cancel active countdown.",
+            Decl("control_power", "Lock or sleep Windows, or cancel a countdown. Restart and shut down are NOT voice actions.",
                 new JsonObject
                 {
-                    ["action"] = new JsonObject { ["type"] = "STRING", ["description"] = "One of: lock, sleep, restart, shutdown, cancel" }
+                    ["action"] = new JsonObject { ["type"] = "STRING", ["description"] = "One of: lock, sleep, cancel" }
                 }, "action"),
             Decl("toggle_roaming", "Pop out or dock the floating 3D robot companion.",
                 new JsonObject
@@ -405,7 +543,7 @@ public sealed class GeminiLiveService : IDisposable
                 {
                     ["confirm"] = new JsonObject { ["type"] = "BOOLEAN", ["description"] = "True to toggle privacy screen." }
                 }),
-            Decl("get_system_status", "Read current time, battery percentage, charging status, active track, and pending tasks.",
+            Decl("get_system_status", "Read current time, battery percentage, phone battery, active track, and pending tasks.",
                 new JsonObject
                 {
                     ["include_todos"] = new JsonObject { ["type"] = "BOOLEAN", ["description"] = "Include pending todo count." }
@@ -415,6 +553,11 @@ public sealed class GeminiLiveService : IDisposable
 
     private async Task SendInitialGreetingTriggerAsync(CancellationToken ct)
     {
+        var greetingPrompt = string.IsNullOrWhiteSpace(_activeInitialPrompt)
+            ? "Hello! Please give me a brief warm greeting and let me know you're listening."
+            : _activeInitialPrompt;
+        _activeInitialPrompt = string.Empty;
+
         var trigger = new JsonObject
         {
             ["clientContent"] = new JsonObject
@@ -426,7 +569,7 @@ public sealed class GeminiLiveService : IDisposable
                         ["role"] = "user",
                         ["parts"] = new JsonArray
                         {
-                            new JsonObject { ["text"] = "Hello! Please give me a brief warm greeting and let me know you're listening." }
+                            new JsonObject { ["text"] = greetingPrompt }
                         }
                     }
                 },
@@ -614,15 +757,25 @@ public sealed class GeminiLiveService : IDisposable
                 if (_micSendQueue.TryDequeue(out var pcm))
                 {
                     // Echo protection: while Notch speaks (+ acoustic tail), mute mic by sending silence
-                    if (IsSpeaking)
+                    if (IsSpeaking || _isReconnecting)
                     {
                         var silentPayload = $"{{\"realtimeInput\":{{\"audio\":{{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"{silenceB64}\"}}}}}}";
                         await SendJsonAsync(silentPayload, ct);
                         continue;
                     }
 
-                    // Measure RMS energy to reset 60-second silence watchdog when the user speaks
-                    if (ComputePcm16Rms(pcm) > 0.018)
+                    bool musicPlaying = IsMusicPlayingProvider?.Invoke() == true;
+                    double rms = ComputePcm16Rms(pcm);
+
+                    // When music is playing, only pass clearly louder near-field human voice to Gemini so it never answers lyrics
+                    if (musicPlaying && rms < 0.048)
+                    {
+                        var silentPayload = $"{{\"realtimeInput\":{{\"audio\":{{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"{silenceB64}\"}}}}}}";
+                        await SendJsonAsync(silentPayload, ct);
+                        continue;
+                    }
+
+                    if (rms > (musicPlaying ? 0.048 : 0.018))
                     {
                         TouchActivity();
                     }
@@ -648,18 +801,68 @@ public sealed class GeminiLiveService : IDisposable
             while (!ct.IsCancellationRequested && _isActive)
             {
                 await Task.Delay(2000, ct);
-                if (!_isActive || IsSpeaking) continue;
+                if (!_isActive || IsSpeaking || _isReconnecting) continue;
 
+                // 1. Seamless auto-reconnect before Gemini's ~10-minute session limit
+                var sessionAge = TimeSpan.FromTicks(DateTimeOffset.UtcNow.UtcTicks - Interlocked.Read(ref _sessionStartedUtcTicks));
+                if (sessionAge.TotalSeconds >= AutoReconnectSeconds)
+                {
+                    await SeamlessReconnectAsync(ct);
+                    continue;
+                }
+
+                // 2. Silence timeout: 15 minutes while music is playing, 1 minute otherwise
+                bool musicPlaying = IsMusicPlayingProvider?.Invoke() == true;
+                int timeoutSec = musicPlaying ? MusicSilenceTimeoutSeconds : SilenceTimeoutSeconds;
                 var lastTicks = Interlocked.Read(ref _lastActivityUtcTicks);
                 var elapsed = TimeSpan.FromTicks(DateTimeOffset.UtcNow.UtcTicks - lastTicks);
-                if (elapsed.TotalSeconds >= SilenceTimeoutSeconds)
+                if (elapsed.TotalSeconds >= timeoutSec)
                 {
-                    await StopAsync("Ended Gemini Live after 1 minute of silence.");
+                    string msg = musicPlaying
+                        ? "Ended Gemini Live after 15 quiet minutes with music."
+                        : "Ended Gemini Live after 1 minute of silence.";
+                    await StopAsync(msg);
                     return;
                 }
             }
         }
         catch (OperationCanceledException) { }
+    }
+
+    private async Task SeamlessReconnectAsync(CancellationToken ct)
+    {
+        if (!_isActive || _isReconnecting || string.IsNullOrWhiteSpace(_activeApiKey)) return;
+        _isReconnecting = true;
+        try
+        {
+            var freshSocket = new ClientWebSocket();
+            var uri = new Uri(
+                $"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={Uri.EscapeDataString(_activeApiKey)}");
+            await freshSocket.ConnectAsync(uri, ct);
+
+            var oldSocket = _ws;
+            _ws = freshSocket;
+            _setupCompleteSentGreeting = true; // Continue seamlessly without repeating the intro greeting
+            Interlocked.Exchange(ref _sessionStartedUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
+
+            string summary = ContinuationContextProvider?.Invoke() ?? "Continuing the active conversation seamlessly.";
+            await SendSetupAsync(VoiceName, summary, ct);
+
+            if (oldSocket is not null)
+            {
+                try { oldSocket.Dispose(); } catch { }
+            }
+            _ = Task.Run(() => ReceiveLoopAsync(ct));
+            StatusChanged?.Invoke("live");
+        }
+        catch
+        {
+            // Keep running or allow normal disconnect handler
+        }
+        finally
+        {
+            _isReconnecting = false;
+        }
     }
 
     private static double ComputePcm16Rms(byte[] pcm)

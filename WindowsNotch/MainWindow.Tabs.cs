@@ -22,6 +22,8 @@ public partial class MainWindow
     {
         public string Platform { get; set; } = string.Empty;
         public string Contact { get; set; } = string.Empty;
+        public string ReplyKey { get; set; } = string.Empty;
+        public string InstagramSenderId { get; set; } = string.Empty;
         public List<(string Sender, string Text, string Time, bool Outgoing)> Messages { get; } = new();
     }
 
@@ -903,6 +905,40 @@ public partial class MainWindow
         if (VoiceCharonBtn is not null) VoiceCharonBtn.Style = voice.Equals("Charon", StringComparison.OrdinalIgnoreCase) ? active : idle;
         if (VoiceFenrirBtn is not null) VoiceFenrirBtn.Style = voice.Equals("Fenrir", StringComparison.OrdinalIgnoreCase) ? active : idle;
         if (VoiceZephyrBtn is not null) VoiceZephyrBtn.Style = voice.Equals("Zephyr", StringComparison.OrdinalIgnoreCase) ? active : idle;
+
+        var botName = _profileMemoryService?.Profile.AssistantName ?? "Notch";
+        if (WakeWordToggleBtn is not null)
+        {
+            WakeWordToggleBtn.Content = cfg.WakeWordEnabled ? $"👋 Hey {botName}: ON" : $"👋 Hey {botName}: OFF";
+            WakeWordToggleBtn.Style = cfg.WakeWordEnabled ? active : idle;
+        }
+        if (ProactiveChatToggleBtn is not null)
+        {
+            ProactiveChatToggleBtn.Content = cfg.ProactiveChatsEnabled ? "💬 Proactive Chats: ON" : "💬 Proactive Chats: OFF";
+            ProactiveChatToggleBtn.Style = cfg.ProactiveChatsEnabled ? active : idle;
+        }
+        if (TodoTalkToggleBtn is not null)
+        {
+            TodoTalkToggleBtn.Content = cfg.TalkOnDueTodoEnabled
+                ? "⏰ Talk to me when a to-do is due: ON"
+                : "⏰ Talk to me when a to-do is due: OFF";
+            TodoTalkToggleBtn.Style = cfg.TalkOnDueTodoEnabled ? active : idle;
+        }
+        if (InstagramTokenStatusText is not null)
+        {
+            bool hasIg = _settingsStore.HasInstagramToken;
+            InstagramTokenStatusText.Text = hasIg
+                ? "Instagram Business/Creator token encrypted locally · Polling DMs into Chats tab"
+                : "Instagram Business/Creator access token (optional · instagram_business_basic + instagram_business_manage_messages)";
+            InstagramTokenStatusText.Foreground = (Brush)Application.Current.Resources[hasIg ? "AccentEmeraldBrush" : "MutedInkBrush"];
+        }
+        if (ProfileMemorySummaryText is not null && _profileMemoryService is not null)
+        {
+            var p = _profileMemoryService.Profile;
+            var who = string.IsNullOrWhiteSpace(p.UserName) ? "Not introduced yet" : $"User: {p.UserName}";
+            ProfileMemorySummaryText.Text =
+                $"{who} · Bot: {p.AssistantName} · {_profileMemoryService.Exchanges.Count}/300 chats · {_profileMemoryService.LongTermNotes.Count} notes · {_contactsService?.Contacts.Count ?? 0} contacts (local PC only)";
+        }
     }
 
     private void VoiceSetupChip_Click(object sender, RoutedEventArgs e)
@@ -964,6 +1000,315 @@ public partial class MainWindow
         TryShellOpen("https://aistudio.google.com/apikey");
     }
 
+    private void WakeWordToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _settingsStore.Current.WakeWordEnabled = !_settingsStore.Current.WakeWordEnabled;
+        _settingsStore.Save();
+        _wakeWordService.StartOrUpdate(_profileMemoryService.Profile.AssistantName, _settingsStore.Current.WakeWordEnabled);
+        UpdateVoiceSetupUi();
+    }
+
+    private void ProactiveChatToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _settingsStore.Current.ProactiveChatsEnabled = !_settingsStore.Current.ProactiveChatsEnabled;
+        _settingsStore.Save();
+        UpdateVoiceSetupUi();
+    }
+
+    private void TodoTalkToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _settingsStore.Current.TalkOnDueTodoEnabled = !_settingsStore.Current.TalkOnDueTodoEnabled;
+        _settingsStore.Save();
+        UpdateVoiceSetupUi();
+    }
+
+    private void SaveInstagramToken_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var tok = InstagramTokenInput.Password?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(tok))
+        {
+            ShowSpeechBubble("Paste your Meta Instagram Business/Creator access token first.", JangoMood.Sad, speak: false);
+            return;
+        }
+        _settingsStore.SetInstagramToken(tok);
+        InstagramTokenInput.Clear();
+        UpdateVoiceSetupUi();
+        _ = PollInstagramDmsIntoChatsAsync();
+        ShowSpeechBubble("Instagram access token encrypted locally on this PC.", JangoMood.Happy, speak: false);
+    }
+
+    private void ClearInstagramToken_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _settingsStore.SetInstagramToken(string.Empty);
+        InstagramTokenInput.Clear();
+        UpdateVoiceSetupUi();
+        ShowSpeechBubble("Cleared saved Instagram access token.", JangoMood.Neutral, speak: false);
+    }
+
+    private void ForgetMemory_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _profileMemoryService.ForgetAllConversations();
+        UpdateVoiceSetupUi();
+        ShowSpeechBubble("Cleared talk-memory.json and talk-notes.json from this PC.", JangoMood.Neutral, speak: false);
+    }
+
+    private void UpdatePhoneLinkUi()
+    {
+        if (TilePhoneLink is not null)
+        {
+            if (_phoneLinkService.IsLinked)
+            {
+                var bat = _phoneLinkService.PhoneBatteryPercent.HasValue
+                    ? $" · {_phoneLinkService.PhoneBatteryPercent}%{(_phoneLinkService.PhoneCharging ? "⚡" : "")}"
+                    : " · Linked";
+                TilePhoneLink.Content = $"📱 Phone{bat}";
+                TilePhoneLink.Style = (Style)Application.Current.Resources["EmeraldButtonStyle"];
+            }
+            else
+            {
+                TilePhoneLink.Content = "📱 Phone · Pair";
+                TilePhoneLink.Style = (Style)Application.Current.Resources["GlassButtonStyle"];
+            }
+        }
+        if (PhonePairingCodeText is not null)
+        {
+            PhonePairingCodeText.Text = _phoneLinkService.PairingCode;
+        }
+        if (PhoneStatusText is not null)
+        {
+            PhoneStatusText.Text = _phoneLinkService.IsLinked
+                ? $"Linked to {_phoneLinkService.PairedDeviceName} · Battery: {(_phoneLinkService.PhoneBatteryPercent.HasValue ? _phoneLinkService.PhoneBatteryPercent + "%" : "waiting")}"
+                : "Not linked · In Notch Island (Android) tap Link with your PC → Find my PC, then enter the 6-digit code";
+        }
+        if (PhoneLanInfoText is not null)
+        {
+            PhoneLanInfoText.Text = $"Private LAN only ({_phoneLinkService.LocalLanAddress}:{PhoneLinkService.LocalHttpPort}) · Zero internet relay · Phone files land in Downloads\\From phone";
+        }
+    }
+
+    private void PhoneSetupChip_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        PhoneSetupPanel.Visibility = PhoneSetupPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        UpdatePhoneLinkUi();
+    }
+
+    private void PhoneRegenCode_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _phoneLinkService.RegeneratePairingCode();
+        UpdatePhoneLinkUi();
+    }
+
+    private void PhoneFind_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var (_, msg) = _phoneLinkService.FindMyPhone(30);
+        ShowSpeechBubble(msg, JangoMood.Happy, speak: false);
+    }
+
+    private void PhoneSendFile_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        string? candidate = null;
+        try
+        {
+            if (Clipboard.ContainsFileDropList())
+            {
+                var files = Clipboard.GetFileDropList();
+                if (files.Count > 0) candidate = files[0];
+            }
+            else if (Clipboard.ContainsText())
+            {
+                var txt = Clipboard.GetText().Trim();
+                if (txt.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    txt.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                    File.Exists(txt))
+                {
+                    candidate = txt;
+                }
+            }
+        }
+        catch { }
+
+        if (string.IsNullOrWhiteSpace(candidate) && _settingsStore.Shelf.Count > 0)
+        {
+            candidate = _settingsStore.Shelf[0].PathOrContent;
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            ShowSpeechBubble("Copy a file or link (or drop a file on Shelf) then click Send File/Link.", JangoMood.Neutral, speak: false);
+            return;
+        }
+
+        var (_, msg) = _phoneLinkService.SendFileOrLinkToPhone(candidate);
+        ShowSpeechBubble(msg, JangoMood.Happy, speak: false);
+    }
+
+    private void PhoneUnlink_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _phoneLinkService.Unlink();
+        _settingsStore.SetPhoneLinkPairing(string.Empty, string.Empty);
+        UpdatePhoneLinkUi();
+        ShowSpeechBubble("Unlinked phone from this PC.", JangoMood.Neutral, speak: false);
+    }
+
+    private void UpdateWatchScreenUi()
+    {
+        if (TileWatchScreen is null) return;
+        TileWatchScreen.Content = _screenWatcher.IsWatching ? "👀 Watching · Stop" : "👀 Watch Screen";
+        TileWatchScreen.Style = (Style)Application.Current.Resources[
+            _screenWatcher.IsWatching ? "AccentButtonStyle" : "GlassButtonStyle"];
+    }
+
+    private void WatchScreenChip_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_screenWatcher.IsWatching)
+        {
+            _screenWatcher.Stop(notify: true);
+            UpdateWatchScreenUi();
+            ShowSpeechBubble("Stopped watching your screen.", JangoMood.Neutral, speak: false);
+            return;
+        }
+
+        var (ok, msg) = _screenWatcher.Start(
+            "code or homework",
+            60,
+            () => _settingsStore.GetDecryptedGeminiApiKey(),
+            () => _isSystemLocked);
+        UpdateWatchScreenUi();
+        ShowSpeechBubble(msg, ok ? JangoMood.Happy : JangoMood.Sad, speak: false);
+    }
+
+    private void OnWatchFindingDetected(WatchFinding finding)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_geminiLiveService.IsActive)
+            {
+                _ = _geminiLiveService.InjectPromptAsync(
+                    $"Watch & Help just noticed a clear error on the user's screen: {finding.Message} Mention it briefly and clearly right now.");
+            }
+            else
+            {
+                PushDropletAlert($"Watch & Help · {finding.Category}", finding.Message, "WATCH & HELP", null, AlertAppKind.System);
+                ShowSpeechBubble(finding.Message, JangoMood.Surprised, speak: _settingsStore.Current.TtsVoiceEnabled);
+            }
+        });
+    }
+
+    private void OnPhoneNotificationReceived(PhoneNotificationPayload payload)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var appLower = payload.AppName.ToLowerInvariant();
+            var kind = appLower.Contains("whatsapp") ? AlertAppKind.WhatsApp
+                : appLower.Contains("slack") ? AlertAppKind.Slack
+                : appLower.Contains("mail") ? AlertAppKind.Mail
+                : AlertAppKind.System;
+            PushDropletAlert(payload.Sender, payload.Message, payload.AppName.ToUpperInvariant(), null, kind);
+
+            // Mirror chat apps straight into the Chats tab so user can reply through the phone's own Reply action
+            if (appLower.Contains("whatsapp") || appLower.Contains("instagram") ||
+                appLower.Contains("telegram") || appLower.Contains("messenger") ||
+                appLower.Contains("slack") || appLower.Contains("sms") ||
+                !string.IsNullOrWhiteSpace(payload.ReplyKey))
+            {
+                UpsertChatThread(
+                    ContactsAndMessagingService.NormalizePlatform(payload.AppName),
+                    payload.Sender,
+                    payload.Message,
+                    payload.Timestamp,
+                    payload.ReplyKey,
+                    string.Empty);
+            }
+        });
+    }
+
+    private void UpsertChatThread(
+        string platform,
+        string sender,
+        string text,
+        string time,
+        string replyKey,
+        string instagramSenderId)
+    {
+        var thread = _chatThreads.FirstOrDefault(t =>
+            string.Equals(t.Platform, platform, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(t.Contact, sender, StringComparison.OrdinalIgnoreCase));
+        if (thread is null)
+        {
+            thread = new ChatThreadVm { Platform = platform, Contact = sender };
+            _chatThreads.Insert(0, thread);
+        }
+        if (!string.IsNullOrWhiteSpace(replyKey)) thread.ReplyKey = replyKey;
+        if (!string.IsNullOrWhiteSpace(instagramSenderId)) thread.InstagramSenderId = instagramSenderId;
+        if (!thread.Messages.Any(m => m.Text == text && !m.Outgoing))
+        {
+            thread.Messages.Add((sender, text, time, false));
+        }
+        RenderChats();
+    }
+
+    private async System.Threading.Tasks.Task PollInstagramDmsIntoChatsAsync()
+    {
+        var token = _settingsStore.GetDecryptedInstagramToken();
+        if (string.IsNullOrWhiteSpace(token)) return;
+        var msgs = await _contactsService.PollInstagramBusinessDmsAsync(token);
+        if (msgs.Count == 0) return;
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            foreach (var dm in msgs)
+            {
+                UpsertChatThread("Instagram", dm.SenderName, dm.Text, dm.Timestamp, string.Empty, dm.SenderId);
+            }
+        });
+    }
+
+    private async System.Threading.Tasks.Task TriggerProactiveCheckInAsync()
+    {
+        var apiKey = _settingsStore.GetDecryptedGeminiApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey)) return;
+        string starter = await _profileMemoryService.BuildProactiveStarterAsync(apiKey);
+        _profileMemoryService.MarkProactiveChatSent(DateTime.Now);
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_isSystemLocked || _isFullscreenAppActive || _mediaController.IsPlaying || _geminiLiveService.IsActive)
+                return;
+            _ = StartTalkWithNotchAsync(
+                $"Start a brief warm proactive chat right now by sharing this naturally with the user and inviting them to chat: {starter}");
+        });
+    }
+
+    private string BuildGeminiLiveContextSummary()
+    {
+        var (pct, charging, _) = _batteryService.Read();
+        int openTodos = _settingsStore.Todos.Count(t => !t.Completed);
+        string phoneInfo = _phoneLinkService.IsLinked
+            ? $"{_phoneLinkService.PairedDeviceName} ({(_phoneLinkService.PhoneBatteryPercent.HasValue ? _phoneLinkService.PhoneBatteryPercent + "%" : "linked")})"
+            : "not linked";
+        string pcSnap =
+            $"Time {DateTime.Now:HH:mm}, PC Battery {pct}% ({(charging ? "charging" : "on battery")}), " +
+            $"Phone: {phoneInfo}, Volume {_settingsStore.Current.Volume}%, Brightness {_settingsStore.Current.Brightness}%, " +
+            $"Media: {(_mediaController.IsPlaying ? _mediaController.Latest.Title : "none")}, Pending tasks: {openTodos}, " +
+            $"Watch mode: {(_screenWatcher.IsWatching ? "ON (" + _screenWatcher.WatchGoal + ")" : "OFF")}.";
+
+        return $"{_profileMemoryService.BuildPersonalizationContextBlock()}\nLive PC snapshot: {pcSnap}";
+    }
+
     private async void HeaderVoiceMic_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
@@ -977,7 +1322,11 @@ public partial class MainWindow
             await _geminiLiveService.StopAsync("Conversation ended.");
             return;
         }
+        await StartTalkWithNotchAsync();
+    }
 
+    private async System.Threading.Tasks.Task StartTalkWithNotchAsync(string? initialPrompt = null)
+    {
         var apiKey = _settingsStore.GetDecryptedGeminiApiKey();
         if (string.IsNullOrWhiteSpace(apiKey))
         {
@@ -1000,17 +1349,17 @@ public partial class MainWindow
         }
         _voiceService.StopSpeaking();
 
-        var (pct, charging, _) = _batteryService.Read();
-        int openTodos = _settingsStore.Todos.Count(t => !t.Completed);
-        string ctx = $"Time {DateTime.Now:HH:mm}, Battery {pct}% ({(charging ? "charging" : "on battery")}), " +
-                     $"Volume {_settingsStore.Current.Volume}%, Brightness {_settingsStore.Current.Brightness}%, " +
-                     $"Media: {(_mediaController.IsPlaying ? _mediaController.Latest.Title : "none")}, Pending tasks: {openTodos}.";
+        string ctx = BuildGeminiLiveContextSummary();
 
         _geminiCaptionPrefix = "✨";
         _geminiLiveCaption = $"Connecting ({_settingsStore.Current.GeminiVoiceName})...";
         UpdateMediaUi(_mediaController.Latest);
 
-        var (started, msg) = await _geminiLiveService.StartAsync(apiKey, _settingsStore.Current.GeminiVoiceName, ctx);
+        var (started, msg) = await _geminiLiveService.StartAsync(
+            apiKey,
+            _settingsStore.Current.GeminiVoiceName,
+            ctx,
+            initialPrompt);
         if (!started)
         {
             _geminiLiveCaption = string.Empty;
@@ -1067,6 +1416,7 @@ public partial class MainWindow
             _geminiCaptionPrefix = "🗣";
             _geminiLiveCaption = text.Trim();
             MediaCaptionText.Text = $"🗣 {_geminiLiveCaption}";
+            _profileMemoryService.RecordExchange("user", _geminiLiveCaption);
             UpdateMediaUi(_mediaController.Latest);
         });
     }
@@ -1078,6 +1428,7 @@ public partial class MainWindow
             _geminiCaptionPrefix = "✨";
             _geminiLiveCaption = text.Trim();
             MediaCaptionText.Text = $"✨ {_geminiLiveCaption}";
+            _profileMemoryService.RecordExchange("notch", _geminiLiveCaption);
             UpdateMediaUi(_mediaController.Latest);
         });
     }
@@ -1088,6 +1439,7 @@ public partial class MainWindow
         {
             _geminiLiveCaption = string.Empty;
             UpdateMediaUi(_mediaController.Latest);
+            UpdateVoiceSetupUi();
             ShowSpeechBubble(reason, JangoMood.Neutral, speak: false);
         });
     }
@@ -1102,9 +1454,9 @@ public partial class MainWindow
         });
     }
 
-    private System.Threading.Tasks.Task<string> ExecuteGeminiLiveToolAsync(GeminiLiveToolCall call)
+    private async System.Threading.Tasks.Task<string> ExecuteGeminiLiveToolAsync(GeminiLiveToolCall call)
     {
-        return Dispatcher.InvokeAsync(() =>
+        var op = Dispatcher.InvokeAsync<System.Threading.Tasks.Task<string>>(async () =>
         {
             switch (call.Name)
             {
@@ -1141,6 +1493,24 @@ public partial class MainWindow
                     Win32Native.SetScreenBrightness(lvl);
                     return $"Screen brightness set to {lvl}%.";
                 }
+                case "play_music":
+                {
+                    var q = (call.Args["query"]?.GetValue<string>() ?? string.Empty).Trim();
+                    if (!string.IsNullOrWhiteSpace(q))
+                    {
+                        SearchQueryInput.Text = q;
+                        RunMusicSearch();
+                        // Duck slightly while talking together so user voice remains clearly above lyrics
+                        if (_settingsStore.Current.DuckMediaDuringSpeech && _settingsStore.Current.Volume > 38)
+                        {
+                            Win32Native.SendVirtualKey(Win32Native.VkVolumeDown);
+                            Win32Native.SendVirtualKey(Win32Native.VkVolumeDown);
+                        }
+                        return $"Playing {q}. Chat is staying open — just say 'stop it', 'next song', or keep talking.";
+                    }
+                    _ = _mediaController.TogglePlayPauseAsync();
+                    return "Resumed playback while keeping chat open.";
+                }
                 case "control_media":
                 {
                     var act = (call.Args["action"]?.GetValue<string>() ?? "play_pause").ToLowerInvariant();
@@ -1148,6 +1518,158 @@ public partial class MainWindow
                     else if (act.Contains("prev")) _ = _mediaController.PreviousAsync();
                     else _ = _mediaController.TogglePlayPauseAsync();
                     return $"Executed media action: {act}.";
+                }
+                case "watch_screen":
+                {
+                    var act = (call.Args["action"]?.GetValue<string>() ?? "start").ToLowerInvariant();
+                    if (act == "stop")
+                    {
+                        _screenWatcher.Stop(notify: true);
+                        UpdateWatchScreenUi();
+                        return "Stopped watching your screen.";
+                    }
+                    var goal = call.Args["goal"]?.GetValue<string>() ?? "coding or homework";
+                    int mins = call.Args["duration_minutes"]?.GetValue<int>() ?? 60;
+                    var (_, wMsg) = _screenWatcher.Start(goal, mins, () => _settingsStore.GetDecryptedGeminiApiKey(), () => _isSystemLocked);
+                    UpdateWatchScreenUi();
+                    return wMsg;
+                }
+                case "find_my_phone":
+                {
+                    int sec = call.Args["duration_seconds"]?.GetValue<int>() ?? 30;
+                    var (_, pMsg) = _phoneLinkService.FindMyPhone(sec);
+                    return pMsg;
+                }
+                case "send_to_phone":
+                {
+                    var target = call.Args["target"]?.GetValue<string>() ?? string.Empty;
+                    var (_, sMsg) = _phoneLinkService.SendFileOrLinkToPhone(target);
+                    return sMsg;
+                }
+                case "save_contact_nickname":
+                {
+                    var nick = call.Args["nickname"]?.GetValue<string>() ?? string.Empty;
+                    var full = call.Args["full_name"]?.GetValue<string>() ?? nick;
+                    var plat = call.Args["platform"]?.GetValue<string>() ?? "WhatsApp";
+                    var handle = call.Args["handle_or_phone"]?.GetValue<string>() ?? string.Empty;
+                    var saved = _contactsService.SaveNickname(nick, full, plat, handle);
+                    UpdateVoiceSetupUi();
+                    return $"Saved locally: {saved.Nickname} = {saved.FullName} on {saved.Platform}.";
+                }
+                case "draft_message":
+                {
+                    var recipient = call.Args["recipient"]?.GetValue<string>() ?? string.Empty;
+                    var message = call.Args["message"]?.GetValue<string>() ?? string.Empty;
+                    var plat = call.Args["platform"]?.GetValue<string>();
+                    var resolved = _contactsService.ResolveContact(recipient, plat);
+                    var thread = _chatThreads.FirstOrDefault(t =>
+                        t.Contact.Equals(recipient, StringComparison.OrdinalIgnoreCase) ||
+                        (resolved is not null && t.Contact.Equals(resolved.FullName, StringComparison.OrdinalIgnoreCase)));
+                    return _contactsService.StageDraft(
+                        recipient,
+                        message,
+                        plat,
+                        thread?.ReplyKey,
+                        thread?.InstagramSenderId);
+                }
+                case "update_message_draft":
+                {
+                    var revised = call.Args["message"]?.GetValue<string>() ?? string.Empty;
+                    return _contactsService.UpdateDraftText(revised);
+                }
+                case "confirm_send_message":
+                {
+                    bool yes = call.Args["confirm"]?.GetValue<bool>() ?? false;
+                    if (!yes)
+                    {
+                        _contactsService.CancelDraft();
+                        return "Cancelled message draft — nothing was sent.";
+                    }
+                    var (_, sendOutcome) = await _contactsService.ConfirmAndSendActiveDraftAsync(
+                        _phoneLinkService,
+                        _settingsStore.GetDecryptedInstagramToken());
+                    return sendOutcome;
+                }
+                case "read_latest_messages":
+                {
+                    var contactQuery = call.Args["contact"]?.GetValue<string>()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(contactQuery))
+                    {
+                        var resolved = _contactsService.ResolveContact(contactQuery);
+                        var match = _chatThreads.FirstOrDefault(t =>
+                            t.Contact.Contains(contactQuery, StringComparison.OrdinalIgnoreCase) ||
+                            (resolved is not null && t.Contact.Contains(resolved.FullName, StringComparison.OrdinalIgnoreCase)));
+                        if (match is null || match.Messages.Count == 0)
+                            return $"No recent messages from {contactQuery}.";
+                        var latest = match.Messages.TakeLast(2).Select(m => $"{m.Sender} ({m.Time}): {m.Text}");
+                        return $"{match.Contact} on {match.Platform}: {string.Join(" | ", latest)}";
+                    }
+                    if (_chatThreads.Count == 0) return "No recent messages in your Chats tab.";
+                    var summary = _chatThreads.Take(4).Select(t =>
+                    {
+                        var last = t.Messages.LastOrDefault();
+                        return $"{t.Contact} ({t.Platform}): {last.Text}";
+                    });
+                    return "Latest messages: " + string.Join(" ; ", summary);
+                }
+                case "write_document":
+                {
+                    var fileName = call.Args["file_name"]?.GetValue<string>() ?? "Document.docx";
+                    var content = call.Args["content"]?.GetValue<string>() ?? string.Empty;
+                    var loc = call.Args["location"]?.GetValue<string>() ?? "Documents";
+                    bool overwrite = call.Args["allow_overwrite"]?.GetValue<bool>() ?? false;
+                    var (ok, savedPath, wMsg) = DocumentWriterService.WriteDocument(fileName, content, loc, overwrite);
+                    if (ok)
+                    {
+                        PushDropletAlert("File Saved", wMsg, "WRITER", null, AlertAppKind.System);
+                    }
+                    return ok ? $"{wMsg} Full path: {savedPath}" : wMsg;
+                }
+                case "update_user_profile":
+                {
+                    var uName = call.Args["user_name"]?.GetValue<string>();
+                    var aName = call.Args["assistant_name"]?.GetValue<string>();
+                    var hobbiesCsv = call.Args["hobbies"]?.GetValue<string>();
+                    var hobbies = string.IsNullOrWhiteSpace(hobbiesCsv)
+                        ? null
+                        : hobbiesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    _profileMemoryService.UpdateProfile(uName, aName, hobbies);
+                    _wakeWordService.StartOrUpdate(_profileMemoryService.Profile.AssistantName, _settingsStore.Current.WakeWordEnabled);
+                    UpdateVoiceSetupUi();
+                    return $"Saved locally in profile.json (User: {_profileMemoryService.Profile.UserName}, Assistant: {_profileMemoryService.Profile.AssistantName}).";
+                }
+                case "save_long_term_note":
+                {
+                    var noteText = call.Args["note"]?.GetValue<string>() ?? string.Empty;
+                    var dueHint = call.Args["due_hint"]?.GetValue<string>();
+                    var saved = _profileMemoryService.AddLongTermNote(noteText, dueHint);
+                    UpdateVoiceSetupUi();
+                    return $"Saved long-term note: {saved.Note}.";
+                }
+                case "complete_long_term_note":
+                {
+                    var q = call.Args["query"]?.GetValue<string>() ?? string.Empty;
+                    bool removed = _profileMemoryService.CompleteAndRemoveNote(q);
+                    UpdateVoiceSetupUi();
+                    return removed ? $"Removed finished note matching '{q}'." : $"No active note matched '{q}'.";
+                }
+                case "search_past_chats":
+                {
+                    var q = call.Args["query"]?.GetValue<string>() ?? string.Empty;
+                    var hits = _profileMemoryService.SearchPastChats(q, 6);
+                    if (hits.Count == 0) return $"No past exchanges matched '{q}'.";
+                    return string.Join(" | ", hits.Select(h => $"[{h.Timestamp}] {h.Speaker}: {h.Text}"));
+                }
+                case "forget_conversations":
+                {
+                    bool ok = call.Args["confirm"]?.GetValue<bool>() ?? true;
+                    if (ok)
+                    {
+                        _profileMemoryService.ForgetAllConversations();
+                        UpdateVoiceSetupUi();
+                        return "Cleared talk-memory.json and talk-notes.json from this PC.";
+                    }
+                    return "Kept your conversation memory intact.";
                 }
                 case "add_todo":
                 {
@@ -1195,7 +1717,10 @@ public partial class MainWindow
                     var act = (call.Args["action"]?.GetValue<string>() ?? string.Empty).ToLowerInvariant();
                     if (act == "lock") { Win32Native.LockWorkStation(); return "Locking Windows."; }
                     if (act == "sleep") { Win32Native.PutPcToSleep(); return "Putting PC to sleep."; }
-                    if (act == "restart" || act == "shutdown") { StartPowerCountdown(act); return $"Started 10-second {act} countdown."; }
+                    if (act == "restart" || act == "shutdown")
+                    {
+                        return "Restart and shut down are deliberately disabled for voice — please use the Notch buttons or hand/clap gestures.";
+                    }
                     if (act == "cancel")
                     {
                         _pendingPowerAction = null;
@@ -1226,12 +1751,16 @@ public partial class MainWindow
                 {
                     var (pct, charging, _) = _batteryService.Read();
                     int openTodos = _settingsStore.Todos.Count(t => !t.Completed);
-                    return $"Time {DateTime.Now:h:mm tt}, battery {pct}% ({(charging ? "charging" : "on battery")}), volume {_settingsStore.Current.Volume}%, pending tasks {openTodos}.";
+                    string phoneBat = _phoneLinkService.IsLinked && _phoneLinkService.PhoneBatteryPercent.HasValue
+                        ? $", phone battery {_phoneLinkService.PhoneBatteryPercent}%"
+                        : "";
+                    return $"Time {DateTime.Now:h:mm tt}, PC battery {pct}% ({(charging ? "charging" : "on battery")}){phoneBat}, volume {_settingsStore.Current.Volume}%, pending tasks {openTodos}.";
                 }
                 default:
                     return $"Action {call.Name} acknowledged.";
             }
-        }).Task;
+        });
+        return await (await op.Task);
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
@@ -1240,8 +1769,8 @@ public partial class MainWindow
         CheckUpdateBtn.Content = "Checking...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         var summary = ok
-            ? $"Latest: {tag} · Current: v3.5.1"
-            : "v3.5.1 · Up to date";
+            ? $"Latest: {tag} · Current: v3.6.0"
+            : "v3.6.0 · Up to date";
         CheckUpdateBtn.Content = summary;
         PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "UPDATER");
     }
@@ -1341,15 +1870,35 @@ public partial class MainWindow
         }
     }
 
-    private void SendActiveChatReply()
+    private async void SendActiveChatReply()
     {
         var text = ChatReplyInput.Text.Trim();
         if (string.IsNullOrEmpty(text) || _chatThreads.Count == 0) return;
         var active = _chatThreads[Math.Clamp(_selectedChatIdx, 0, _chatThreads.Count - 1)];
         active.Messages.Add(("You", text, DateTime.Now.ToString("HH:mm"), true));
         ChatReplyInput.Clear();
-        Clipboard.SetText(text);
         RenderChats();
+
+        if (!string.IsNullOrWhiteSpace(active.ReplyKey) && _phoneLinkService.IsLinked)
+        {
+            var (_, msg) = _phoneLinkService.QueueNotificationReply(active.ReplyKey, text);
+            ShowSpeechBubble(msg, JangoMood.Happy, speak: false);
+            return;
+        }
+
+        if (string.Equals(active.Platform, "Instagram", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(active.InstagramSenderId) &&
+            _settingsStore.HasInstagramToken)
+        {
+            _contactsService.StageDraft(active.Contact, text, "Instagram", null, active.InstagramSenderId);
+            var (_, outcome) = await _contactsService.ConfirmAndSendActiveDraftAsync(
+                _phoneLinkService,
+                _settingsStore.GetDecryptedInstagramToken());
+            ShowSpeechBubble(outcome, JangoMood.Happy, speak: false);
+            return;
+        }
+
+        try { Clipboard.SetText(text); } catch { }
         ShowSpeechBubble($"Reply logged & copied for {active.Contact} ({active.Platform}).", JangoMood.Happy, speak: false);
     }
 

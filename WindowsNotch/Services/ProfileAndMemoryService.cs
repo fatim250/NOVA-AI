@@ -1,0 +1,460 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+
+namespace WindowsNotch.Services;
+
+public sealed class UserProfileRecord
+{
+    public string UserName { get; set; } = string.Empty;
+    public string AssistantName { get; set; } = "Notch";
+    public List<string> Hobbies { get; set; } = new();
+    public bool Introduced { get; set; } = false;
+    public string ProactiveDate { get; set; } = string.Empty;
+    public int ProactiveCountToday { get; set; } = 0;
+}
+
+public sealed class TalkExchangeRecord
+{
+    public string Timestamp { get; set; } = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm");
+    public string Speaker { get; set; } = "user"; // "user" | "notch"
+    public string Text { get; set; } = string.Empty;
+}
+
+public sealed class TalkLongTermNote
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Note { get; set; } = string.Empty;
+    public string DueHint { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = DateTimeOffset.Now.ToString("yyyy-MM-dd");
+}
+
+/// <summary>
+/// Local-only personal profile (%APPDATA%\WindowsNotch\profile.json), 300-exchange talk memory
+/// (%APPDATA%\WindowsNotch\talk-memory.json), and long-term follow-up notes (%APPDATA%\WindowsNotch\talk-notes.json),
+/// plus Google-Search-grounded (with safe fallback) proactive hobby / "this day in history" conversation starters.
+/// </summary>
+public sealed class ProfileAndMemoryService
+{
+    public const int MaxStoredExchanges = 300;
+    public const int MaxProactivePerDay = 3;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
+
+    private readonly string _profilePath;
+    private readonly string _memoryPath;
+    private readonly string _notesPath;
+
+    public UserProfileRecord Profile { get; private set; }
+    public List<TalkExchangeRecord> Exchanges { get; private set; }
+    public List<TalkLongTermNote> LongTermNotes { get; private set; }
+
+    public ProfileAndMemoryService(string dataDirectory)
+    {
+        Directory.CreateDirectory(dataDirectory);
+        _profilePath = Path.Combine(dataDirectory, "profile.json");
+        _memoryPath = Path.Combine(dataDirectory, "talk-memory.json");
+        _notesPath = Path.Combine(dataDirectory, "talk-notes.json");
+
+        Profile = LoadJson(_profilePath, new UserProfileRecord());
+        if (string.IsNullOrWhiteSpace(Profile.AssistantName)) Profile.AssistantName = "Notch";
+        Profile.Hobbies ??= new List<string>();
+        Exchanges = LoadJson(_memoryPath, new List<TalkExchangeRecord>());
+        LongTermNotes = LoadJson(_notesPath, new List<TalkLongTermNote>());
+    }
+
+    public void UpdateProfile(string? userName, string? assistantName, IEnumerable<string>? addHobbies)
+    {
+        if (!string.IsNullOrWhiteSpace(userName))
+        {
+            Profile.UserName = userName.Trim();
+            Profile.Introduced = true;
+        }
+        if (!string.IsNullOrWhiteSpace(assistantName))
+        {
+            Profile.AssistantName = assistantName.Trim();
+            Profile.Introduced = true;
+        }
+        if (addHobbies is not null)
+        {
+            foreach (var raw in addHobbies)
+            {
+                var h = raw?.Trim() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(h)) continue;
+                if (!Profile.Hobbies.Any(existing => string.Equals(existing, h, StringComparison.OrdinalIgnoreCase)))
+                {
+                    Profile.Hobbies.Add(h);
+                }
+            }
+        }
+        SaveJson(_profilePath, Profile);
+    }
+
+    public void RecordExchange(string speaker, string text)
+    {
+        var clean = (text ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(clean)) return;
+
+        // Merge incremental chunk if same speaker within the last entry
+        if (Exchanges.Count > 0 && Exchanges[^1].Speaker == speaker &&
+            Exchanges[^1].Timestamp == DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm") &&
+            Exchanges[^1].Text.Length < 400)
+        {
+            if (clean.StartsWith(Exchanges[^1].Text, StringComparison.OrdinalIgnoreCase))
+            {
+                Exchanges[^1].Text = clean;
+            }
+            else if (!Exchanges[^1].Text.EndsWith(clean, StringComparison.OrdinalIgnoreCase))
+            {
+                Exchanges[^1].Text = $"{Exchanges[^1].Text} {clean}".Trim();
+            }
+        }
+        else
+        {
+            Exchanges.Add(new TalkExchangeRecord
+            {
+                Timestamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm"),
+                Speaker = speaker,
+                Text = clean
+            });
+        }
+
+        if (Exchanges.Count > MaxStoredExchanges)
+        {
+            Exchanges.RemoveRange(0, Exchanges.Count - MaxStoredExchanges);
+        }
+        SaveJson(_memoryPath, Exchanges);
+    }
+
+    public TalkLongTermNote AddLongTermNote(string noteText, string? dueHint = null)
+    {
+        var clean = (noteText ?? string.Empty).Trim();
+        var existing = LongTermNotes.FirstOrDefault(n =>
+            string.Equals(n.Note, clean, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(dueHint)) existing.DueHint = dueHint.Trim();
+            SaveJson(_notesPath, LongTermNotes);
+            return existing;
+        }
+
+        var item = new TalkLongTermNote
+        {
+            Note = clean,
+            DueHint = (dueHint ?? string.Empty).Trim(),
+            CreatedAt = DateTimeOffset.Now.ToString("yyyy-MM-dd")
+        };
+        LongTermNotes.Add(item);
+        SaveJson(_notesPath, LongTermNotes);
+        return item;
+    }
+
+    public bool CompleteAndRemoveNote(string query)
+    {
+        var q = (query ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(q)) return false;
+        var match = LongTermNotes.FirstOrDefault(n =>
+            n.Note.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            n.Id.Equals(q, StringComparison.OrdinalIgnoreCase));
+        if (match is null) return false;
+
+        LongTermNotes.Remove(match);
+        SaveJson(_notesPath, LongTermNotes);
+        return true;
+    }
+
+    public List<TalkExchangeRecord> SearchPastChats(string query, int maxResults = 8)
+    {
+        var terms = (query ?? string.Empty)
+            .ToLowerInvariant()
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t.Length >= 2)
+            .ToArray();
+        if (terms.Length == 0) return Exchanges.TakeLast(maxResults).ToList();
+
+        return Exchanges
+            .Where(e => terms.Any(t => e.Text.Contains(t, StringComparison.OrdinalIgnoreCase)))
+            .TakeLast(maxResults)
+            .ToList();
+    }
+
+    public void ForgetAllConversations()
+    {
+        Exchanges.Clear();
+        LongTermNotes.Clear();
+        SaveJson(_memoryPath, Exchanges);
+        SaveJson(_notesPath, LongTermNotes);
+    }
+
+    public string BuildPersonalizationContextBlock()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Assistant name: {Profile.AssistantName}.");
+        if (!string.IsNullOrWhiteSpace(Profile.UserName))
+        {
+            sb.AppendLine($"User's name: {Profile.UserName}. Always address them naturally by name.");
+        }
+        else
+        {
+            sb.AppendLine("Onboarding: You don't know the user yet! In this first chat, introduce yourself warmly and naturally ask their name, what they'd like to call you, and what hobbies they enjoy, then save via update_user_profile.");
+        }
+
+        if (Profile.Hobbies.Count > 0)
+        {
+            sb.AppendLine($"User's hobbies/interests: {string.Join(", ", Profile.Hobbies)}.");
+        }
+
+        if (LongTermNotes.Count > 0)
+        {
+            sb.AppendLine("Long-term notes & goals to keep in mind and follow up on naturally (remove via complete_long_term_note once finished):");
+            foreach (var note in LongTermNotes.TakeLast(15))
+            {
+                var due = string.IsNullOrWhiteSpace(note.DueHint) ? "" : $" [due/date: {note.DueHint}]";
+                sb.AppendLine($"- {note.Note}{due}");
+            }
+        }
+
+        if (Exchanges.Count > 0)
+        {
+            sb.AppendLine("Most recent conversation exchanges (for seamless continuity):");
+            foreach (var ex in Exchanges.TakeLast(16))
+            {
+                sb.AppendLine($"[{ex.Timestamp}] {ex.Speaker}: {ex.Text}");
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    public bool CanSendProactiveChatNow(DateTime localNow, bool isLocked, bool isFullscreen, bool isPlayingMusic, bool isInLiveCall, bool isUserActive)
+    {
+        if (isLocked || isFullscreen || isPlayingMusic || isInLiveCall || !isUserActive) return false;
+        if (localNow.Hour < 9 || localNow.Hour >= 21) return false;
+
+        string today = localNow.ToString("yyyy-MM-dd");
+        if (!string.Equals(Profile.ProactiveDate, today, StringComparison.Ordinal))
+        {
+            Profile.ProactiveDate = today;
+            Profile.ProactiveCountToday = 0;
+        }
+        return Profile.ProactiveCountToday < MaxProactivePerDay;
+    }
+
+    public void MarkProactiveChatSent(DateTime localNow)
+    {
+        string today = localNow.ToString("yyyy-MM-dd");
+        if (!string.Equals(Profile.ProactiveDate, today, StringComparison.Ordinal))
+        {
+            Profile.ProactiveDate = today;
+            Profile.ProactiveCountToday = 0;
+        }
+        Profile.ProactiveCountToday++;
+        SaveJson(_profilePath, Profile);
+    }
+
+    /// <summary>
+    /// Generates a friendly proactive starter about one of the user's hobbies or a "this day in history" fact.
+    /// Uses Google Search grounding when the user's Gemini API key plan allows it, and gracefully falls back otherwise.
+    /// </summary>
+    public async Task<string> BuildProactiveStarterAsync(string apiKey)
+    {
+        string greeting = string.IsNullOrWhiteSpace(Profile.UserName) ? "Hey there!" : $"Hey {Profile.UserName}!";
+        string topic = Profile.Hobbies.Count > 0 && Random.Shared.Next(2) == 0
+            ? $"a fresh, interesting tidbit or recent news about {Profile.Hobbies[Random.Shared.Next(Profile.Hobbies.Count)]}"
+            : $"a fascinating 'this day in history' fact for {DateTime.Now:MMMM d}";
+
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            return $"{greeting} Quick thought for {DateTime.Now:MMMM d} — want to chat for a minute?";
+        }
+
+        var prompt = $"Write a warm 1-to-2 sentence conversation starter as {Profile.AssistantName} greeting {(string.IsNullOrWhiteSpace(Profile.UserName) ? "the user" : Profile.UserName)} with {topic}, ending with a light question to keep chatting.";
+
+        // Attempt 1: With Google Search grounding (for fresh news)
+        var grounded = await CallGeminiTextAsync(apiKey, prompt, useGoogleSearch: true);
+        if (!string.IsNullOrWhiteSpace(grounded)) return grounded;
+
+        // Attempt 2: Fallback to Gemini knowledge without Google Search tool
+        var fallback = await CallGeminiTextAsync(apiKey, prompt, useGoogleSearch: false);
+        return string.IsNullOrWhiteSpace(fallback)
+            ? $"{greeting} I was just thinking about {topic}. Want to talk for a minute?"
+            : fallback;
+    }
+
+    private static async Task<string?> CallGeminiTextAsync(string apiKey, string prompt, bool useGoogleSearch)
+    {
+        try
+        {
+            var body = new JsonObject
+            {
+                ["contents"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["parts"] = new JsonArray { new JsonObject { ["text"] = prompt } }
+                    }
+                }
+            };
+            if (useGoogleSearch)
+            {
+                body["tools"] = new JsonArray { new JsonObject { ["googleSearch"] = new JsonObject() } };
+            }
+
+            var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key={Uri.EscapeDataString(apiKey.Trim())}";
+            using var req = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+            };
+            using var resp = await Http.SendAsync(req);
+            if (!resp.IsSuccessStatusCode) return null;
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            return doc.RootElement
+                .GetProperty("candidates")[0]
+                .GetProperty("content")
+                .GetProperty("parts")[0]
+                .GetProperty("text")
+                .GetString()?.Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static T LoadJson<T>(string path, T fallback)
+    {
+        if (!File.Exists(path)) return fallback;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path, Encoding.UTF8), JsonOpts) ?? fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    private static void SaveJson<T>(string path, T data)
+    {
+        try
+        {
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(data, JsonOpts), Encoding.UTF8);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch { }
+    }
+}
+
+/// <summary>
+/// Offline-only Windows wake-word listener ("Hey / Hi / Okay / Hello <AssistantName>" or "Hey Notch").
+/// Uses Windows' built-in System.Speech.Recognition.SpeechRecognitionEngine with a tiny constrained phrase grammar
+/// so NOTHING is ever recorded or sent over the network until the wake phrase is heard.
+/// </summary>
+public sealed class OfflineWakeWordService : IDisposable
+{
+    private object? _engine;
+    private bool _running;
+    private string _assistantName = "Notch";
+    private DateTimeOffset _lastTriggeredUtc = DateTimeOffset.MinValue;
+
+    public Func<bool>? IsSuppressed { get; set; }
+    public event Action<string>? WakeWordDetected;
+
+    public void StartOrUpdate(string assistantName, bool enabled)
+    {
+        _assistantName = string.IsNullOrWhiteSpace(assistantName) ? "Notch" : assistantName.Trim();
+        Stop();
+        if (!enabled) return;
+
+        try
+        {
+            var speechAsm = Assembly.Load("System.Speech, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35");
+            var engineType = speechAsm?.GetType("System.Speech.Recognition.SpeechRecognitionEngine");
+            var choicesType = speechAsm?.GetType("System.Speech.Recognition.Choices");
+            var gbType = speechAsm?.GetType("System.Speech.Recognition.GrammarBuilder");
+            var grammarType = speechAsm?.GetType("System.Speech.Recognition.Grammar");
+            var recognizeModeType = speechAsm?.GetType("System.Speech.Recognition.RecognizeMode");
+            if (engineType is null || choicesType is null || gbType is null || grammarType is null || recognizeModeType is null)
+                return;
+
+            var phrases = new List<string>
+            {
+                "Hey Notch", "Hi Notch", "Okay Notch", "Hello Notch",
+                $"Hey {_assistantName}", $"Hi {_assistantName}", $"Okay {_assistantName}", $"Hello {_assistantName}"
+            };
+
+            var engine = Activator.CreateInstance(engineType);
+            if (engine is null) return;
+
+            var choices = Activator.CreateInstance(choicesType, new object[] { phrases.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() });
+            var gb = Activator.CreateInstance(gbType, new object?[] { choices });
+            var grammar = Activator.CreateInstance(grammarType, new object?[] { gb });
+
+            engineType.GetMethod("LoadGrammar")?.Invoke(engine, new[] { grammar });
+            engineType.GetMethod("SetInputToDefaultAudioDevice")?.Invoke(engine, null);
+
+            var evt = engineType.GetEvent("SpeechRecognized");
+            if (evt is not null)
+            {
+                var handlerMethod = typeof(OfflineWakeWordService).GetMethod(nameof(OnSpeechRecognized), BindingFlags.Instance | BindingFlags.NonPublic);
+                if (handlerMethod is not null && evt.EventHandlerType is not null)
+                {
+                    var del = Delegate.CreateDelegate(evt.EventHandlerType, this, handlerMethod);
+                    evt.AddEventHandler(engine, del);
+                }
+            }
+
+            var multipleMode = Enum.Parse(recognizeModeType, "Multiple");
+            engineType.GetMethod("RecognizeAsync", new[] { recognizeModeType })?.Invoke(engine, new[] { multipleMode });
+
+            _engine = engine;
+            _running = true;
+        }
+        catch
+        {
+            // Offline speech engine unavailable on this Windows build — degrade gracefully
+            _running = false;
+        }
+    }
+
+    private void OnSpeechRecognized(object? sender, EventArgs e)
+    {
+        if (!_running || IsSuppressed?.Invoke() == true) return;
+        if ((DateTimeOffset.UtcNow - _lastTriggeredUtc).TotalSeconds < 3) return;
+
+        try
+        {
+            var result = e.GetType().GetProperty("Result")?.GetValue(e);
+            float conf = Convert.ToSingle(result?.GetType().GetProperty("Confidence")?.GetValue(result) ?? 0f);
+            string text = result?.GetType().GetProperty("Text")?.GetValue(result)?.ToString() ?? string.Empty;
+            if (conf >= 0.72f && !string.IsNullOrWhiteSpace(text))
+            {
+                _lastTriggeredUtc = DateTimeOffset.UtcNow;
+                WakeWordDetected?.Invoke(text);
+            }
+        }
+        catch { }
+    }
+
+    public void Stop()
+    {
+        _running = false;
+        if (_engine is not null)
+        {
+            try { _engine.GetType().GetMethod("RecognizeAsyncCancel")?.Invoke(_engine, null); } catch { }
+            try { (_engine as IDisposable)?.Dispose(); } catch { }
+            _engine = null;
+        }
+    }
+
+    public void Dispose() => Stop();
+}

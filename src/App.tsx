@@ -23,6 +23,7 @@ import { NativeArchitectureDrawer } from "./components/NativeArchitectureDrawer"
 import { LiveVoiceSession, mergeTranscriptSegment } from "./utils/liveVoiceClient";
 import { LocalMicrophoneClapMonitor } from "./utils/clapDetector";
 import { buildQuickScheduleMs, parseNaturalLanguageTodo } from "./utils/todoParser";
+import { createAndDownloadSafeDocument } from "./utils/documentWriter";
 import {
   createInitialTodos,
   DEFAULT_WINDOWS_NOTCH_SETTINGS,
@@ -70,7 +71,7 @@ export default function App() {
   const [fullscreenAppActive, setFullscreenAppActive] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [usbDeviceConnected, setUsbDeviceConnected] = useState(true);
-  const [updateStatus, setUpdateStatus] = useState("Release 1.20.1 · Up to date (SHA-256 verified)");
+  const [updateStatus, setUpdateStatus] = useState("Release 3.6.0 · Up to date (SHA-256 verified)");
 
   // Persisted local sections (mirroring %APPDATA%\WindowsNotch)
   const [settings, setSettings] = useState<WindowsNotchSettings>(() =>
@@ -124,12 +125,32 @@ export default function App() {
   const [pendingChatConfirm, setPendingChatConfirm] =
     useState<PendingChatConfirmation | null>(null);
   const liveSessionRef = useRef<LiveVoiceSession | null>(null);
+  const pendingChatRef = useRef<PendingChatConfirmation | null>(null);
+  const isPlayingRef = useRef(false);
+  const liveUserBufRef = useRef("");
+  const liveAssistantBufRef = useRef("");
+
+  // Watch & Help screen watcher refs
+  const watchStreamRef = useRef<MediaStream | null>(null);
+  const watchVideoRef = useRef<HTMLVideoElement | null>(null);
+  const watchIntervalRef = useRef<number | null>(null);
+  const watchAutoStopRef = useRef<number | null>(null);
+  const watchPrevLumaRef = useRef<Uint8Array | null>(null);
+  const watchFingerprintsRef = useRef<string[]>([]);
 
   // Activity / idle tracking refs
   const lastInteractionRef = useRef<number>(Date.now());
   const bubbleTimerRef = useRef<number | null>(null);
 
   const currentTrack = tracks[currentTrackIndex] ?? INITIAL_MEDIA_TRACKS[0];
+
+  useEffect(() => {
+    pendingChatRef.current = pendingChatConfirm;
+  }, [pendingChatConfirm]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
 
   // Persist local sections
   useEffect(() => saveLocalSection("settings", settings), [settings]);
@@ -389,8 +410,156 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [breakActive, settings.breakDurationSeconds, sayAsJango]);
 
-  // Lock screen isolation: stop mic, voice live, claps, break, privacy cleanly
+  // Stop Watch & Help cleanly
+  const stopWatchScreen = useCallback((quiet = false) => {
+    if (watchIntervalRef.current !== null) {
+      window.clearInterval(watchIntervalRef.current);
+      watchIntervalRef.current = null;
+    }
+    if (watchAutoStopRef.current !== null) {
+      window.clearTimeout(watchAutoStopRef.current);
+      watchAutoStopRef.current = null;
+    }
+    if (watchStreamRef.current) {
+      watchStreamRef.current.getTracks().forEach((t) => t.stop());
+      watchStreamRef.current = null;
+    }
+    watchVideoRef.current = null;
+    watchPrevLumaRef.current = null;
+    setSettings((s) => (s.watchScreenActive ? { ...s, watchScreenActive: false } : s));
+    if (!quiet) {
+      sayAsJango("Stopped watching your screen.", "neutral", 3200);
+    }
+  }, [sayAsJango]);
+
+  // Start Watch & Help (captures changed frames every ~5s, auto-stops after durationMinutes)
+  const startWatchScreen = useCallback(
+    async (durationMinutes = 60, focusContext = "coding or homework") => {
+      stopWatchScreen(true);
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        sayAsJango("Screen sharing is unavailable in this browser context.", "sad", 4000);
+        return false;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: 2 },
+          audio: false,
+        });
+        watchStreamRef.current = stream;
+        watchFingerprintsRef.current = [];
+        watchPrevLumaRef.current = null;
+
+        const video = document.createElement("video");
+        video.srcObject = stream;
+        video.muted = true;
+        await video.play().catch(() => {});
+        watchVideoRef.current = video;
+
+        stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+          stopWatchScreen(true);
+        });
+
+        setSettings((s) => ({ ...s, watchScreenActive: true }));
+        const mins = Math.max(1, Math.min(180, Math.round(durationMinutes)));
+        sayAsJango(
+          `Watching your screen for clear mistakes (${mins}m max). Say "stop watching" anytime.`,
+          "happy",
+          4200
+        );
+
+        watchAutoStopRef.current = window.setTimeout(() => {
+          stopWatchScreen(false);
+        }, mins * 60_000);
+
+        const lumaCanvas = document.createElement("canvas");
+        lumaCanvas.width = 16;
+        lumaCanvas.height = 16;
+        const lumaCtx = lumaCanvas.getContext("2d", { willReadFrequently: true });
+
+        const captureCanvas = document.createElement("canvas");
+        const captureCtx = captureCanvas.getContext("2d");
+
+        watchIntervalRef.current = window.setInterval(async () => {
+          const v = watchVideoRef.current;
+          if (!v || v.readyState < 2 || !lumaCtx || !captureCtx) return;
+
+          // 16x16 luminance change check so unchanged screens are never uploaded
+          lumaCtx.drawImage(v, 0, 0, 16, 16);
+          const pixels = lumaCtx.getImageData(0, 0, 16, 16).data;
+          const nextLuma = new Uint8Array(256);
+          let diffSum = 0;
+          const prev = watchPrevLumaRef.current;
+          for (let i = 0; i < 256; i++) {
+            const p = i * 4;
+            const y = Math.round(0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]);
+            nextLuma[i] = y;
+            if (prev) diffSum += Math.abs(y - prev[i]);
+          }
+          watchPrevLumaRef.current = nextLuma;
+          if (prev && diffSum / 256 < 4.5) return;
+
+          const scale = Math.min(1, 1024 / Math.max(1, v.videoWidth));
+          captureCanvas.width = Math.max(160, Math.round(v.videoWidth * scale));
+          captureCanvas.height = Math.max(90, Math.round(v.videoHeight * scale));
+          captureCtx.drawImage(v, 0, 0, captureCanvas.width, captureCanvas.height);
+          const dataUrl = captureCanvas.toDataURL("image/jpeg", 0.68);
+          const base64 = dataUrl.split(",")[1] || "";
+          if (!base64) return;
+
+          try {
+            const resp = await fetch("/api/watch/analyze", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                imageBase64: base64,
+                mimeType: "image/jpeg",
+                focusContext,
+                previousFingerprints: watchFingerprintsRef.current,
+              }),
+            });
+            if (!resp.ok) return;
+            const data = (await resp.json()) as {
+              hasClearIssue?: boolean;
+              category?: string;
+              message?: string;
+              fingerprint?: string;
+            };
+            if (!data.hasClearIssue || !data.message) return;
+            const fp = (data.fingerprint || data.message).toLowerCase().slice(0, 120);
+            if (watchFingerprintsRef.current.includes(fp)) return;
+            watchFingerprintsRef.current = [...watchFingerprintsRef.current.slice(-14), fp];
+
+            if (liveSessionRef.current?.injectPrompt(`Watch & Help noticed a clear mistake on screen: ${data.message}. Speak up briefly to help the user.`)) {
+              setJangoMood("surprised");
+            } else {
+              sayAsJango(data.message, "surprised", 7500);
+              pushDropletAlert({
+                id: `alrt-watch-${Date.now()}`,
+                title: `Watch & Help · ${data.category || "Spot Check"}`,
+                body: data.message,
+                source: "Watch & Help",
+                category: "activity",
+                timestamp: nowClock(),
+                unread: true,
+              });
+            }
+          } catch {
+            // Skip transient frame check error
+          }
+        }, 5500);
+
+        return true;
+      } catch {
+        sayAsJango("Screen watch cancelled.", "neutral", 2600);
+        return false;
+      }
+    },
+    [stopWatchScreen, sayAsJango, pushDropletAlert]
+  );
+
+  // Lock screen isolation: stop mic, voice live, screen watcher, claps, break, privacy cleanly
   const handleLockPc = useCallback(() => {
+    stopWatchScreen(true);
     liveSessionRef.current?.stop();
     liveSessionRef.current = null;
     clapMonitorRef.current?.stop();
@@ -400,7 +569,7 @@ export default function App() {
     setBreakWarningVisible(false);
     setPrivacyOpen(false);
     setDesktopLocked(true);
-  }, []);
+  }, [stopWatchScreen]);
 
   // Clap sequence handler (2 claps = lock/cancel, 3 claps = restart, 4 claps = start/stop Gemini Live)
   const handleClapAction = useCallback(
@@ -557,6 +726,513 @@ export default function App() {
     [sayAsJango]
   );
 
+  // Phone Link actions (private local Wi-Fi pairing, Find My Phone, Send to Phone)
+  const handleFindMyPhone = useCallback(() => {
+    if (!settings.phoneLinked) {
+      sayAsJango(
+        `Pair your phone first in Control → Phone with code ${settings.phonePairingCode}.`,
+        "neutral",
+        4200
+      );
+      return;
+    }
+    sayAsJango(`Ringing ${settings.phoneName} loudly and vibrating for 30 seconds.`, "surprised", 4200);
+    pushDropletAlert({
+      id: `alrt-findphone-${Date.now()}`,
+      title: `Find My Phone · ${settings.phoneName}`,
+      body: "Ringing at full volume (even on silent) and vibrating for 30 seconds.",
+      source: "Phone Link",
+      category: "device",
+      timestamp: nowClock(),
+      unread: true,
+    });
+  }, [settings.phoneLinked, settings.phoneName, settings.phonePairingCode, sayAsJango, pushDropletAlert]);
+
+  const handleSendToPhone = useCallback(
+    (kind: "link" | "file", value: string) => {
+      if (!settings.phoneLinked) {
+        sayAsJango(
+          `Pair your phone on the same Wi-Fi first (code ${settings.phonePairingCode}).`,
+          "neutral",
+          4000
+        );
+        return;
+      }
+      sayAsJango(
+        kind === "link"
+          ? `Sent link to ${settings.phoneName} over local Wi-Fi.`
+          : `Sent "${value}" to ${settings.phoneName} (Download/Notch).`,
+        "happy",
+        3800
+      );
+      pushDropletAlert({
+        id: `alrt-sendphone-${Date.now()}`,
+        title: `Sent to ${settings.phoneName}`,
+        body: kind === "link" ? value : `Saved to Download/Notch/${value}`,
+        source: "Phone Link",
+        category: "device",
+        timestamp: nowClock(),
+        unread: true,
+      });
+    },
+    [settings.phoneLinked, settings.phoneName, settings.phonePairingCode, sayAsJango, pushDropletAlert]
+  );
+
+  const handleForgetConversations = useCallback(() => {
+    setUserMemory((prev) => ({
+      ...prev,
+      longTermNotes: [],
+      recentConversations: [],
+    }));
+    sayAsJango("Cleared all saved conversations and long-term notes.", "neutral", 3600);
+  }, [sayAsJango]);
+
+  // Voice Live Session launcher (supports custom initial prompts for due to-dos / proactive check-ins)
+  const startVoiceLiveSession = useCallback(
+    (customInitialPrompt?: string) => {
+      if (liveSessionRef.current) {
+        if (customInitialPrompt) {
+          liveSessionRef.current.injectPrompt(customInitialPrompt);
+        }
+        return;
+      }
+
+      liveUserBufRef.current = "";
+      liveAssistantBufRef.current = "";
+
+      const session = new LiveVoiceSession({
+        isMusicPlaying: () => isPlayingRef.current,
+        onStatusChange: (st) => {
+          setVoiceStatus(st);
+          if (st === "speaking") setJangoMood("happy");
+        },
+        onInputTranscript: (delta) => {
+          setLiveAssistantCaption("");
+          setLiveUserCaption((prev) => {
+            const merged = mergeTranscriptSegment(prev, delta);
+            liveUserBufRef.current = merged;
+            return merged;
+          });
+        },
+        onOutputTranscript: (delta) => {
+          setLiveUserCaption("");
+          setLiveAssistantCaption((prev) => {
+            const merged = mergeTranscriptSegment(prev, delta);
+            liveAssistantBufRef.current = merged;
+            return merged;
+          });
+        },
+        onTurnComplete: () => {
+          const uText = liveUserBufRef.current.trim();
+          const aText = liveAssistantBufRef.current.trim();
+          liveUserBufRef.current = "";
+          liveAssistantBufRef.current = "";
+          if (uText || aText) {
+            setUserMemory((prev) => {
+              const next = [...prev.recentConversations];
+              if (uText) next.push({ role: "user", text: uText, timestamp: nowClock() });
+              if (aText) next.push({ role: "assistant", text: aText, timestamp: nowClock() });
+              return {
+                ...prev,
+                introduced: true,
+                recentConversations: next.slice(-300),
+              };
+            });
+          }
+        },
+        onToolCall: async (call) => {
+          const args = call.args ?? {};
+          switch (call.name) {
+            case "set_volume": {
+              const mute = typeof args.mute === "boolean" ? args.mute : undefined;
+              const lvl =
+                typeof args.level === "number"
+                  ? Math.max(0, Math.min(100, Math.round(args.level)))
+                  : undefined;
+              setSettings((s) => ({
+                ...s,
+                ...(lvl !== undefined ? { volume: lvl, muted: lvl === 0 } : {}),
+                ...(mute !== undefined ? { muted: mute } : {}),
+              }));
+              return mute ? "Volume muted." : `Volume set to ${lvl ?? settings.volume}%.`;
+            }
+            case "set_brightness": {
+              const lvl =
+                typeof args.level === "number"
+                  ? Math.max(10, Math.min(100, Math.round(args.level)))
+                  : 80;
+              setSettings((s) => ({ ...s, brightness: lvl }));
+              return `Screen brightness set to ${lvl}%.`;
+            }
+            case "play_music": {
+              const query = String(args.query ?? "").trim();
+              if (!query) {
+                setIsPlaying(true);
+                return "Resumed playback while keeping our voice chat open.";
+              }
+              try {
+                const resp = await fetch(`/api/search/youtube?q=${encodeURIComponent(query)}`);
+                if (resp.ok) {
+                  const data = (await resp.json()) as { results?: MediaTrackItem[] };
+                  if (data.results && data.results.length > 0) {
+                    handlePlayTrack(data.results[0]);
+                    return `Playing ${data.results[0].title} by ${data.results[0].artist}. Live chat stays open — say 'stop it' or 'next song' anytime.`;
+                  }
+                }
+              } catch {
+                // Fall back to local track
+              }
+              setIsPlaying(true);
+              return `Started music playback for "${query}". Live chat stays open.`;
+            }
+            case "control_media": {
+              const act = String(args.action ?? "play_pause").toLowerCase();
+              if (act.includes("next")) {
+                setCurrentTrackIndex((i) => (i + 1) % tracks.length);
+                setProgressSec(0);
+                setIsPlaying(true);
+              } else if (act.includes("prev")) {
+                setCurrentTrackIndex((i) => (i - 1 + tracks.length) % tracks.length);
+                setProgressSec(0);
+                setIsPlaying(true);
+              } else if (act.includes("stop") || act.includes("pause")) {
+                setIsPlaying(false);
+              } else {
+                setIsPlaying((p) => !p);
+              }
+              return `Executed media action: ${act}.`;
+            }
+            case "add_todo": {
+              const title = String(args.title ?? "New reminder");
+              handleAddTodo(title);
+              return `Added reminder: ${title}.`;
+            }
+            case "open_app": {
+              const target = String(args.name ?? "").toLowerCase();
+              const match = apps.find((a) => a.name.toLowerCase().includes(target));
+              if (match) handleFocusApp(match.id);
+              return `Focused ${match ? match.name : args.name}.`;
+            }
+            case "switch_tab": {
+              const tab = String(args.tab ?? "media").toLowerCase() as NotchTabId;
+              setNotchState("expanded");
+              setActiveTab(tab);
+              return `Opened ${tab} tab.`;
+            }
+            case "control_power": {
+              const act = String(args.action ?? "").toLowerCase();
+              if (act === "restart" || act === "shutdown") {
+                return "Restart and shut down are not voice actions for safety — please use the Control tab buttons or hand/clap gestures.";
+              }
+              if (act === "lock") {
+                handleLockPc();
+                return "Locking desktop.";
+              }
+              if (act === "cancel") {
+                setPowerCountdown(null);
+                return "Cancelled countdown.";
+              }
+              setPrivacyOpen(true);
+              return "Entered standby.";
+            }
+            case "toggle_roaming": {
+              const roam = Boolean(args.roam);
+              setSettings((s) => ({ ...s, companionRoaming: roam }));
+              return roam
+                ? "3D robot companion is now roaming."
+                : "Docked companion back to Notch.";
+            }
+            case "start_break": {
+              setBreakSecondsLeft(settings.breakDurationSeconds);
+              setBreakActive(true);
+              return "Started healthy break overlay.";
+            }
+            case "open_privacy_standby": {
+              setPrivacyOpen((v) => !v);
+              return "Toggled Privacy Standby screen.";
+            }
+            case "watch_screen": {
+              const enabled = Boolean(args.enabled);
+              if (!enabled) {
+                stopWatchScreen(false);
+                return "Stopped watching the screen.";
+              }
+              const mins =
+                typeof args.durationMinutes === "number" ? args.durationMinutes : 60;
+              const ctx = typeof args.context === "string" ? args.context : "coding or homework";
+              const ok = await startWatchScreen(mins, ctx);
+              return ok
+                ? `Watching your screen for ${mins} minutes for clear mistakes.`
+                : "Could not start screen sharing.";
+            }
+            case "find_my_phone": {
+              handleFindMyPhone();
+              return settings.phoneLinked
+                ? `Ringing ${settings.phoneName} loudly and vibrating for 30 seconds.`
+                : `Phone is not linked yet. Pair in Control → Phone with code ${settings.phonePairingCode}.`;
+            }
+            case "send_to_phone": {
+              const kind = String(args.kind ?? "link").toLowerCase() === "file" ? "file" : "link";
+              const val = String(args.value ?? "").trim();
+              handleSendToPhone(kind, val);
+              return settings.phoneLinked
+                ? `Sent ${kind} "${val}" to ${settings.phoneName}.`
+                : `Phone is not linked yet.`;
+            }
+            case "save_contact_nickname": {
+              const nickname = String(args.nickname ?? "").trim();
+              const realName = String(args.realName ?? "").trim();
+              const rawPlatform = String(args.platform ?? "WhatsApp").trim();
+              const platform = (["WhatsApp", "Instagram", "Telegram", "Messenger"].find(
+                (p) => p.toLowerCase() === rawPlatform.toLowerCase()
+              ) || "WhatsApp") as ChatConversation["platform"];
+              const handleOrPhone =
+                typeof args.handleOrPhone === "string" ? args.handleOrPhone.trim() : undefined;
+              if (!nickname || !realName) return "Need both a nickname and name.";
+              setUserMemory((prev) => ({
+                ...prev,
+                contacts: [
+                  ...(prev.contacts ?? []).filter(
+                    (c) => c.nickname.toLowerCase() !== nickname.toLowerCase()
+                  ),
+                  { nickname, realName, platform, handleOrPhone },
+                ],
+              }));
+              return `Saved nickname: ${nickname} is ${realName} on ${platform}.`;
+            }
+            case "draft_message": {
+              const recipientRaw = String(args.recipient ?? "").trim();
+              const text = String(args.text ?? "").trim();
+              if (!recipientRaw || !text) return "Need a recipient and message text.";
+              const contactMatch = (userMemory.contacts ?? []).find(
+                (c) =>
+                  c.nickname.toLowerCase() === recipientRaw.toLowerCase() ||
+                  c.realName.toLowerCase().includes(recipientRaw.toLowerCase())
+              );
+              const targetName = contactMatch ? contactMatch.realName : recipientRaw;
+              const targetPlatform =
+                contactMatch?.platform ||
+                ((["WhatsApp", "Instagram", "Telegram", "Messenger"].find(
+                  (p) => p.toLowerCase() === String(args.platform ?? "").toLowerCase()
+                ) || "WhatsApp") as ChatConversation["platform"]);
+              const conv = conversations.find(
+                (c) =>
+                  c.contactName.toLowerCase().includes(targetName.toLowerCase()) ||
+                  targetName.toLowerCase().includes(c.contactName.toLowerCase())
+              );
+              const staged: PendingChatConfirmation = {
+                conversationId: conv?.id || `chat-nick-${Date.now()}`,
+                contactName: contactMatch ? `${contactMatch.nickname} (${contactMatch.realName})` : targetName,
+                platform: conv?.platform || targetPlatform,
+                draftText: text,
+              };
+              setPendingChatConfirm(staged);
+              pendingChatRef.current = staged;
+              return `Staged draft (NOT sent yet). Read this back verbatim and ask 'Send it?': To ${staged.contactName} on ${staged.platform}: "${staged.draftText}"`;
+            }
+            case "update_message_draft": {
+              const newText = String(args.text ?? "").trim();
+              const current = pendingChatRef.current;
+              if (!current) return "No message draft is currently staged.";
+              const updated = { ...current, draftText: newText };
+              setPendingChatConfirm(updated);
+              pendingChatRef.current = updated;
+              return `Updated draft (NOT sent yet). Read this back verbatim and ask 'Send it?': To ${updated.contactName} on ${updated.platform}: "${updated.draftText}"`;
+            }
+            case "confirm_send_message": {
+              const current = pendingChatRef.current;
+              if (!current) return "There is no pending message draft to send.";
+              if (!args.confirmed) {
+                setPendingChatConfirm(null);
+                pendingChatRef.current = null;
+                return "Cancelled the staged message draft.";
+              }
+              const exists = conversations.some((c) => c.id === current.conversationId);
+              if (exists) {
+                handleSendChatReply(current.conversationId, current.draftText);
+              } else {
+                setConversations((prev) => [
+                  {
+                    id: current.conversationId,
+                    platform: current.platform,
+                    contactName: current.contactName,
+                    supportsDirectReply: true,
+                    unreadCount: 0,
+                    messages: [
+                      {
+                        id: `out-${Date.now()}`,
+                        sender: "You",
+                        text: current.draftText,
+                        timestamp: nowClock(),
+                        outgoing: true,
+                      },
+                    ],
+                  },
+                  ...prev,
+                ]);
+              }
+              setPendingChatConfirm(null);
+              pendingChatRef.current = null;
+              return `Sent message to ${current.contactName} on ${current.platform}.`;
+            }
+            case "read_latest_messages": {
+              const q = String(args.contact ?? "").trim().toLowerCase();
+              const contactMatch = (userMemory.contacts ?? []).find(
+                (c) => c.nickname.toLowerCase() === q
+              );
+              const lookup = (contactMatch?.realName || q).toLowerCase();
+              const matches = lookup
+                ? conversations.filter((c) => c.contactName.toLowerCase().includes(lookup))
+                : conversations.slice(0, 4);
+              if (matches.length === 0) {
+                return lookup
+                  ? `No recent messages found from ${args.contact}.`
+                  : "No recent messages.";
+              }
+              return matches
+                .map((c) => {
+                  const last = c.messages[c.messages.length - 1];
+                  return `${c.contactName} on ${c.platform}: "${last?.text || "(empty)"}"`;
+                })
+                .join(" | ");
+            }
+            case "write_document": {
+              const res = await createAndDownloadSafeDocument({
+                title: String(args.title ?? "Document"),
+                folder: typeof args.folder === "string" ? args.folder : "Documents",
+                format: typeof args.format === "string" ? args.format : "docx",
+                content: String(args.content ?? ""),
+                overwrite: Boolean(args.overwrite),
+                existingNames: shelfItems.map((s) => s.name),
+              });
+              if (res.ok) {
+                setShelfItems((prev) => [
+                  {
+                    id: `shelf-doc-${Date.now()}`,
+                    kind: "file",
+                    name: res.fileName,
+                    pathOrContent: res.virtualPath,
+                    sizeLabel: res.sizeLabel,
+                    addedAt: `Today · ${nowClock()}`,
+                  },
+                  ...prev,
+                ]);
+              }
+              return res.message;
+            }
+            case "update_user_profile": {
+              setUserMemory((prev) => ({
+                ...prev,
+                ...(typeof args.userName === "string" && args.userName.trim()
+                  ? { name: args.userName.trim() }
+                  : {}),
+                ...(typeof args.assistantName === "string" && args.assistantName.trim()
+                  ? { assistantName: args.assistantName.trim() }
+                  : {}),
+                ...(typeof args.hobby === "string" &&
+                args.hobby.trim() &&
+                !prev.hobbies.some((h) => h.toLowerCase() === String(args.hobby).trim().toLowerCase())
+                  ? { hobbies: [...prev.hobbies, String(args.hobby).trim()] }
+                  : {}),
+              }));
+              return "Updated your local profile.";
+            }
+            case "save_long_term_note": {
+              const note = String(args.note ?? "").trim();
+              if (!note) return "No note provided.";
+              setUserMemory((prev) => ({
+                ...prev,
+                longTermNotes: [...prev.longTermNotes, note],
+              }));
+              return `Saved long-term goal/note: ${note}`;
+            }
+            case "complete_long_term_note": {
+              const q = String(args.query ?? "").trim().toLowerCase();
+              setUserMemory((prev) => ({
+                ...prev,
+                longTermNotes: prev.longTermNotes.filter((n) => !n.toLowerCase().includes(q)),
+              }));
+              return `Marked matching goal/note as completed and removed it.`;
+            }
+            case "search_past_chats": {
+              const q = String(args.query ?? "").trim().toLowerCase();
+              const hits = userMemory.recentConversations
+                .filter((m) => m.text.toLowerCase().includes(q))
+                .slice(-6);
+              return hits.length > 0
+                ? hits.map((h) => `[${h.timestamp}] ${h.role}: ${h.text}`).join(" | ")
+                : `No past conversation turns matched "${args.query}".`;
+            }
+            case "forget_conversations": {
+              handleForgetConversations();
+              return "Forgot all saved conversations and long-term notes.";
+            }
+            default:
+              return `Completed ${call.name}.`;
+          }
+        },
+        onAutoEnded: (reason) => {
+          sayAsJango(reason, "neutral", 4500);
+          setVoiceStatus("disconnected");
+          setLiveUserCaption("");
+          setLiveAssistantCaption("");
+        },
+        onError: (msg) => {
+          sayAsJango(msg, "sad", 6000);
+          setVoiceStatus("disconnected");
+        },
+      });
+      liveSessionRef.current = session;
+      const recentExchanges = userMemory.recentConversations
+        .slice(-6)
+        .map((c) => `${c.role}: ${c.text}`)
+        .join(" | ");
+      const contactsSummary = (userMemory.contacts ?? [])
+        .map((c) => `${c.nickname}=${c.realName} (${c.platform})`)
+        .join(", ");
+      const contextNote = `Assistant name: ${userMemory.assistantName || "Notch"}. User: ${
+        userMemory.name
+      }. Hobbies: ${userMemory.hobbies.join(", ")}. Nicknames: ${
+        contactsSummary || "none"
+      }. Long-term goals: ${userMemory.longTermNotes.join("; ") || "none"}. Recent memory: ${
+        recentExchanges || "first conversation"
+      }. Active todos: ${todos
+        .filter((t) => !t.completed)
+        .map((t) => `${t.title} (${t.dueLabel})`)
+        .join("; ")}.`;
+      void session.start(
+        contextNote,
+        settings.geminiVoiceName || "Kore",
+        customInitialPrompt
+      );
+    },
+    [
+      userMemory,
+      apps,
+      todos,
+      tracks.length,
+      conversations,
+      shelfItems,
+      settings.volume,
+      settings.breakDurationSeconds,
+      settings.geminiVoiceName,
+      settings.phoneLinked,
+      settings.phoneName,
+      settings.phonePairingCode,
+      sayAsJango,
+      handleAddTodo,
+      handleFocusApp,
+      handleLockPc,
+      handlePlayTrack,
+      handleSendChatReply,
+      handleFindMyPhone,
+      handleSendToPhone,
+      handleForgetConversations,
+      startWatchScreen,
+      stopWatchScreen,
+    ]
+  );
+
   // Voice Live Session toggle (Talk with the Notch · Gemini 3.8 Live)
   const handleToggleVoiceLive = useCallback(() => {
     if (voiceStatus !== "disconnected") {
@@ -567,147 +1243,45 @@ export default function App() {
       setLiveAssistantCaption("");
       return;
     }
+    startVoiceLiveSession();
+  }, [voiceStatus, startVoiceLiveSession]);
 
-    const session = new LiveVoiceSession({
-      onStatusChange: (st) => {
-        setVoiceStatus(st);
-        if (st === "speaking") setJangoMood("happy");
-      },
-      onInputTranscript: (delta) => {
-        setLiveAssistantCaption("");
-        setLiveUserCaption((prev) => mergeTranscriptSegment(prev, delta));
-      },
-      onOutputTranscript: (delta) => {
-        setLiveUserCaption("");
-        setLiveAssistantCaption((prev) => mergeTranscriptSegment(prev, delta));
-      },
-      onTurnComplete: () => {
-        setUserMemory((prev) => ({
-          ...prev,
-          recentConversations: [
-            ...prev.recentConversations.slice(-8),
-            {
-              role: "assistant",
-              text: "Completed Gemini Live voice turn.",
-              timestamp: nowClock(),
-            },
-          ],
-        }));
-      },
-      onToolCall: (call) => {
-        const args = call.args ?? {};
-        switch (call.name) {
-          case "set_volume": {
-            const mute = typeof args.mute === "boolean" ? args.mute : undefined;
-            const lvl = typeof args.level === "number" ? Math.max(0, Math.min(100, Math.round(args.level))) : undefined;
-            setSettings((s) => ({
-              ...s,
-              ...(lvl !== undefined ? { volume: lvl, muted: lvl === 0 } : {}),
-              ...(mute !== undefined ? { muted: mute } : {}),
-            }));
-            return mute ? "Volume muted." : `Volume set to ${lvl ?? settings.volume}%.`;
-          }
-          case "set_brightness": {
-            const lvl = typeof args.level === "number" ? Math.max(10, Math.min(100, Math.round(args.level))) : 80;
-            setSettings((s) => ({ ...s, brightness: lvl }));
-            return `Screen brightness set to ${lvl}%.`;
-          }
-          case "control_media": {
-            const act = String(args.action ?? "play_pause").toLowerCase();
-            if (act.includes("next")) {
-              setCurrentTrackIndex((i) => (i + 1) % tracks.length);
-              setProgressSec(0);
-            } else if (act.includes("prev")) {
-              setCurrentTrackIndex((i) => (i - 1 + tracks.length) % tracks.length);
-              setProgressSec(0);
-            } else {
-              setIsPlaying((p) => !p);
-            }
-            return `Executed media action: ${act}.`;
-          }
-          case "add_todo": {
-            const title = String(args.title ?? "New reminder");
-            handleAddTodo(title);
-            return `Added reminder: ${title}.`;
-          }
-          case "open_app": {
-            const target = String(args.name ?? "").toLowerCase();
-            const match = apps.find((a) => a.name.toLowerCase().includes(target));
-            if (match) handleFocusApp(match.id);
-            return `Focused ${match ? match.name : args.name}.`;
-          }
-          case "switch_tab": {
-            const tab = String(args.tab ?? "media").toLowerCase() as NotchTabId;
-            setNotchState("expanded");
-            setActiveTab(tab);
-            return `Opened ${tab} tab.`;
-          }
-          case "control_power": {
-            const act = String(args.action ?? "").toLowerCase();
-            if (act === "lock") {
-              handleLockPc();
-              return "Locking desktop.";
-            }
-            if (act === "restart" || act === "shutdown") {
-              setPowerCountdown({ action: act, secondsLeft: 10 });
-              return `Started 10-second ${act} countdown.`;
-            }
-            if (act === "cancel") {
-              setPowerCountdown(null);
-              return "Cancelled countdown.";
-            }
-            setPrivacyOpen(true);
-            return "Entered standby.";
-          }
-          case "toggle_roaming": {
-            const roam = Boolean(args.roam);
-            setSettings((s) => ({ ...s, companionRoaming: roam }));
-            return roam ? "3D robot companion is now roaming." : "Docked companion back to Notch.";
-          }
-          case "start_break": {
-            setBreakSecondsLeft(settings.breakDurationSeconds);
-            setBreakActive(true);
-            return "Started healthy break overlay.";
-          }
-          case "open_privacy_standby": {
-            setPrivacyOpen((v) => !v);
-            return "Toggled Privacy Standby screen.";
-          }
-          default:
-            return `Completed ${call.name}.`;
-        }
-      },
-      onAutoEnded: (reason) => {
-        sayAsJango(reason, "neutral", 4500);
-        setVoiceStatus("disconnected");
-        setLiveUserCaption("");
-        setLiveAssistantCaption("");
-      },
-      onError: (msg) => {
-        sayAsJango(msg, "sad", 6000);
-        setVoiceStatus("disconnected");
-      },
-    });
-    liveSessionRef.current = session;
-    const contextNote = `User is ${userMemory.name}. Open apps: ${apps.map((a) => a.name).join(", ")}. Active todos: ${todos
-      .filter((t) => !t.completed)
-      .map((t) => `${t.title} (${t.dueLabel})`)
-      .join("; ")}.`;
-    void session.start(contextNote, settings.geminiVoiceName || "Kore");
-  }, [
-    voiceStatus,
-    userMemory,
-    apps,
-    todos,
-    tracks.length,
-    settings.volume,
-    settings.breakDurationSeconds,
-    settings.geminiVoiceName,
-    sayAsJango,
-    handleAddTodo,
-    handleFocusApp,
-    handleLockPc,
-  ]);
+  // Proactive check-in starter (<= 3/day, tries Google Search grounding first on server)
+  const handleTriggerProactiveChat = useCallback(async () => {
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const usedToday =
+      userMemory.proactiveDateKey === todayKey ? userMemory.proactiveCountToday ?? 0 : 0;
+    if (usedToday >= 3) {
+      sayAsJango("Daily limit reached (3 proactive check-ins per day).", "neutral", 3500);
+      return;
+    }
+    try {
+      const resp = await fetch("/api/proactive-starter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userName: userMemory.name,
+          assistantName: userMemory.assistantName || "Notch",
+          hobbies: userMemory.hobbies,
+          longTermNotes: userMemory.longTermNotes,
+        }),
+      });
+      const data = (await resp.json()) as { starter?: string };
+      const starter =
+        data.starter || `Hey ${userMemory.name}! Want to catch up on your goals or hobbies?`;
+      setUserMemory((prev) => ({
+        ...prev,
+        proactiveDateKey: todayKey,
+        proactiveCountToday: usedToday + 1,
+      }));
+      sayAsJango(starter, "happy", 7000);
+      if (liveSessionRef.current) {
+        liveSessionRef.current.injectPrompt(`Start a friendly check-in using this idea: ${starter}`);
+      }
+    } catch {
+      sayAsJango(`Hey ${userMemory.name}! How's your day going?`, "happy", 4500);
+    }
+  }, [userMemory, sayAsJango]);
 
   useEffect(() => {
     toggleVoiceLiveRef.current = handleToggleVoiceLive;
@@ -1182,6 +1756,7 @@ export default function App() {
           }}
           onRemoveShelfItem={(id) => setShelfItems((prev) => prev.filter((x) => x.id !== id))}
           settings={settings}
+          userMemory={userMemory}
           powerCountdown={powerCountdown}
           clapLevel={clapLevel}
           clapListening={clapListening}
@@ -1231,6 +1806,35 @@ export default function App() {
             )
           }
           onCheckUpdates={handleCheckUpdates}
+          onToggleWatchScreen={() => {
+            if (settings.watchScreenActive) {
+              stopWatchScreen(false);
+            } else {
+              void startWatchScreen(60, "coding or homework");
+            }
+          }}
+          onFindMyPhone={handleFindMyPhone}
+          onSendToPhone={handleSendToPhone}
+          onTogglePhoneLink={() => {
+            setSettings((s) => {
+              const nextLinked = !s.phoneLinked;
+              sayAsJango(
+                nextLinked
+                  ? `Linked ${s.phoneName} over private local Wi-Fi (${s.phoneBatteryPercent}% battery).`
+                  : "Unlinked phone.",
+                nextLinked ? "happy" : "neutral",
+                3800
+              );
+              return { ...s, phoneLinked: nextLinked };
+            });
+          }}
+          onRegeneratePhoneCode={() => {
+            const nextCode = String(Math.floor(100000 + Math.random() * 900000));
+            setSettings((s) => ({ ...s, phonePairingCode: nextCode }));
+            sayAsJango(`Generated new 6-digit Phone Link pairing code: ${nextCode}.`, "neutral", 3200);
+          }}
+          onForgetConversations={handleForgetConversations}
+          onTriggerProactiveChat={() => void handleTriggerProactiveChat()}
           conversations={conversations}
           pendingChatConfirm={pendingChatConfirm}
           onConfirmPendingChat={() => {
@@ -1349,6 +1953,11 @@ export default function App() {
               unread: true,
               todoId: todo.id,
             });
+            if (settings.talkOnDueTodoEnabled && !desktopLocked) {
+              startVoiceLiveSession(
+                `The user's to-do "${todo.title}" is due right now! Briefly remind them, suggest 2-3 simple first steps to get started, and offer to help (for example writing a document or message for it).`
+              );
+            }
           }}
           onDiscussDueWithAi={() => {
             const openList = todos
@@ -1506,7 +2115,7 @@ export default function App() {
             <div className="p-6 md:p-8 flex-1 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
               <div className="md:col-span-7 space-y-3">
                 <div className="text-[11px] font-mono text-sky-300/90">
-                  Windows Notch · Release 1.20.1 · GPU-Accelerated Jango
+                  Windows Notch · Release 3.6.0 · Watch &amp; Help · Phone Link · Gemini Live
                 </div>
                 <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white leading-tight">
                   Hover or click the floating pill above to explore all 9 tabs.

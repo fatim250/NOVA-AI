@@ -8,6 +8,7 @@ import {
   Coffee,
   Copy,
   Download,
+  Eye,
   EyeOff,
   FileText,
   Folder,
@@ -25,6 +26,7 @@ import {
   Search,
   SkipBack,
   SkipForward,
+  Smartphone,
   Sparkles,
   Subtitles,
   Sun,
@@ -40,6 +42,7 @@ import type {
   MediaTrackItem,
   PowerCountdownState,
   ShelfEntry,
+  UserMemoryProfile,
   WindowsNotchSettings,
 } from "../types/windowsNotch";
 
@@ -550,6 +553,7 @@ export const ShelfTabView: React.FC<ShelfTabProps> = ({
 // ============================================================================
 interface ControlTabProps {
   settings: WindowsNotchSettings;
+  userMemory: UserMemoryProfile;
   powerCountdown: PowerCountdownState | null;
   clapLevel: number;
   clapListening: boolean;
@@ -564,6 +568,13 @@ interface ControlTabProps {
   onSimulateGesture: (gesture: "fist" | "palm" | "hold_cancel") => void;
   onSimulateClaps: (count: 2 | 3 | 4) => void;
   onCheckUpdates: () => void;
+  onToggleWatchScreen: () => void;
+  onFindMyPhone: () => void;
+  onSendToPhone: (kind: "link" | "file", value: string) => void;
+  onTogglePhoneLink: () => void;
+  onRegeneratePhoneCode: () => void;
+  onForgetConversations: () => void;
+  onTriggerProactiveChat: () => void;
 }
 
 const GEMINI_LIVE_VOICES: Array<WindowsNotchSettings["geminiVoiceName"]> = [
@@ -577,6 +588,7 @@ const GEMINI_LIVE_VOICES: Array<WindowsNotchSettings["geminiVoiceName"]> = [
 
 export const ControlTabView: React.FC<ControlTabProps> = ({
   settings,
+  userMemory,
   powerCountdown,
   clapLevel,
   clapListening,
@@ -591,9 +603,18 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
   onSimulateGesture,
   onSimulateClaps,
   onCheckUpdates,
+  onToggleWatchScreen,
+  onFindMyPhone,
+  onSendToPhone,
+  onTogglePhoneLink,
+  onRegeneratePhoneCode,
+  onForgetConversations,
+  onTriggerProactiveChat,
 }) => {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
+  const [phoneSetupOpen, setPhoneSetupOpen] = useState(false);
+  const [phoneShareInput, setPhoneShareInput] = useState("");
   const [cameraError, setCameraError] = useState("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -633,13 +654,15 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
     label: string;
     icon: React.ReactNode;
   }> = [
-    { key: "startWithWindows", label: "Start with Windows", icon: <Power className="w-3.5 h-3.5" /> },
-    { key: "handGesturesEnabled", label: "Hand Gestures", icon: <Hand className="w-3.5 h-3.5" /> },
-    { key: "clapControlsEnabled", label: "Mic Clap Controls", icon: <Mic className="w-3.5 h-3.5" /> },
-    { key: "healthyBreaksEnabled", label: "Healthy Breaks", icon: <Coffee className="w-3.5 h-3.5" /> },
+    { key: "watchScreenActive", label: "Watch Screen", icon: <Eye className="w-3.5 h-3.5" /> },
+    { key: "phoneLinked", label: "Phone · Pair", icon: <Smartphone className="w-3.5 h-3.5" /> },
     { key: "voiceAssistantEnabled", label: "Voice Assistant", icon: <Sparkles className="w-3.5 h-3.5" /> },
+    { key: "clapControlsEnabled", label: "Mic Clap Controls", icon: <Mic className="w-3.5 h-3.5" /> },
+    { key: "handGesturesEnabled", label: "Hand Gestures", icon: <Hand className="w-3.5 h-3.5" /> },
+    { key: "healthyBreaksEnabled", label: "Healthy Breaks", icon: <Coffee className="w-3.5 h-3.5" /> },
     { key: "standbyPrivacyEnabled", label: "Standby Privacy", icon: <EyeOff className="w-3.5 h-3.5" /> },
     { key: "hideInFullscreen", label: "Hide in Fullscreen", icon: <Monitor className="w-3.5 h-3.5" /> },
+    { key: "startWithWindows", label: "Start with Windows", icon: <Power className="w-3.5 h-3.5" /> },
     { key: "autoUpdatesEnabled", label: "Auto-Install Updates", icon: <Download className="w-3.5 h-3.5" /> },
   ];
 
@@ -763,10 +786,27 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
       </div>
 
       {/* Feature Toggles Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
         {toggleRows.map((item) => {
           const isVoiceChip = item.key === "voiceAssistantEnabled";
-          const active = isVoiceChip ? voiceSetupOpen || Boolean(settings.voiceAssistantEnabled) : Boolean(settings[item.key]);
+          const isPhoneChip = item.key === "phoneLinked";
+          const isWatchChip = item.key === "watchScreenActive";
+          const active = isVoiceChip
+            ? voiceSetupOpen || Boolean(settings.voiceAssistantEnabled)
+            : isPhoneChip
+            ? phoneSetupOpen || Boolean(settings.phoneLinked)
+            : Boolean(settings[item.key]);
+          const displayLabel = isVoiceChip
+            ? `Voice · ${settings.geminiVoiceName || "Kore"}`
+            : isPhoneChip
+            ? settings.phoneLinked
+              ? `Phone · ${settings.phoneBatteryPercent}%`
+              : "Phone · Pair"
+            : isWatchChip
+            ? settings.watchScreenActive
+              ? "Watching..."
+              : "Watch Screen"
+            : item.label;
           return (
             <button
               key={item.key}
@@ -774,21 +814,27 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
               onClick={() => {
                 if (isVoiceChip) {
                   setVoiceSetupOpen((v) => !v);
+                  setPhoneSetupOpen(false);
+                } else if (isPhoneChip) {
+                  setPhoneSetupOpen((v) => !v);
+                  setVoiceSetupOpen(false);
+                } else if (isWatchChip) {
+                  onToggleWatchScreen();
                 } else {
                   onUpdateSettings({ [item.key]: !Boolean(settings[item.key]) });
                 }
               }}
               className={`px-2.5 py-2 rounded-xl border text-left transition-colors flex items-center justify-between gap-1.5 ${
-                active
+                isWatchChip && settings.watchScreenActive
+                  ? "bg-emerald-500/18 border-emerald-400/45 text-emerald-100"
+                  : active
                   ? "bg-sky-500/14 border-sky-400/35 text-white"
                   : "bg-white/[0.03] border-white/8 text-slate-400 hover:text-slate-200"
               }`}
             >
               <span className="flex items-center gap-1.5 text-[11px] font-medium truncate">
                 {item.icon}
-                <span className="truncate">
-                  {isVoiceChip ? `Voice · ${settings.geminiVoiceName || "Kore"}` : item.label}
-                </span>
+                <span className="truncate">{displayLabel}</span>
               </span>
               {active && <Check className="w-3 h-3 text-sky-300 shrink-0" />}
             </button>
@@ -796,16 +842,92 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
         })}
       </div>
 
+      {/* Private Local Wi-Fi Phone Link Drawer (Notch Island for Android) */}
+      {phoneSetupOpen && (
+        <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/25 p-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold text-white">
+                📱 Your Phone, Linked · Private Local Wi-Fi (UDP 47621 / HTTP 47622)
+              </p>
+              <p className="text-[10px] text-slate-300">
+                {settings.phoneLinked
+                  ? `Paired with ${settings.phoneName} (${settings.phoneBatteryPercent}% battery) · Notifications, Replies, Find My Phone & LAN file transfer active.`
+                  : "In Notch Island for Android: Link with your PC → Find my PC, then enter this 6-digit code."}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="px-2.5 py-1 rounded-lg bg-black/50 border border-emerald-400/35 font-mono text-xs tracking-widest text-emerald-200">
+                {settings.phonePairingCode}
+              </span>
+              <button
+                type="button"
+                onClick={onRegeneratePhoneCode}
+                className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 border border-white/10 text-[10px] text-slate-200"
+              >
+                New Code
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePhoneLink}
+                className={`px-2.5 py-1 rounded-lg border text-[10px] font-medium ${
+                  settings.phoneLinked
+                    ? "bg-rose-500/20 border-rose-400/40 text-rose-100"
+                    : "bg-emerald-500/25 border-emerald-400/45 text-emerald-100"
+                }`}
+              >
+                {settings.phoneLinked ? "Unlink" : "Pair Phone"}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onFindMyPhone}
+              className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-[10.5px] text-amber-100 whitespace-nowrap"
+            >
+              Find My Phone (Ring 30s)
+            </button>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = phoneShareInput.trim();
+                if (!clean) return;
+                const isLink = /^https?:\/\//i.test(clean);
+                onSendToPhone(isLink ? "link" : "file", clean);
+                setPhoneShareInput("");
+              }}
+              className="flex-1 flex items-center gap-1.5 min-w-[200px]"
+            >
+              <input
+                type="text"
+                value={phoneShareInput}
+                onChange={(e) => setPhoneShareInput(e.target.value)}
+                placeholder="Send link or file name to Download/Notch..."
+                className="flex-1 bg-black/45 border border-white/12 rounded-lg px-2 py-1 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400/50"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/16 text-[10.5px] text-white whitespace-nowrap"
+              >
+                Send to Phone
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Gemini Live Voice Setup Drawer (opened from Voice chip) */}
       {voiceSetupOpen && (
         <div className="rounded-xl bg-sky-500/10 border border-sky-400/25 p-2.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-[11px] font-semibold text-white">
-                🎙 Talk with the Notch · Gemini Live Voice
+                🎙 Talk with {userMemory.assistantName || "Notch"} · Gemini Live Voice
               </p>
               <p className="text-[10px] text-slate-300">
-                Click header mic, press Ctrl+Alt+T, or clap 4 times. Mic mutes automatically while Notch speaks.
+                Click header mic, press Ctrl+Alt+T, say “Hey {userMemory.assistantName || "Notch"}”, or clap 4 times. Stays open during music (15m quiet timeout).
               </p>
             </div>
             <button
@@ -840,6 +962,63 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
               );
             })}
           </div>
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ wakeWordEnabled: !settings.wakeWordEnabled })}
+              className={`px-2 py-1 rounded-lg border text-[10px] font-medium ${
+                settings.wakeWordEnabled
+                  ? "bg-sky-500/20 border-sky-400/40 text-sky-100"
+                  : "bg-white/[0.05] border-white/10 text-slate-300"
+              }`}
+            >
+              Wake Word (“Hey {userMemory.assistantName || "Notch"}”): {settings.wakeWordEnabled ? "ON" : "OFF"}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({ proactiveChatsEnabled: !settings.proactiveChatsEnabled })
+              }
+              className={`px-2 py-1 rounded-lg border text-[10px] font-medium ${
+                settings.proactiveChatsEnabled
+                  ? "bg-sky-500/20 border-sky-400/40 text-sky-100"
+                  : "bg-white/[0.05] border-white/10 text-slate-300"
+              }`}
+            >
+              Proactive Chats (≤3/day): {settings.proactiveChatsEnabled ? "ON" : "OFF"}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({ talkOnDueTodoEnabled: !settings.talkOnDueTodoEnabled })
+              }
+              className={`px-2 py-1 rounded-lg border text-[10px] font-medium ${
+                settings.talkOnDueTodoEnabled
+                  ? "bg-sky-500/20 border-sky-400/40 text-sky-100"
+                  : "bg-white/[0.05] border-white/10 text-slate-300"
+              }`}
+            >
+              Talk on Due To-Do: {settings.talkOnDueTodoEnabled ? "ON" : "OFF"}
+            </button>
+            <button
+              type="button"
+              onClick={onTriggerProactiveChat}
+              className="px-2 py-1 rounded-lg bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/35 text-[10px] text-emerald-100"
+            >
+              Check-In Now
+            </button>
+            <button
+              type="button"
+              onClick={onForgetConversations}
+              className="px-2 py-1 rounded-lg bg-rose-500/18 hover:bg-rose-500/28 border border-rose-400/35 text-[10px] text-rose-100"
+            >
+              Forget Memory
+            </button>
+          </div>
+          <p className="text-[10px] text-slate-400 truncate">
+            Memory: {userMemory.name} · {userMemory.contacts?.length ?? 0} nickname(s) ·{" "}
+            {userMemory.longTermNotes.length} goal(s) · {userMemory.recentConversations.length}/300 saved turns
+          </p>
         </div>
       )}
 
@@ -895,7 +1074,7 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
           onClick={onCheckUpdates}
           className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/12 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap shrink-0"
         >
-          {updateStatus || "Check v1.20.1 Updates"}
+          {updateStatus || "v3.6.0 · Check Updates"}
         </button>
       </div>
 

@@ -12,10 +12,10 @@
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>WindowsNotch</AssemblyName>
     <RootNamespace>WindowsNotch</RootNamespace>
-    <Version>3.5.1</Version>
-    <AssemblyVersion>3.5.1.0</AssemblyVersion>
-    <FileVersion>3.5.1.0</FileVersion>
-    <InformationalVersion>3.5.1-gemini-live</InformationalVersion>
+    <Version>3.6.0</Version>
+    <AssemblyVersion>3.6.0.0</AssemblyVersion>
+    <FileVersion>3.6.0.0</FileVersion>
+    <InformationalVersion>3.6.0-companion-suite</InformationalVersion>
     <Product>Windows Notch</Product>
     <Company>Windows Notch Contributors</Company>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

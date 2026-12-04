@@ -20,11 +20,16 @@ export interface LiveVoiceCallbacks {
   onToolCall?: (call: LiveVoiceToolCall) => string | Promise<string>;
   onAutoEnded?: (reason: string) => void;
   onError: (message: string, retryable: boolean) => void;
+  isMusicPlaying?: () => boolean;
 }
 
 const TARGET_INPUT_SAMPLE_RATE = 16000;
 const ECHO_COOLDOWN_MS = 550;
 const SILENCE_AUTO_END_MS = 60_000;
+const MUSIC_SILENCE_AUTO_END_MS = 15 * 60_000;
+const SEAMLESS_RECONNECT_MS = 560_000; // ~9m20s before Gemini's 10-minute Live session limit
+const BASE_VOCAL_RMS_GATE = 0.018;
+const MUSIC_VOCAL_RMS_GATE = 0.048;
 
 /**
  * Downsamples mono Float32 PCM from any browser hardware sample rate (e.g. 48kHz / 44.1kHz)
@@ -145,6 +150,10 @@ export class LiveVoiceSession {
   private echoCooldownUntil = 0;
   private silentFrameBase64 = "";
   private lastActivityMs = 0;
+  private sessionStartedMs = 0;
+  private reconnecting = false;
+  private activeVoiceName = "Kore";
+  private memoryContextNote = "";
   private silenceTimer: number | null = null;
   private callbacks: LiveVoiceCallbacks;
 
@@ -152,12 +161,20 @@ export class LiveVoiceSession {
     this.callbacks = callbacks;
   }
 
-  async start(memoryContextNote?: string, voiceName = "Kore"): Promise<void> {
+  async start(
+    memoryContextNote?: string,
+    voiceName = "Kore",
+    customInitialPrompt?: string
+  ): Promise<void> {
     this.disposed = false;
     this.micStarted = false;
     this.modelTurnActive = false;
+    this.reconnecting = false;
     this.echoCooldownUntil = 0;
     this.lastActivityMs = Date.now();
+    this.sessionStartedMs = Date.now();
+    this.activeVoiceName = voiceName || "Kore";
+    this.memoryContextNote = memoryContextNote || "";
     this.callbacks.onStatusChange("connecting");
 
     try {
@@ -178,31 +195,57 @@ export class LiveVoiceSession {
       return;
     }
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(
-      `${protocol}//${window.location.host}/ws/live?voice=${encodeURIComponent(voiceName || "Kore")}`
-    );
-    this.ws = ws;
-
     this.inputCtx = new AudioContext({ sampleRate: TARGET_INPUT_SAMPLE_RATE });
     this.outputCtx = new AudioContext({ sampleRate: 24000 });
     this.nextStartTime = this.outputCtx.currentTime;
 
+    this.openSocket(customInitialPrompt);
+
     this.silenceTimer = window.setInterval(() => {
-      if (this.disposed || this.isEchoGated()) return;
-      if (Date.now() - this.lastActivityMs >= SILENCE_AUTO_END_MS) {
-        this.callbacks.onAutoEnded?.("Ended live voice conversation after 1 minute of silence.");
+      if (this.disposed || this.isEchoGated() || this.reconnecting) return;
+      const musicActive = Boolean(this.callbacks.isMusicPlaying?.());
+      const quietLimit = musicActive ? MUSIC_SILENCE_AUTO_END_MS : SILENCE_AUTO_END_MS;
+      if (Date.now() - this.lastActivityMs >= quietLimit) {
+        this.callbacks.onAutoEnded?.(
+          musicActive
+            ? "Ended live voice conversation after 15 minutes of silence while music played."
+            : "Ended live voice conversation after 1 minute of silence."
+        );
         this.stop();
+        return;
+      }
+      // Seamless auto-reconnect around ~9m20s before Gemini's 10-minute session limit
+      if (Date.now() - this.sessionStartedMs >= SEAMLESS_RECONNECT_MS) {
+        this.seamlessReconnect();
       }
     }, 2000);
+  }
+
+  private openSocket(customInitialPrompt?: string, isSilentReconnect = false): void {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(
+      `${protocol}//${window.location.host}/ws/live?voice=${encodeURIComponent(this.activeVoiceName)}`
+    );
+    this.ws = ws;
+    this.sessionStartedMs = Date.now();
 
     ws.onopen = () => {
       if (this.disposed) {
         ws.close();
         return;
       }
-      const greetingPrompt = memoryContextNote
-        ? `${memoryContextNote} Please greet the user warmly in one short sentence and ask how you can help.`
+      if (isSilentReconnect) {
+        ws.send(
+          JSON.stringify({
+            text: `${this.memoryContextNote} Session refreshed silently; stay quiet and keep listening until the user speaks.`,
+          })
+        );
+        return;
+      }
+      const greetingPrompt = customInitialPrompt
+        ? `${this.memoryContextNote} ${customInitialPrompt}`.trim()
+        : this.memoryContextNote
+        ? `${this.memoryContextNote} Please greet the user warmly in one short sentence and ask how you can help.`
         : "Hello! Please greet the user warmly in one short sentence and ask how you can help.";
       ws.send(JSON.stringify({ text: greetingPrompt }));
     };
@@ -293,17 +336,42 @@ export class LiveVoiceSession {
     };
 
     ws.onerror = () => {
-      if (!this.disposed) {
+      if (!this.disposed && !this.reconnecting) {
         this.callbacks.onError("Lost connection to Gemini Live voice bridge.", true);
         this.stop();
       }
     };
 
     ws.onclose = () => {
-      if (!this.disposed) {
+      if (!this.disposed && !this.reconnecting && this.ws === ws) {
         this.stop();
       }
     };
+  }
+
+  private seamlessReconnect(): void {
+    if (this.disposed || this.reconnecting) return;
+    this.reconnecting = true;
+    const prevWs = this.ws;
+    try {
+      prevWs?.close();
+    } catch {
+      // Ignore
+    }
+    this.openSocket(undefined, true);
+    window.setTimeout(() => {
+      this.reconnecting = false;
+    }, 1500);
+  }
+
+  /** Injects a proactive/watch/due-todo prompt into an already-open live conversation. */
+  injectPrompt(text: string): boolean {
+    if (this.disposed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    const clean = text.trim();
+    if (!clean) return false;
+    this.lastActivityMs = Date.now();
+    this.ws.send(JSON.stringify({ text: clean.slice(0, 500) }));
+    return true;
   }
 
   private isEchoGated(): boolean {
@@ -355,7 +423,17 @@ export class LiveVoiceSession {
       for (let i = 0; i < rawSamples.length; i += 4) {
         sumSq += rawSamples[i] * rawSamples[i];
       }
-      if (Math.sqrt(sumSq / Math.max(1, rawSamples.length / 4)) > 0.018) {
+      const rms = Math.sqrt(sumSq / Math.max(1, rawSamples.length / 4));
+      const musicActive = Boolean(this.callbacks.isMusicPlaying?.());
+      const gateThreshold = musicActive ? MUSIC_VOCAL_RMS_GATE : BASE_VOCAL_RMS_GATE;
+
+      // While music plays, gate soft background lyrics so only clear nearby speech reaches Gemini
+      if (musicActive && rms < gateThreshold) {
+        this.ws.send(JSON.stringify({ audio: this.silentFrameBase64 }));
+        return;
+      }
+
+      if (rms > gateThreshold) {
         this.lastActivityMs = Date.now();
       }
       const pcm16k = downsampleTo16k(rawSamples, actualRate);

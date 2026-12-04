@@ -15,6 +15,7 @@ import { isProtectedSystemProcess, validateSandboxedFolder } from "../src/utils/
 import { appendMemoryInteraction, MEMORY_WINDOW_SIZE } from "../src/utils/memoryBuffer";
 import { buildQuickScheduleMs, parseNaturalLanguageTodo } from "../src/utils/todoParser";
 import { ClapSequenceClassifier } from "../src/utils/clapDetector";
+import { createAndDownloadSafeDocument } from "../src/utils/documentWriter";
 
 test("settingsStore: defines all 4 required glass finishes with surface styles", () => {
   assert.deepEqual([...VALID_GLASS_FINISHES], [
@@ -289,27 +290,27 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.5.1 release metadata: WindowsNotch v3.5.1 workflow, modular services, HUDs, droplet stack, CompanionWindow, and release notes", () => {
+test("v3.6.0 release metadata: WindowsNotch v3.6.0 workflow, modular services, Watch & Help, Phone Link, Messaging, Writer, Memory & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.5.1");
+  assert.equal(pkg.version, "3.6.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.5.1</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.5.1.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.5.1.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.6.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.6.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.6.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.5.1.0"'));
+  assert.ok(manifest.includes('version="3.6.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.5.1-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.5.1"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.5.1.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.6.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.6.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.6.0.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest: true"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
@@ -411,6 +412,17 @@ test("v3.5.1 release metadata: WindowsNotch v3.5.1 workflow, modular services, H
     "BrightnessSlider",
     "TileStartWithWindows",
     "TileAutoUpdates",
+    "TilePhoneLink",
+    "TileWatchScreen",
+    "PhoneSetupPanel",
+    "WakeWordToggleBtn",
+    "ProactiveChatToggleBtn",
+    "TodoTalkToggleBtn",
+    "ForgetMemoryBtn",
+    "InstagramTokenInput",
+    "SaveInstagramTokenBtn",
+    "ClearInstagramTokenBtn",
+    "ProfileMemorySummaryText",
     "CameraCalibrationPanel",
     "ClapSensorBar",
   ]) {
@@ -427,10 +439,19 @@ test("v3.5.1 release metadata: WindowsNotch v3.5.1 workflow, modular services, H
   assert.ok(geminiLiveCs.includes('"Aoede"'));
   assert.ok(geminiLiveCs.includes('"Charon"'));
   assert.ok(geminiLiveCs.includes("SilenceTimeoutSeconds = 60"));
+  assert.ok(geminiLiveCs.includes("MusicSilenceTimeoutSeconds = 900"));
+  assert.ok(geminiLiveCs.includes("SeamlessReconnectAsync"));
+  assert.ok(geminiLiveCs.includes("InjectPromptAsync"));
   assert.ok(geminiLiveCs.includes("waveInOpen"));
   assert.ok(geminiLiveCs.includes("waveOutOpen"));
   assert.ok(coreCs.includes("RegisterTalkHotkey"));
   assert.ok(coreCs.includes("QuadClap"));
+
+  // Safety guard: restart and shutdown must NOT be voice actions in server.ts or GeminiLiveService.cs
+  const serverTs = fs.readFileSync(path.join(repoRoot, "server.ts"), "utf8");
+  assert.ok(serverTs.includes('action: { type: Type.STRING, description: "lock, sleep, or cancel" }'));
+  assert.ok(serverTs.includes("/api/watch/analyze"));
+  assert.ok(serverTs.includes("/api/proactive-starter"));
 
   // Verify Floating / Roaming 3D Robot CompanionWindow.xaml & .cs
   const compXaml = fs.readFileSync(path.join(winRoot, "CompanionWindow.xaml"), "utf8");
@@ -468,9 +489,9 @@ test("v3.5.1 release metadata: WindowsNotch v3.5.1 workflow, modular services, H
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.5.1.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.6.0.md")),
     true,
-    "RELEASE_NOTES_v3.5.1.md must exist at repository root"
+    "RELEASE_NOTES_v3.6.0.md must exist at repository root"
   );
 });
 
@@ -536,7 +557,7 @@ test("clapDetector: classifies 2 claps, 3 claps, 4 claps, rejects 5+ applause, a
   assert.equal(classifier.evaluate(10100), null);
 });
 
-test("WindowsNotch v3.5.1: native WPF modular files, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
+test("WindowsNotch v3.6.0: native WPF modular files, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
   const repoRoot = process.cwd();
   const wpfRoot = path.join(repoRoot, "WindowsNotch");
   const expectedFiles = [
@@ -558,6 +579,11 @@ test("WindowsNotch v3.5.1: native WPF modular files, XAML StaticResources, every
     "Services/NotificationService.cs",
     "Services/GeminiLiveService.cs",
     "Services/CoreServices.cs",
+    "Services/ScreenWatcherService.cs",
+    "Services/PhoneLinkService.cs",
+    "Services/ContactsAndMessagingService.cs",
+    "Services/DocumentWriterService.cs",
+    "Services/ProfileAndMemoryService.cs",
   ];
   for (const rel of expectedFiles) {
     assert.equal(
@@ -602,7 +628,7 @@ test("WindowsNotch v3.5.1: native WPF modular files, XAML StaticResources, every
   // 2. Verify EVERY event handler bound in MainWindow.xaml is implemented in MainWindow.*.cs
   const eventAttrRegex = /\b(?:Click|KeyDown|ValueChanged|Drop|DragOver|MouseEnter|MouseLeave|MouseLeftButtonUp|MouseLeftButtonDown)="([A-Za-z0-9_]+)"/g;
   const boundHandlers = new Set([...mainXaml.matchAll(eventAttrRegex)].map((m) => m[1]));
-  assert.ok(boundHandlers.size >= 25, "Expected full set of 9-tab + droplet + roaming XAML event handlers");
+  assert.ok(boundHandlers.size >= 30, "Expected full set of 9-tab + droplet + roaming + v3.6.0 XAML event handlers");
   for (const handler of boundHandlers) {
     const methodRegex = new RegExp(`\\bvoid\\s+${handler}\\s*\\(`);
     assert.equal(
@@ -632,6 +658,40 @@ test("WindowsNotch v3.5.1: native WPF modular files, XAML StaticResources, every
   assert.equal(fs.existsSync(path.join(repoRoot, "LICENSE")), true);
   assert.ok(fs.readFileSync(path.join(repoRoot, "LICENSE"), "utf8").includes("MIT License"));
   assert.equal(fs.existsSync(path.join(repoRoot, "WINDOWS_NOTCH_GUIDE.md")), true);
+});
+
+test("documentWriter: generates safe .docx files with (2) non-overwrite numbering and blocks executables/system folders", async () => {
+  const blockedExe = await createAndDownloadSafeDocument({
+    title: "malware.exe",
+    folder: "Desktop",
+    content: "nope",
+  });
+  assert.equal(blockedExe.ok, false);
+
+  const blockedPs1 = await createAndDownloadSafeDocument({
+    title: "script.ps1",
+    folder: "Documents",
+    content: "nope",
+  });
+  assert.equal(blockedPs1.ok, false);
+
+  const blockedSys = await createAndDownloadSafeDocument({
+    title: "note.txt",
+    folder: "C:\\Windows\\System32",
+    content: "nope",
+  });
+  assert.equal(blockedSys.ok, false);
+
+  const created = await createAndDownloadSafeDocument({
+    title: "Cover_Letter",
+    folder: "Documents\\Letters",
+    format: "docx",
+    content: "Dear Hiring Manager,\n\nHello from Windows Notch!",
+    existingNames: ["Cover_Letter.docx"],
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.fileName, "Cover_Letter (2).docx");
+  assert.ok(created.virtualPath.includes("Documents\\Letters\\Cover_Letter (2).docx"));
 });
 
 

@@ -327,7 +327,7 @@ CRITICAL CAPABILITIES & CONSTRAINTS:
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: "96kb" }));
+  app.use(express.json({ limit: "2mb" }));
 
   const VALID_FINISHES = new Set([
     "FrostedDark",
@@ -634,6 +634,7 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
+      "RELEASE_NOTES_v3.6.0.md",
       "WindowsNotch/WindowsNotch.csproj",
       "WindowsNotch/app.manifest",
       "WindowsNotch/App.xaml",
@@ -650,6 +651,12 @@ async function startServer() {
       "WindowsNotch/Services/MediaController.cs",
       "WindowsNotch/Services/NotificationService.cs",
       "WindowsNotch/Services/CoreServices.cs",
+      "WindowsNotch/Services/GeminiLiveService.cs",
+      "WindowsNotch/Services/ScreenWatcherService.cs",
+      "WindowsNotch/Services/PhoneLinkService.cs",
+      "WindowsNotch/Services/ContactsAndMessagingService.cs",
+      "WindowsNotch/Services/DocumentWriterService.cs",
+      "WindowsNotch/Services/ProfileAndMemoryService.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
     for (const relPath of allowlistedFiles) {
@@ -661,24 +668,176 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "3.5.0", files });
+    res.json({ version: "3.6.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "1.20.1",
-      latestVersion: "1.20.1",
+      currentVersion: "3.6.0",
+      latestVersion: "3.6.0",
       upToDate: true,
-      releaseName: "Release 1.20.1 — GPU-Accelerated Jango Edition",
+      releaseName: "Release 3.6.0 — Watch & Help, Linked Phone, Messaging, Writer & Memory",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "GPU-accelerated Jango animation pipeline with ultra-low idle CPU",
-        "Instant hover & click responsiveness across all 7 facial moods",
-        "SHA-256 verified GitHub release update verification",
+        "Watch and help: change-gated screen checking for clear code or homework mistakes",
+        "Private LAN Phone Link (6-digit pairing, battery, notifications, replies, Find My Phone, file sharing)",
+        "Nickname messaging with strict read-back confirmation, native .docx writer, wake word, talking due reminders, 300-exchange memory & music-aware live talk",
       ],
     });
+  });
+
+  // Watch & Help: inspects a changed screen frame for clear, definite mistakes only
+  app.post("/api/watch/analyze", async (req, res) => {
+    const body = (req.body ?? {}) as {
+      imageBase64?: unknown;
+      mimeType?: unknown;
+      focusContext?: unknown;
+      previousFingerprints?: unknown;
+    };
+    const imageBase64 = typeof body.imageBase64 === "string" ? body.imageBase64.trim() : "";
+    if (!imageBase64 || imageBase64.length > 1_800_000) {
+      res.status(400).json({ error: "A valid JPEG/PNG screen frame is required." });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: "Gemini API key is not configured on the server.",
+        retryable: false,
+      });
+      return;
+    }
+
+    const mimeType =
+      typeof body.mimeType === "string" && /^image\/(jpeg|png|webp)$/.test(body.mimeType)
+        ? body.mimeType
+        : "image/jpeg";
+    const focusContext =
+      typeof body.focusContext === "string" ? body.focusContext.trim().slice(0, 200) : "coding or homework";
+    const prevList = Array.isArray(body.previousFingerprints)
+      ? body.previousFingerprints.filter((x): x is string => typeof x === "string").slice(-12)
+      : [];
+
+    try {
+      const { response } = await callGenerateWithResilience(ai, (model) => ({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: imageBase64,
+                },
+              },
+              {
+                text: `You are Windows Notch Watch & Help. Look carefully at this screenshot (user context: ${focusContext}).
+Report ONLY if there is a CLEAR, DEFINITE mistake such as a SyntaxError, unclosed bracket/quote, obvious bug, compiler/runtime error, or clearly wrong math/homework answer.
+Ignore minor style nitpicks, incomplete work in progress, or anything uncertain — set hasClearIssue=false when unsure.
+Already reported fingerprints (do NOT repeat these): ${JSON.stringify(prevList)}.
+Return concise spoken-friendly feedback like "You have a SyntaxError on line 10: the bracket after sum(numbers isn't closed".`,
+              },
+            ],
+          },
+        ],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              hasClearIssue: { type: Type.BOOLEAN },
+              category: { type: Type.STRING },
+              message: { type: Type.STRING },
+              fingerprint: { type: Type.STRING },
+            },
+            required: ["hasClearIssue", "category", "message", "fingerprint"],
+          },
+          ...(model === PRIMARY_MODEL
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+        },
+      }));
+
+      const parsed = JSON.parse((response.text ?? "{}").trim() || "{}") as {
+        hasClearIssue?: boolean;
+        category?: string;
+        message?: string;
+        fingerprint?: string;
+      };
+      res.json({
+        hasClearIssue: Boolean(parsed.hasClearIssue && parsed.message?.trim()),
+        category: parsed.category || "general",
+        message: (parsed.message || "").trim(),
+        fingerprint: (parsed.fingerprint || "").trim().toLowerCase(),
+      });
+    } catch (err: unknown) {
+      const details = extractErrorDetails(err);
+      res.status(details.status).json({ error: details.message, retryable: details.transient });
+    }
+  });
+
+  // Proactive check-in starter (tries Google Search grounding first, falls back cleanly)
+  app.post("/api/proactive-starter", async (req, res) => {
+    const body = (req.body ?? {}) as {
+      userName?: unknown;
+      assistantName?: unknown;
+      hobbies?: unknown;
+      longTermNotes?: unknown;
+    };
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: "Gemini API key is not configured on the server." });
+      return;
+    }
+
+    const userName = typeof body.userName === "string" ? body.userName.slice(0, 60) : "friend";
+    const assistantName =
+      typeof body.assistantName === "string" && body.assistantName.trim()
+        ? body.assistantName.trim().slice(0, 40)
+        : "Notch";
+    const hobbies = Array.isArray(body.hobbies)
+      ? body.hobbies.filter((x): x is string => typeof x === "string").slice(0, 6)
+      : [];
+    const notes = Array.isArray(body.longTermNotes)
+      ? body.longTermNotes.filter((x): x is string => typeof x === "string").slice(0, 5)
+      : [];
+    const todayStr = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric" });
+
+    const promptText = `You are ${assistantName}, ${userName}'s friendly desktop companion.
+Write ONE brief, warm, conversational check-in opener (max 24 words) about either one of their hobbies (${hobbies.join(", ") || "interesting tech/science"}), an active goal (${notes.join("; ") || "none"}), or a neat "this day in history" fact for ${todayStr}. Sound natural and casual, never robotic.`;
+
+    try {
+      let starter = "";
+      let grounded = false;
+      try {
+        const { response } = await callGenerateWithResilience(ai, (model) => ({
+          model,
+          contents: promptText,
+          config: {
+            tools: [{ googleSearch: {} }],
+            ...(model === PRIMARY_MODEL
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : {}),
+          },
+        }));
+        starter = (response.text ?? "").trim();
+        grounded = Boolean(starter);
+      } catch {
+        const { response } = await callGenerateWithResilience(ai, (model) => ({
+          model,
+          contents: promptText,
+        }));
+        starter = (response.text ?? "").trim();
+      }
+      res.json({ starter: starter || `Hey ${userName}! How's your day going so far?`, grounded });
+    } catch (err: unknown) {
+      const details = extractErrorDetails(err);
+      res.status(details.status).json({ error: details.message });
+    }
   });
 
   app.post("/api/notch/assistant", async (req, res) => {
@@ -973,11 +1132,12 @@ Live desktop state: ${contextSummary}`;
       },
       {
         name: "control_power",
-        description: "Lock, sleep, start restart/shutdown countdown, or cancel countdown.",
+        description:
+          "Lock the PC, put it to sleep, or cancel an active countdown. Restart and shut down are deliberately NOT voice actions (buttons and gestures only).",
         parameters: {
           type: Type.OBJECT,
           properties: {
-            action: { type: Type.STRING, description: "lock, sleep, restart, shutdown, or cancel" },
+            action: { type: Type.STRING, description: "lock, sleep, or cancel" },
           },
           required: ["action"],
         },
@@ -1013,6 +1173,190 @@ Live desktop state: ${contextSummary}`;
           },
         },
       },
+      {
+        name: "play_music",
+        description:
+          "Search and start playing a song/artist while keeping the live voice conversation open so the user can say 'stop it', 'next song', or keep talking.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            query: { type: Type.STRING, description: "Song title, artist, or vibe to play." },
+          },
+          required: ["query"],
+        },
+      },
+      {
+        name: "watch_screen",
+        description:
+          "Start or stop Watch & Help mode to periodically check the user's screen for clear coding or homework mistakes.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            enabled: { type: Type.BOOLEAN, description: "True to start watching, false to stop watching." },
+            durationMinutes: {
+              type: Type.INTEGER,
+              description: "Optional duration in minutes (default 60).",
+            },
+            context: { type: Type.STRING, description: "What to watch for (e.g. coding, math homework)." },
+          },
+          required: ["enabled"],
+        },
+      },
+      {
+        name: "find_my_phone",
+        description: "Ring the linked Android phone loudly (even on silent) and vibrate for 30 seconds.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            durationSeconds: { type: Type.INTEGER, description: "Seconds to ring (default 30)." },
+          },
+        },
+      },
+      {
+        name: "send_to_phone",
+        description: "Send a file or link to the linked Android phone over private local Wi-Fi.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            kind: { type: Type.STRING, description: "'link' or 'file'" },
+            value: { type: Type.STRING, description: "URL or file name/content to send." },
+            title: { type: Type.STRING, description: "Optional display title." },
+          },
+          required: ["kind", "value"],
+        },
+      },
+      {
+        name: "save_contact_nickname",
+        description:
+          "Save a person's nickname and real name/handle/phone locally (e.g. Mama -> Mukamana Alice on WhatsApp).",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            nickname: { type: Type.STRING, description: "Short nickname (e.g. Mama, Bro)." },
+            realName: { type: Type.STRING, description: "Full display name." },
+            platform: { type: Type.STRING, description: "WhatsApp, Instagram, Telegram, or Messenger." },
+            handleOrPhone: { type: Type.STRING, description: "Optional Instagram handle or phone number." },
+          },
+          required: ["nickname", "realName", "platform"],
+        },
+      },
+      {
+        name: "draft_message",
+        description:
+          "Stage a chat message draft WITHOUT sending it yet. Always read the staged message back verbatim and ask 'Send it?' first.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            recipient: { type: Type.STRING, description: "Nickname or contact name." },
+            platform: { type: Type.STRING, description: "Optional platform (WhatsApp, Instagram, Telegram)." },
+            text: { type: Type.STRING, description: "Exact message body to stage." },
+          },
+          required: ["recipient", "text"],
+        },
+      },
+      {
+        name: "update_message_draft",
+        description: "Update the currently staged message draft text and read the updated version back for confirmation.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            text: { type: Type.STRING, description: "Updated message text." },
+          },
+          required: ["text"],
+        },
+      },
+      {
+        name: "confirm_send_message",
+        description: "Send the currently staged message ONLY AFTER the user explicitly said yes, or cancel it if they said no.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            confirmed: { type: Type.BOOLEAN, description: "True only if user explicitly confirmed sending." },
+          },
+          required: ["confirmed"],
+        },
+      },
+      {
+        name: "read_latest_messages",
+        description: "Read the latest chat messages overall ('who wrote to me?') or from a specific contact/nickname.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            contact: { type: Type.STRING, description: "Optional contact name or nickname." },
+          },
+        },
+      },
+      {
+        name: "write_document",
+        description:
+          "Write a letter, email, essay, CV, note, list, or code file safely (.docx, .txt, .md, .py, .cs, .ts, etc.) to Desktop, Documents, Downloads, or a subfolder. Never writes system folders or executables.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING, description: "Document file name (e.g. 'Cover_Letter.docx')." },
+            folder: { type: Type.STRING, description: "Target folder (e.g. Desktop, Documents\\Letters, Downloads)." },
+            format: { type: Type.STRING, description: "docx, txt, md, or code extension like py/ts/cs." },
+            content: { type: Type.STRING, description: "Full written document content." },
+            overwrite: { type: Type.BOOLEAN, description: "True ONLY if the user explicitly asked to overwrite." },
+          },
+          required: ["title", "content"],
+        },
+      },
+      {
+        name: "update_user_profile",
+        description: "Save the user's name, custom assistant name, or a hobby into local profile memory.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            userName: { type: Type.STRING },
+            assistantName: { type: Type.STRING },
+            hobby: { type: Type.STRING },
+          },
+        },
+      },
+      {
+        name: "save_long_term_note",
+        description: "Save a long-term goal, plan, or deadline to follow up on later.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            note: { type: Type.STRING, description: "Goal, plan, or deadline to remember." },
+          },
+          required: ["note"],
+        },
+      },
+      {
+        name: "complete_long_term_note",
+        description: "Remove a finished long-term goal or deadline from notes.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            query: { type: Type.STRING, description: "Keywords matching the finished goal." },
+          },
+          required: ["query"],
+        },
+      },
+      {
+        name: "search_past_chats",
+        description: "Search the last 300 saved conversation exchanges by keyword or topic.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            query: { type: Type.STRING, description: "Topic or keyword to look up." },
+          },
+          required: ["query"],
+        },
+      },
+      {
+        name: "forget_conversations",
+        description: "Clear saved conversation history and long-term notes when the user asks to forget.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            confirm: { type: Type.BOOLEAN },
+          },
+        },
+      },
     ];
 
     let closed = false;
@@ -1039,7 +1383,7 @@ Live desktop state: ${contextSummary}`;
               outputAudioTranscription: {},
               tools: [{ functionDeclarations: liveFunctionDeclarations }],
               systemInstruction:
-                "You are Windows Notch, a friendly, concise real-time Windows desktop voice assistant floating at the top of the screen. When the conversation begins, greet the user warmly in one short sentence and ask how you can help. Answer naturally in 1 to 2 short spoken sentences, and use your PC tools whenever the user asks to control volume, brightness, music, reminders, apps, tabs, breaks, privacy standby, power, or roaming. Never repeat greetings or echo the user's words in a loop.",
+                "You are Windows Notch (or whatever custom name the user gave you in their profile), a warm, concise real-time Windows desktop companion. Answer naturally in 1 to 2 short spoken sentences. CRITICAL RULES: (1) NEVER send a message without first calling draft_message, reading it back verbatim ('To <Name> on <Platform>: \"...\" Send it?'), and waiting for an explicit 'yes' before calling confirm_send_message. If they change the wording, call update_message_draft and read it back again. (2) Restart and shut down are NEVER voice actions — politely remind the user to use the Control buttons or hand/clap gestures if asked. (3) After playing music, stay ready to chat or control playback. (4) When a due to-do prompt arrives, give 2-3 quick first steps and offer to help write or prep for it. (5) Use your tools for screen watching, phone link, nicknames, safe .docx/file writing, profile/hobbies, long-term notes, and past chat recall. Never repeat greetings or echo the user's words in a loop.",
             },
             callbacks: {
               onmessage: (message: LiveServerMessage) => {

@@ -50,6 +50,14 @@ public sealed class AppSettings
     // Talk with the Notch (Gemini Live) local-only encrypted setup
     public string GeminiVoiceName { get; set; } = "Kore";
     public string EncryptedGeminiApiKey { get; set; } = string.Empty;
+
+    // v3.6.0: Wake word, proactive check-ins, talking to-do reminders, Phone Link & Instagram Business API
+    public bool WakeWordEnabled { get; set; } = true;
+    public bool ProactiveChatsEnabled { get; set; } = true;
+    public bool TalkOnDueTodoEnabled { get; set; } = true;
+    public string EncryptedInstagramToken { get; set; } = string.Empty;
+    public string PairedPhoneName { get; set; } = string.Empty;
+    public string EncryptedPhoneLinkKey { get; set; } = string.Empty;
 }
 
 public sealed class ShelfEntryRecord
@@ -138,6 +146,37 @@ public sealed class SettingsStore
     public void SetGeminiApiKey(string plainKey)
     {
         Current.EncryptedGeminiApiKey = string.IsNullOrWhiteSpace(plainKey)
+            ? string.Empty
+            : LocalDpapiSecretStore.ProtectString(plainKey.Trim());
+        Save();
+    }
+
+    public bool HasInstagramToken => !string.IsNullOrWhiteSpace(GetDecryptedInstagramToken());
+
+    public string GetDecryptedInstagramToken()
+    {
+        if (string.IsNullOrWhiteSpace(Current.EncryptedInstagramToken)) return string.Empty;
+        return LocalDpapiSecretStore.UnprotectString(Current.EncryptedInstagramToken);
+    }
+
+    public void SetInstagramToken(string plainToken)
+    {
+        Current.EncryptedInstagramToken = string.IsNullOrWhiteSpace(plainToken)
+            ? string.Empty
+            : LocalDpapiSecretStore.ProtectString(plainToken.Trim());
+        Save();
+    }
+
+    public string GetDecryptedPhoneLinkKey()
+    {
+        if (string.IsNullOrWhiteSpace(Current.EncryptedPhoneLinkKey)) return string.Empty;
+        return LocalDpapiSecretStore.UnprotectString(Current.EncryptedPhoneLinkKey);
+    }
+
+    public void SetPhoneLinkPairing(string deviceName, string plainKey)
+    {
+        Current.PairedPhoneName = string.IsNullOrWhiteSpace(deviceName) ? string.Empty : deviceName.Trim();
+        Current.EncryptedPhoneLinkKey = string.IsNullOrWhiteSpace(plainKey)
             ? string.Empty
             : LocalDpapiSecretStore.ProtectString(plainKey.Trim());
         Save();

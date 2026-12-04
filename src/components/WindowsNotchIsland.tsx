@@ -53,6 +53,7 @@ import type {
   ShelfEntry,
   TodoTaskItem,
   TrackedActivityJob,
+  UserMemoryProfile,
   WindowsNotchSettings,
 } from "../types/windowsNotch";
 
@@ -102,6 +103,7 @@ interface WindowsNotchIslandProps {
 
   // Control
   settings: WindowsNotchSettings;
+  userMemory: UserMemoryProfile;
   powerCountdown: PowerCountdownState | null;
   clapLevel: number;
   clapListening: boolean;
@@ -117,6 +119,13 @@ interface WindowsNotchIslandProps {
   onSimulateGesture: (gesture: "fist" | "palm" | "hold_cancel") => void;
   onSimulateClaps: (count: 2 | 3 | 4) => void;
   onCheckUpdates: () => void;
+  onToggleWatchScreen: () => void;
+  onFindMyPhone: () => void;
+  onSendToPhone: (kind: "link" | "file", value: string) => void;
+  onTogglePhoneLink: () => void;
+  onRegeneratePhoneCode: () => void;
+  onForgetConversations: () => void;
+  onTriggerProactiveChat: () => void;
 
   // Chats
   conversations: ChatConversation[];
@@ -614,6 +623,7 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                     {activeTab === "control" && (
                       <ControlTabView
                         settings={settings}
+                        userMemory={props.userMemory}
                         powerCountdown={powerCountdown}
                         clapLevel={props.clapLevel}
                         clapListening={props.clapListening}
@@ -628,6 +638,13 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                         onSimulateGesture={props.onSimulateGesture}
                         onSimulateClaps={props.onSimulateClaps}
                         onCheckUpdates={props.onCheckUpdates}
+                        onToggleWatchScreen={props.onToggleWatchScreen}
+                        onFindMyPhone={props.onFindMyPhone}
+                        onSendToPhone={props.onSendToPhone}
+                        onTogglePhoneLink={props.onTogglePhoneLink}
+                        onRegeneratePhoneCode={props.onRegeneratePhoneCode}
+                        onForgetConversations={props.onForgetConversations}
+                        onTriggerProactiveChat={props.onTriggerProactiveChat}
                       />
                     )}
 

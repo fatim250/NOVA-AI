@@ -41,6 +41,14 @@ export const DEFAULT_WINDOWS_NOTCH_SETTINGS: WindowsNotchSettings = {
   lowStorageGb: 142,
   companionRoaming: false,
   geminiVoiceName: "Kore",
+  wakeWordEnabled: true,
+  proactiveChatsEnabled: true,
+  talkOnDueTodoEnabled: true,
+  phoneLinked: false,
+  phoneName: "Notch Island Android",
+  phoneBatteryPercent: 78,
+  phonePairingCode: String(Math.floor(100000 + Math.random() * 900000)),
+  watchScreenActive: false,
 };
 
 export const INITIAL_MEDIA_TRACKS: MediaTrackItem[] = [
@@ -352,7 +360,16 @@ export function createInitialTodos(nowMs = Date.now()): TodoTaskItem[] {
 
 export const INITIAL_USER_MEMORY: UserMemoryProfile = {
   name: "Alex",
+  assistantName: "Notch",
+  introduced: true,
   hobbies: ["Mechanical keyboards", "Lo-fi synth production", "Evening running"],
+  contacts: [
+    {
+      nickname: "Maya",
+      realName: "Maya Chen",
+      platform: "WhatsApp",
+    },
+  ],
   longTermNotes: [
     "Prefers dark smoked-glass UI with low-distraction notifications.",
     "Usually takes a 3-minute stretch break every 45 minutes of coding.",
@@ -360,10 +377,12 @@ export const INITIAL_USER_MEMORY: UserMemoryProfile = {
   recentConversations: [
     {
       role: "assistant",
-      text: "Welcome back! Jango is running on GPU-accelerated transforms in v1.20.1.",
+      text: "Welcome back! Windows Notch v3.6.0 is ready with Watch & Help, Phone Link, and memory.",
       timestamp: "09:30",
     },
   ],
+  proactiveCountToday: 0,
+  proactiveDateKey: new Date().toISOString().slice(0, 10),
 };
 
 export function loadLocalSection<T>(key: string, fallback: T): T {

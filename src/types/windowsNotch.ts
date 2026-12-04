@@ -122,15 +122,27 @@ export interface TodoTaskItem {
   createdAtMs: number;
 }
 
+export interface ContactNicknameEntry {
+  nickname: string;
+  realName: string;
+  platform: MessengerPlatform;
+  handleOrPhone?: string;
+}
+
 export interface UserMemoryProfile {
   name: string;
+  assistantName: string;
+  introduced?: boolean;
   hobbies: string[];
+  contacts: ContactNicknameEntry[];
   longTermNotes: string[];
   recentConversations: Array<{
     role: "user" | "assistant";
     text: string;
     timestamp: string;
   }>;
+  proactiveCountToday?: number;
+  proactiveDateKey?: string;
 }
 
 export interface PendingChatConfirmation {
@@ -171,6 +183,14 @@ export interface WindowsNotchSettings {
   companionLastX?: number;
   companionLastY?: number;
   geminiVoiceName: "Kore" | "Puck" | "Aoede" | "Charon" | "Fenrir" | "Zephyr";
+  wakeWordEnabled: boolean;
+  proactiveChatsEnabled: boolean;
+  talkOnDueTodoEnabled: boolean;
+  phoneLinked: boolean;
+  phoneName: string;
+  phoneBatteryPercent: number;
+  phonePairingCode: string;
+  watchScreenActive: boolean;
 }
 
 export interface PowerCountdownState {

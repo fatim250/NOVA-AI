@@ -356,16 +356,16 @@ public sealed class UpdateService
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repoSlug}/releases/latest");
-            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.5.1");
+            req.Headers.UserAgent.ParseAdd("WindowsNotch/3.6.0");
             using var resp = await Http.SendAsync(req);
-            if (!resp.IsSuccessStatusCode) return (false, "v3.5.1");
+            if (!resp.IsSuccessStatusCode) return (false, "v3.6.0");
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "v3.5.1" : "v3.5.1";
+            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "v3.6.0" : "v3.6.0";
             return (true, tag);
         }
         catch
         {
-            return (false, "v3.5.1");
+            return (false, "v3.6.0");
         }
     }
 }
@@ -427,7 +427,6 @@ public sealed class NetworkService
 }
 
 public sealed class BrightnessVolumeService { public int Volume { get; set; } = 62; }
-public sealed class PhoneLinkService { public bool IsLinked { get; set; } }
 
 public enum ClapActionKind { DoubleClap = 2, TripleClap = 3, QuadClap = 4 }
 

@@ -50,6 +50,11 @@ public partial class MainWindow : Window
     private readonly SpeechAndGeminiService _voiceService = new();
     private readonly GeminiLiveService _geminiLiveService = new();
     private readonly PhoneLinkService _phoneLinkService = new();
+    private readonly ScreenWatcherService _screenWatcher = new();
+    private readonly OfflineWakeWordService _wakeWordService = new();
+    private ContactsAndMessagingService _contactsService = null!;
+    private ProfileAndMemoryService _profileMemoryService = null!;
+    private DateTimeOffset _lastProactiveCheckUtc = DateTimeOffset.UtcNow.AddMinutes(-20);
 
     private readonly DispatcherTimer _systemTick = new();
     private readonly DispatcherTimer _bubbleHideTimer = new();
@@ -123,6 +128,9 @@ public partial class MainWindow : Window
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
+        _contactsService = new ContactsAndMessagingService(_settingsStore.DataDirectory);
+        _profileMemoryService = new ProfileAndMemoryService(_settingsStore.DataDirectory);
+
         ApplyCurrentSurfaceTint();
         SyncWindowBounds();
         InitializeControlTabBindings();
@@ -134,6 +142,8 @@ public partial class MainWindow : Window
         UpdateGlassFinishButtonsUi();
         UpdateRoamCompanionUi();
         UpdateVoiceSetupUi();
+        UpdatePhoneLinkUi();
+        UpdateWatchScreenUi();
         SelectTab("Media");
 
         _lyricsService.LyricsUpdated += () => Dispatcher.BeginInvoke(() => UpdateMediaUi(_mediaController.Latest));
@@ -147,6 +157,48 @@ public partial class MainWindow : Window
         _geminiLiveService.SessionEnded += OnGeminiLiveSessionEnded;
         _geminiLiveService.ErrorOccurred += OnGeminiLiveError;
         _geminiLiveService.ToolExecutor = ExecuteGeminiLiveToolAsync;
+        _geminiLiveService.IsMusicPlayingProvider = () => _mediaController.IsPlaying;
+        _geminiLiveService.ContinuationContextProvider = BuildGeminiLiveContextSummary;
+
+        // Wire Phone Link (local LAN only)
+        _phoneLinkService.LoadSavedPairing(_settingsStore.Current.PairedPhoneName, _settingsStore.GetDecryptedPhoneLinkKey());
+        _phoneLinkService.PairedWithKey += (devName, key) => Dispatcher.BeginInvoke(() =>
+        {
+            _settingsStore.SetPhoneLinkPairing(devName, key);
+            UpdatePhoneLinkUi();
+            PushDropletAlert("Phone Linked", $"{devName} paired privately on local Wi-Fi.", "PHONE", null, AlertAppKind.System);
+            ShowSpeechBubble($"{devName} is linked!", JangoMood.Happy, speak: false);
+        });
+        _phoneLinkService.BatteryUpdated += (pct, charging, headsUp) => Dispatcher.BeginInvoke(() =>
+        {
+            UpdatePhoneLinkUi();
+            if (!string.IsNullOrWhiteSpace(headsUp))
+            {
+                PushDropletAlert("Phone Battery", headsUp, "PHONE", null, AlertAppKind.System);
+                ShowSpeechBubble(headsUp, JangoMood.Surprised, speak: false);
+            }
+        });
+        _phoneLinkService.NotificationReceived += OnPhoneNotificationReceived;
+        _phoneLinkService.FileReceivedFromPhone += (fileName, savedPath) => Dispatcher.BeginInvoke(() =>
+        {
+            PushDropletAlert("Received from Phone", $"{fileName} saved to Downloads\\From phone", "PHONE", null, AlertAppKind.System);
+            ShowSpeechBubble($"Saved {fileName} from your phone.", JangoMood.Happy, speak: false);
+        });
+        _phoneLinkService.Start();
+        UpdatePhoneLinkUi();
+
+        // Wire Watch & Help screen checker
+        _screenWatcher.IssueDetected += OnWatchFindingDetected;
+        _screenWatcher.StatusChanged += _ => Dispatcher.BeginInvoke(UpdateWatchScreenUi);
+
+        // Wire offline Windows wake-word ("Hey <Name>" / "Hey Notch")
+        _wakeWordService.IsSuppressed = () => _isSystemLocked || _geminiLiveService.IsActive || _voiceService.IsSpeakingNow;
+        _wakeWordService.WakeWordDetected += phrase => Dispatcher.BeginInvoke(() =>
+        {
+            ShowSpeechBubble($"Heard \"{phrase}\" — listening!", JangoMood.Happy, speak: false);
+            _ = StartTalkWithNotchAsync();
+        });
+        _wakeWordService.StartOrUpdate(_profileMemoryService.Profile.AssistantName, _settingsStore.Current.WakeWordEnabled);
 
         _clapService.IsSuppressed = () => _isSystemLocked || _geminiLiveService.IsSpeaking || _voiceService.IsSpeakingNow;
         _clapService.ClapDetected += OnClapDetected;
@@ -1076,7 +1128,7 @@ public partial class MainWindow : Window
             RefreshOpenAppsAndActivity();
         }
 
-        // Check due To-do reminders
+        // Check due To-do reminders ("Reminders that talk" when PC is unlocked)
         var now = DateTimeOffset.Now;
         bool todoUpdated = false;
         foreach (var todo in _settingsStore.Todos)
@@ -1085,8 +1137,21 @@ public partial class MainWindow : Window
             {
                 todo.Reminded = true;
                 todoUpdated = true;
-                PushDropletAlert(todo.Title, $"Due {now:HH:mm} · from your to-do list", "REMINDER", todo.Id, AlertAppKind.Reminder);
-                ShowSpeechBubble($"Reminder: {todo.Title}", JangoMood.Surprised, speak: true);
+                if (!_isSystemLocked)
+                {
+                    PushDropletAlert(todo.Title, $"Due {now:HH:mm} · from your to-do list", "REMINDER", todo.Id, AlertAppKind.Reminder);
+                    if (_settingsStore.Current.TalkOnDueTodoEnabled && _settingsStore.HasGeminiApiKey)
+                    {
+                        string duePrompt =
+                            $"The user's to-do reminder is due right now: \"{todo.Title}\". " +
+                            "Tell them warmly that it's due, suggest 2 or 3 crisp first steps or ideas, and offer to help (for example by writing a note, email, or document for it).";
+                        _ = StartTalkWithNotchAsync(duePrompt);
+                    }
+                    else
+                    {
+                        ShowSpeechBubble($"Reminder: {todo.Title}", JangoMood.Surprised, speak: _settingsStore.Current.TalkOnDueTodoEnabled);
+                    }
+                }
             }
         }
         if (todoUpdated)
@@ -1095,8 +1160,30 @@ public partial class MainWindow : Window
             RenderTodoList();
         }
 
-        // Sleepy mood after 75s idle
+        // Poll Instagram Business / Creator DMs every 45 seconds when configured
+        if (_tickCount % 45 == 10 && _settingsStore.HasInstagramToken)
+        {
+            _ = PollInstagramDmsIntoChatsAsync();
+        }
+
+        // Proactive check-ins (max 3/day, 9:00-21:00, only when active at PC and nothing playing or fullscreen)
         int idle = Win32Native.GetUserIdleSeconds();
+        if (_settingsStore.Current.ProactiveChatsEnabled &&
+            _settingsStore.HasGeminiApiKey &&
+            (DateTimeOffset.UtcNow - _lastProactiveCheckUtc).TotalMinutes >= 45 &&
+            _profileMemoryService.CanSendProactiveChatNow(
+                DateTime.Now,
+                _isSystemLocked,
+                _isFullscreenAppActive,
+                _mediaController.IsPlaying,
+                _geminiLiveService.IsActive,
+                isUserActive: idle < 60))
+        {
+            _lastProactiveCheckUtc = DateTimeOffset.UtcNow;
+            _ = TriggerProactiveCheckInAsync();
+        }
+
+        // Sleepy mood after 75s idle
         if (idle >= 75 && !_mediaController.IsPlaying && _jangoMood != JangoMood.Sleepy)
         {
             SetJangoMood(JangoMood.Sleepy);
@@ -1121,6 +1208,7 @@ public partial class MainWindow : Window
             _clapService.PauseForLock();
             _voiceService.StopForLock();
             _geminiLiveService.StopForLock();
+            _screenWatcher.StopForLock();
             StopPrivacyAndBreakForLock();
         }
         else if (e.Reason == SessionSwitchReason.SessionUnlock)
@@ -1178,5 +1266,8 @@ public partial class MainWindow : Window
         _clapService.Dispose();
         _voiceService.Dispose();
         _geminiLiveService.Dispose();
+        _screenWatcher.Dispose();
+        _wakeWordService.Dispose();
+        _phoneLinkService.Dispose();
     }
 }
