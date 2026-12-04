@@ -17,10 +17,12 @@ public enum JangoMood { Neutral, Happy, Sad, Sleepy, Surprised, Love, Angry }
 public partial class MainWindow
 {
     private readonly DispatcherTimer _jangoBlinkTimer = new();
+    private readonly DispatcherTimer _jangoBlinkReopenTimer = new();
     private JangoMood _jangoMood = JangoMood.Happy;
     private bool _jangoGpuInitialized;
     private double _targetGazeX;
     private double _targetGazeY;
+    private long _lastGpuFrameMs;
 
     private void InitializeGpuJango()
     {
@@ -29,25 +31,36 @@ public partial class MainWindow
 
         CompositionTarget.Rendering += OnGpuFrameTick;
 
+        _jangoBlinkReopenTimer.Interval = TimeSpan.FromMilliseconds(125);
+        _jangoBlinkReopenTimer.Tick += (_, _) =>
+        {
+            _jangoBlinkReopenTimer.Stop();
+            double restLid = _jangoMood == JangoMood.Sleepy ? 6.2 : 0.0;
+            JangoLeftLid.Height = restLid;
+            JangoRightLid.Height = restLid;
+        };
+
         _jangoBlinkTimer.Interval = TimeSpan.FromMilliseconds(3400);
         _jangoBlinkTimer.Tick += (_, _) =>
         {
             if (_isSystemLocked || Visibility != Visibility.Visible) return;
             JangoLeftLid.Height = 13.8;
             JangoRightLid.Height = 13.8;
-            var reopen = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
-            reopen.Tick += (_, _) =>
-            {
-                reopen.Stop();
-                double restLid = _jangoMood == JangoMood.Sleepy ? 6.2 : 0.0;
-                JangoLeftLid.Height = restLid;
-                JangoRightLid.Height = restLid;
-            };
-            reopen.Start();
+            _jangoBlinkReopenTimer.Stop();
+            _jangoBlinkReopenTimer.Start();
         };
         _jangoBlinkTimer.Start();
 
         SetJangoMood(JangoMood.Happy);
+    }
+
+    private void ShutdownGpuJango()
+    {
+        if (!_jangoGpuInitialized) return;
+        _jangoGpuInitialized = false;
+        CompositionTarget.Rendering -= OnGpuFrameTick;
+        _jangoBlinkTimer.Stop();
+        _jangoBlinkReopenTimer.Stop();
     }
 
     public void SetJangoMood(JangoMood mood)
@@ -145,6 +158,10 @@ public partial class MainWindow
     {
         if (_isSystemLocked || Visibility != Visibility.Visible) return;
 
+        long nowMs = Environment.TickCount64;
+        if (nowMs - _lastGpuFrameMs < 32) return; // Cap to ~30fps so WPF Dispatcher never saturates on high-Hz displays
+        _lastGpuFrameMs = nowMs;
+
         var cursor = Win32Native.GetCursorScreenPosition();
         double cx = Left + (Width / 2.0);
         double cy = Top + 26.0;
@@ -156,15 +173,15 @@ public partial class MainWindow
         _targetGazeX = (dx / dist) * factor * 2.4;
         _targetGazeY = (dy / dist) * factor * 1.9;
 
-        JangoIrisOffset.X += (_targetGazeX - JangoIrisOffset.X) * 0.22;
-        JangoIrisOffset.Y += (_targetGazeY - JangoIrisOffset.Y) * 0.22;
+        JangoIrisOffset.X += (_targetGazeX - JangoIrisOffset.X) * 0.28;
+        JangoIrisOffset.Y += (_targetGazeY - JangoIrisOffset.Y) * 0.28;
 
         bool isSpeaking = _geminiLiveService.IsSpeaking || _voiceService.IsSpeakingNow;
         if (isSpeaking)
         {
-            double t = Environment.TickCount64 / 120.0;
+            double t = nowMs / 120.0;
             JangoBodyOffset.Y = Math.Sin(t * 1.9) * -2.1;
-            MediaEqPanel.Visibility = Visibility.Visible;
+            if (MediaEqPanel.Visibility != Visibility.Visible) MediaEqPanel.Visibility = Visibility.Visible;
             EqBar1.Height = 5.0 + Math.Abs(Math.Sin(t * 1.6)) * 9.0;
             EqBar2.Height = 6.0 + Math.Abs(Math.Cos(t * 1.9)) * 9.5;
             EqBar3.Height = 7.0 + Math.Abs(Math.Sin(t * 1.5 + 0.6)) * 9.5;
@@ -173,9 +190,9 @@ public partial class MainWindow
         }
         else if (_mediaController.IsPlaying)
         {
-            double t = Environment.TickCount64 / 150.0;
+            double t = nowMs / 150.0;
             JangoBodyOffset.Y = Math.Sin(t * 1.1) * -1.3;
-            MediaEqPanel.Visibility = Visibility.Visible;
+            if (MediaEqPanel.Visibility != Visibility.Visible) MediaEqPanel.Visibility = Visibility.Visible;
             EqBar1.Height = 4.5 + Math.Abs(Math.Sin(t * 1.15)) * 8.5;
             EqBar2.Height = 5.5 + Math.Abs(Math.Cos(t * 1.45)) * 9.5;
             EqBar3.Height = 6.0 + Math.Abs(Math.Sin(t * 1.25 + 0.7)) * 9.5;
@@ -184,8 +201,9 @@ public partial class MainWindow
         }
         else
         {
-            JangoBodyOffset.Y *= 0.85;
-            MediaEqPanel.Visibility = Visibility.Collapsed;
+            if (Math.Abs(JangoBodyOffset.Y) > 0.02) JangoBodyOffset.Y *= 0.85;
+            else if (JangoBodyOffset.Y != 0) JangoBodyOffset.Y = 0;
+            if (MediaEqPanel.Visibility != Visibility.Collapsed) MediaEqPanel.Visibility = Visibility.Collapsed;
         }
     }
 

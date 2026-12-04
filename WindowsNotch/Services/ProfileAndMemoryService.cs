@@ -97,40 +97,75 @@ public sealed class ProfileAndMemoryService
         SaveJson(_profilePath, Profile);
     }
 
+    private readonly object _memoryLock = new();
+    private int _memorySavePending;
+
     public void RecordExchange(string speaker, string text)
     {
         var clean = (text ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(clean)) return;
 
-        // Merge incremental chunk if same speaker within the last entry
-        if (Exchanges.Count > 0 && Exchanges[^1].Speaker == speaker &&
-            Exchanges[^1].Timestamp == DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm") &&
-            Exchanges[^1].Text.Length < 400)
+        lock (_memoryLock)
         {
-            if (clean.StartsWith(Exchanges[^1].Text, StringComparison.OrdinalIgnoreCase))
+            // Merge incremental chunk if same speaker within the last entry
+            if (Exchanges.Count > 0 && Exchanges[^1].Speaker == speaker &&
+                Exchanges[^1].Timestamp == DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm") &&
+                Exchanges[^1].Text.Length < 400)
             {
-                Exchanges[^1].Text = clean;
+                if (clean.StartsWith(Exchanges[^1].Text, StringComparison.OrdinalIgnoreCase))
+                {
+                    Exchanges[^1].Text = clean;
+                }
+                else if (!Exchanges[^1].Text.EndsWith(clean, StringComparison.OrdinalIgnoreCase))
+                {
+                    Exchanges[^1].Text = $"{Exchanges[^1].Text} {clean}".Trim();
+                }
             }
-            else if (!Exchanges[^1].Text.EndsWith(clean, StringComparison.OrdinalIgnoreCase))
+            else
             {
-                Exchanges[^1].Text = $"{Exchanges[^1].Text} {clean}".Trim();
+                Exchanges.Add(new TalkExchangeRecord
+                {
+                    Timestamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm"),
+                    Speaker = speaker,
+                    Text = clean
+                });
             }
-        }
-        else
-        {
-            Exchanges.Add(new TalkExchangeRecord
+
+            if (Exchanges.Count > MaxStoredExchanges)
             {
-                Timestamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm"),
-                Speaker = speaker,
-                Text = clean
-            });
+                Exchanges.RemoveRange(0, Exchanges.Count - MaxStoredExchanges);
+            }
         }
 
-        if (Exchanges.Count > MaxStoredExchanges)
+        ScheduleMemorySave();
+    }
+
+    private void ScheduleMemorySave()
+    {
+        if (System.Threading.Interlocked.Exchange(ref _memorySavePending, 1) == 1) return;
+        _ = Task.Run(async () =>
         {
-            Exchanges.RemoveRange(0, Exchanges.Count - MaxStoredExchanges);
-        }
-        SaveJson(_memoryPath, Exchanges);
+            try
+            {
+                await Task.Delay(750);
+                List<TalkExchangeRecord> snapshot;
+                lock (_memoryLock)
+                {
+                    snapshot = Exchanges.Select(e => new TalkExchangeRecord
+                    {
+                        Timestamp = e.Timestamp,
+                        Speaker = e.Speaker,
+                        Text = e.Text
+                    }).ToList();
+                }
+                SaveJson(_memoryPath, snapshot);
+            }
+            catch { }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _memorySavePending, 0);
+            }
+        });
     }
 
     public TalkLongTermNote AddLongTermNote(string noteText, string? dueHint = null)
@@ -358,23 +393,88 @@ public sealed class ProfileAndMemoryService
 /// Offline-only Windows wake-word listener ("Hey / Hi / Okay / Hello <AssistantName>" or "Hey Notch").
 /// Uses Windows' built-in System.Speech.Recognition.SpeechRecognitionEngine with a tiny constrained phrase grammar
 /// so NOTHING is ever recorded or sent over the network until the wake phrase is heard.
+/// All COM/SAPI audio device operations run strictly off the WPF UI thread to prevent startup or close freezes.
 /// </summary>
 public sealed class OfflineWakeWordService : IDisposable
 {
+    private readonly System.Threading.SemaphoreSlim _opLock = new(1, 1);
     private object? _engine;
-    private bool _running;
+    private volatile bool _running;
+    private volatile bool _enabledRequested;
+    private volatile bool _pausedForLive;
+    private volatile bool _disposed;
+    private int _generation;
     private string _assistantName = "Notch";
     private DateTimeOffset _lastTriggeredUtc = DateTimeOffset.MinValue;
 
     public Func<bool>? IsSuppressed { get; set; }
     public event Action<string>? WakeWordDetected;
 
-    public void StartOrUpdate(string assistantName, bool enabled)
+    public void StartOrUpdate(string assistantName, bool enabled, int initialDelayMs = 0)
     {
+        if (_disposed) return;
         _assistantName = string.IsNullOrWhiteSpace(assistantName) ? "Notch" : assistantName.Trim();
-        Stop();
-        if (!enabled) return;
+        _enabledRequested = enabled;
+        int gen = System.Threading.Interlocked.Increment(ref _generation);
 
+        _ = Task.Run(async () =>
+        {
+            if (initialDelayMs > 0)
+            {
+                await Task.Delay(initialDelayMs);
+            }
+            if (_disposed || gen != System.Threading.Volatile.Read(ref _generation)) return;
+
+            await _opLock.WaitAsync();
+            try
+            {
+                StopEngineUnsafe();
+                if (_disposed || !_enabledRequested || _pausedForLive || gen != System.Threading.Volatile.Read(ref _generation))
+                    return;
+
+                StartEngineUnsafe(_assistantName);
+            }
+            finally
+            {
+                _opLock.Release();
+            }
+        });
+    }
+
+    public void PauseForLiveSession()
+    {
+        if (_disposed) return;
+        _pausedForLive = true;
+        int gen = System.Threading.Interlocked.Increment(ref _generation);
+        _ = Task.Run(async () =>
+        {
+            await _opLock.WaitAsync();
+            try
+            {
+                if (gen == System.Threading.Volatile.Read(ref _generation) || _pausedForLive)
+                {
+                    StopEngineUnsafe();
+                }
+            }
+            finally
+            {
+                _opLock.Release();
+            }
+        });
+    }
+
+    public void ResumeAfterLiveSession()
+    {
+        if (_disposed) return;
+        _pausedForLive = false;
+        if (_enabledRequested)
+        {
+            StartOrUpdate(_assistantName, true, initialDelayMs: 400);
+        }
+    }
+
+    private void StartEngineUnsafe(string assistantName)
+    {
         try
         {
             var speechAsm = Assembly.Load("System.Speech, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35");
@@ -389,7 +489,7 @@ public sealed class OfflineWakeWordService : IDisposable
             var phrases = new List<string>
             {
                 "Hey Notch", "Hi Notch", "Okay Notch", "Hello Notch",
-                $"Hey {_assistantName}", $"Hi {_assistantName}", $"Okay {_assistantName}", $"Hello {_assistantName}"
+                $"Hey {assistantName}", $"Hi {assistantName}", $"Okay {assistantName}", $"Hello {assistantName}"
             };
 
             var engine = Activator.CreateInstance(engineType);
@@ -428,7 +528,7 @@ public sealed class OfflineWakeWordService : IDisposable
 
     private void OnSpeechRecognized(object? sender, EventArgs e)
     {
-        if (!_running || IsSuppressed?.Invoke() == true) return;
+        if (!_running || _pausedForLive || IsSuppressed?.Invoke() == true) return;
         if ((DateTimeOffset.UtcNow - _lastTriggeredUtc).TotalSeconds < 3) return;
 
         try
@@ -445,16 +545,38 @@ public sealed class OfflineWakeWordService : IDisposable
         catch { }
     }
 
-    public void Stop()
+    private void StopEngineUnsafe()
     {
         _running = false;
-        if (_engine is not null)
+        var eng = _engine;
+        _engine = null;
+        if (eng is not null)
         {
-            try { _engine.GetType().GetMethod("RecognizeAsyncCancel")?.Invoke(_engine, null); } catch { }
-            try { (_engine as IDisposable)?.Dispose(); } catch { }
-            _engine = null;
+            try { eng.GetType().GetMethod("RecognizeAsyncCancel")?.Invoke(eng, null); } catch { }
+            try { (eng as IDisposable)?.Dispose(); } catch { }
         }
     }
 
-    public void Dispose() => Stop();
+    public void Stop()
+    {
+        _enabledRequested = false;
+        _running = false;
+        System.Threading.Interlocked.Increment(ref _generation);
+        var eng = _engine;
+        _engine = null;
+        if (eng is not null)
+        {
+            _ = Task.Run(() =>
+            {
+                try { eng.GetType().GetMethod("RecognizeAsyncCancel")?.Invoke(eng, null); } catch { }
+                try { (eng as IDisposable)?.Dispose(); } catch { }
+            });
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Stop();
+    }
 }

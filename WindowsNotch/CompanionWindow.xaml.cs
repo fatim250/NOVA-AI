@@ -17,7 +17,9 @@ public partial class CompanionWindow : Window
 {
     private readonly DispatcherTimer _roamTimer = new();
     private readonly DispatcherTimer _blinkTimer = new();
+    private readonly DispatcherTimer _blinkReopenTimer = new();
     private readonly DispatcherTimer _bubbleTimer = new();
+    private long _lastFrameMs;
 
     private JangoMood _mood = JangoMood.Happy;
     private bool _isMusicDancing;
@@ -42,6 +44,15 @@ public partial class CompanionWindow : Window
         _blinkTimer.Interval = TimeSpan.FromMilliseconds(3400);
         _blinkTimer.Tick += OnBlinkTick;
 
+        _blinkReopenTimer.Interval = TimeSpan.FromMilliseconds(120);
+        _blinkReopenTimer.Tick += (_, _) =>
+        {
+            _blinkReopenTimer.Stop();
+            double rest = _mood == JangoMood.Sleepy ? 5.2 : 0.0;
+            BotLeftLid.Height = rest;
+            BotRightLid.Height = rest;
+        };
+
         _bubbleTimer.Interval = TimeSpan.FromSeconds(3.6);
         _bubbleTimer.Tick += (_, _) =>
         {
@@ -60,6 +71,7 @@ public partial class CompanionWindow : Window
             CompositionTarget.Rendering -= OnCompanionFrameTick;
             _roamTimer.Stop();
             _blinkTimer.Stop();
+            _blinkReopenTimer.Stop();
             _bubbleTimer.Stop();
         };
     }
@@ -264,20 +276,17 @@ public partial class CompanionWindow : Window
         if (_isPaused || !IsVisible) return;
         BotLeftLid.Height = 11.2;
         BotRightLid.Height = 11.2;
-        var reopen = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-        reopen.Tick += (_, _) =>
-        {
-            reopen.Stop();
-            double rest = _mood == JangoMood.Sleepy ? 5.2 : 0.0;
-            BotLeftLid.Height = rest;
-            BotRightLid.Height = rest;
-        };
-        reopen.Start();
+        _blinkReopenTimer.Stop();
+        _blinkReopenTimer.Start();
     }
 
     private void OnCompanionFrameTick(object? sender, EventArgs e)
     {
         if (_isPaused || !IsVisible) return;
+
+        long nowMs = Environment.TickCount64;
+        if (nowMs - _lastFrameMs < 32) return;
+        _lastFrameMs = nowMs;
 
         // Smooth cursor-tracking eyes
         var cursor = Win32Native.GetCursorScreenPosition();

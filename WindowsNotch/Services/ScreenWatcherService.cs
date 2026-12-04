@@ -273,13 +273,16 @@ public sealed class ScreenWatcherService : IDisposable
 
             // Encode downscaled JPEG (~1280px wide max) via WPF BitmapSource + JpegBitmapEncoder
             var rawSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, stride);
+            rawSource.Freeze();
             BitmapSource finalSource = rawSource;
             if (width > 1280)
             {
                 double scale = 1280.0 / width;
-                finalSource = new TransformedBitmap(rawSource, new ScaleTransform(scale, scale));
+                var transform = new ScaleTransform(scale, scale);
+                transform.Freeze();
+                finalSource = new TransformedBitmap(rawSource, transform);
+                finalSource.Freeze();
             }
-            finalSource.Freeze();
 
             var encoder = new JpegBitmapEncoder { QualityLevel = 65 };
             encoder.Frames.Add(BitmapFrame.Create(finalSource));

@@ -71,7 +71,7 @@ export default function App() {
   const [fullscreenAppActive, setFullscreenAppActive] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [usbDeviceConnected, setUsbDeviceConnected] = useState(true);
-  const [updateStatus, setUpdateStatus] = useState("Release 3.6.0 · Up to date (SHA-256 verified)");
+  const [updateStatus, setUpdateStatus] = useState("Release 3.6.1 · Up to date (SHA-256 verified)");
 
   // Persisted local sections (mirroring %APPDATA%\WindowsNotch)
   const [settings, setSettings] = useState<WindowsNotchSettings>(() =>

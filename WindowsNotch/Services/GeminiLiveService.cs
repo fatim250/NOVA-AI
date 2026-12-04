@@ -195,7 +195,10 @@ public sealed class GeminiLiveService : IDisposable
     [DllImport("winmm.dll")] private static extern uint waveOutClose(IntPtr hwo);
 
     private readonly SemaphoreSlim _wsSendLock = new(1, 1);
+    private readonly object _audioLock = new();
     private readonly ConcurrentQueue<byte[]> _micSendQueue = new();
+    private readonly ConcurrentQueue<IntPtr> _waveInRecycleQueue = new();
+    private readonly ConcurrentQueue<IntPtr> _waveOutDoneQueue = new();
     private readonly List<(IntPtr HdrPtr, IntPtr BufPtr)> _waveInBuffers = new();
     private readonly ConcurrentDictionary<IntPtr, IntPtr> _waveOutPending = new();
 
@@ -275,7 +278,8 @@ public sealed class GeminiLiveService : IDisposable
                 $"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={Uri.EscapeDataString(_activeApiKey)}");
             await _ws.ConnectAsync(uri, _cts.Token);
 
-            if (!OpenAudioDevices())
+            bool audioOk = await Task.Run(OpenAudioDevices);
+            if (!audioOk)
             {
                 await StopAsync("Microphone or audio output unavailable.");
                 return (false, "Could not open Windows microphone or speaker device.");
@@ -286,6 +290,7 @@ public sealed class GeminiLiveService : IDisposable
 
             _ = Task.Run(() => ReceiveLoopAsync(_cts.Token));
             _ = Task.Run(() => MicSendLoopAsync(_cts.Token));
+            _ = Task.Run(() => WaveOutCleanupLoopAsync(_cts.Token));
             _ = Task.Run(() => SilenceWatchdogLoopAsync(_cts.Token));
 
             return (true, $"Connected to Gemini Live ({VoiceName}).");
@@ -754,6 +759,18 @@ public sealed class GeminiLiveService : IDisposable
         {
             while (!ct.IsCancellationRequested && _isActive)
             {
+                // Recycle completed waveIn buffers safely OUTSIDE OnWaveInCallback (prevents WinMM driver deadlocks)
+                while (_waveInRecycleQueue.TryDequeue(out var recycledHdr))
+                {
+                    lock (_audioLock)
+                    {
+                        if (_isActive && _hWaveIn != IntPtr.Zero)
+                        {
+                            try { waveInAddBuffer(_hWaveIn, recycledHdr, (uint)Marshal.SizeOf<WaveHdr>()); } catch { }
+                        }
+                    }
+                }
+
                 if (_micSendQueue.TryDequeue(out var pcm))
                 {
                     // Echo protection: while Notch speaks (+ acoustic tail), mute mic by sending silence
@@ -787,6 +804,28 @@ public sealed class GeminiLiveService : IDisposable
                 else
                 {
                     await Task.Delay(15, ct);
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
+    private async Task WaveOutCleanupLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested && _isActive)
+            {
+                bool drained = false;
+                while (_waveOutDoneQueue.TryDequeue(out var hdrPtr))
+                {
+                    drained = true;
+                    ReleaseWaveOutHeader(hdrPtr);
+                }
+                if (!drained)
+                {
+                    await Task.Delay(20, ct);
                 }
             }
         }
@@ -942,6 +981,7 @@ public sealed class GeminiLiveService : IDisposable
 
     private void OnWaveInCallback(IntPtr hWave, uint uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2)
     {
+        // IMPORTANT (WinMM specification): Never invoke waveIn* APIs inside the audio callback!
         if (uMsg != WimData || !_isActive || dwParam1 == IntPtr.Zero) return;
         try
         {
@@ -952,63 +992,68 @@ public sealed class GeminiLiveService : IDisposable
                 Marshal.Copy(hdr.lpData, data, 0, (int)hdr.dwBytesRecorded);
                 _micSendQueue.Enqueue(data);
             }
-            if (_isActive && _hWaveIn != IntPtr.Zero)
-            {
-                waveInAddBuffer(_hWaveIn, dwParam1, (uint)Marshal.SizeOf<WaveHdr>());
-            }
+            _waveInRecycleQueue.Enqueue(dwParam1);
         }
         catch { }
     }
 
     private void QueuePcm24kPlayback(string base64Pcm)
     {
-        if (_hWaveOut == IntPtr.Zero || !_isActive) return;
+        if (!_isActive) return;
         byte[] pcm;
         try { pcm = Convert.FromBase64String(base64Pcm); }
         catch { return; }
         if (pcm.Length == 0) return;
 
-        int hdrSize = Marshal.SizeOf<WaveHdr>();
-        IntPtr bufPtr = Marshal.AllocHGlobal(pcm.Length);
-        IntPtr hdrPtr = Marshal.AllocHGlobal(hdrSize);
-        Marshal.Copy(pcm, 0, bufPtr, pcm.Length);
-        var hdr = new WaveHdr { lpData = bufPtr, dwBufferLength = (uint)pcm.Length };
-        Marshal.StructureToPtr(hdr, hdrPtr, false);
+        lock (_audioLock)
+        {
+            if (_hWaveOut == IntPtr.Zero || !_isActive) return;
+            int hdrSize = Marshal.SizeOf<WaveHdr>();
+            IntPtr bufPtr = Marshal.AllocHGlobal(pcm.Length);
+            IntPtr hdrPtr = Marshal.AllocHGlobal(hdrSize);
+            Marshal.Copy(pcm, 0, bufPtr, pcm.Length);
+            var hdr = new WaveHdr { lpData = bufPtr, dwBufferLength = (uint)pcm.Length };
+            Marshal.StructureToPtr(hdr, hdrPtr, false);
 
-        if (waveOutPrepareHeader(_hWaveOut, hdrPtr, (uint)hdrSize) == 0)
-        {
-            _waveOutPending[hdrPtr] = bufPtr;
-            Interlocked.Increment(ref _pendingOutBuffers);
-            if (waveOutWrite(_hWaveOut, hdrPtr, (uint)hdrSize) != 0)
+            if (waveOutPrepareHeader(_hWaveOut, hdrPtr, (uint)hdrSize) == 0)
             {
-                ReleaseWaveOutHeader(hdrPtr);
+                _waveOutPending[hdrPtr] = bufPtr;
+                Interlocked.Increment(ref _pendingOutBuffers);
+                if (waveOutWrite(_hWaveOut, hdrPtr, (uint)hdrSize) != 0)
+                {
+                    ReleaseWaveOutHeader(hdrPtr);
+                }
             }
-        }
-        else
-        {
-            Marshal.FreeHGlobal(hdrPtr);
-            Marshal.FreeHGlobal(bufPtr);
+            else
+            {
+                Marshal.FreeHGlobal(hdrPtr);
+                Marshal.FreeHGlobal(bufPtr);
+            }
         }
     }
 
     private void OnWaveOutCallback(IntPtr hWave, uint uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2)
     {
+        // IMPORTANT (WinMM specification): Never call waveOutUnprepareHeader inside the audio callback!
         if (uMsg != WomDone || dwParam1 == IntPtr.Zero) return;
-        ReleaseWaveOutHeader(dwParam1);
+        _waveOutDoneQueue.Enqueue(dwParam1);
     }
 
     private void ReleaseWaveOutHeader(IntPtr hdrPtr)
     {
         if (_waveOutPending.TryRemove(hdrPtr, out var bufPtr))
         {
-            try
+            lock (_audioLock)
             {
-                if (_hWaveOut != IntPtr.Zero)
+                try
                 {
-                    waveOutUnprepareHeader(_hWaveOut, hdrPtr, (uint)Marshal.SizeOf<WaveHdr>());
+                    if (_hWaveOut != IntPtr.Zero)
+                    {
+                        waveOutUnprepareHeader(_hWaveOut, hdrPtr, (uint)Marshal.SizeOf<WaveHdr>());
+                    }
                 }
+                catch { }
             }
-            catch { }
             try { Marshal.FreeHGlobal(hdrPtr); } catch { }
             try { Marshal.FreeHGlobal(bufPtr); } catch { }
 
@@ -1027,9 +1072,16 @@ public sealed class GeminiLiveService : IDisposable
 
     private void FlushPlayback()
     {
-        if (_hWaveOut != IntPtr.Zero)
+        lock (_audioLock)
         {
-            try { waveOutReset(_hWaveOut); } catch { }
+            if (_hWaveOut != IntPtr.Zero)
+            {
+                try { waveOutReset(_hWaveOut); } catch { }
+            }
+        }
+        while (_waveOutDoneQueue.TryDequeue(out var doneHdr))
+        {
+            ReleaseWaveOutHeader(doneHdr);
         }
         foreach (var kvp in _waveOutPending.ToArray())
         {
@@ -1040,29 +1092,45 @@ public sealed class GeminiLiveService : IDisposable
 
     private void CloseAudioDevices()
     {
-        if (_hWaveIn != IntPtr.Zero)
+        lock (_audioLock)
         {
-            var hIn = _hWaveIn;
-            _hWaveIn = IntPtr.Zero;
-            try { waveInStop(hIn); } catch { }
-            try { waveInReset(hIn); } catch { }
-            int hdrSize = Marshal.SizeOf<WaveHdr>();
-            foreach (var (hdrPtr, bufPtr) in _waveInBuffers)
+            if (_hWaveIn != IntPtr.Zero)
             {
-                try { waveInUnprepareHeader(hIn, hdrPtr, (uint)hdrSize); } catch { }
-                try { Marshal.FreeHGlobal(hdrPtr); } catch { }
-                try { Marshal.FreeHGlobal(bufPtr); } catch { }
+                var hIn = _hWaveIn;
+                _hWaveIn = IntPtr.Zero;
+                try { waveInStop(hIn); } catch { }
+                try { waveInReset(hIn); } catch { }
+                while (_waveInRecycleQueue.TryDequeue(out _)) { }
+                int hdrSize = Marshal.SizeOf<WaveHdr>();
+                foreach (var (hdrPtr, bufPtr) in _waveInBuffers)
+                {
+                    try { waveInUnprepareHeader(hIn, hdrPtr, (uint)hdrSize); } catch { }
+                    try { Marshal.FreeHGlobal(hdrPtr); } catch { }
+                    try { Marshal.FreeHGlobal(bufPtr); } catch { }
+                }
+                _waveInBuffers.Clear();
+                try { waveInClose(hIn); } catch { }
             }
-            _waveInBuffers.Clear();
-            try { waveInClose(hIn); } catch { }
-        }
 
-        if (_hWaveOut != IntPtr.Zero)
-        {
-            FlushPlayback();
-            var hOut = _hWaveOut;
-            _hWaveOut = IntPtr.Zero;
-            try { waveOutClose(hOut); } catch { }
+            if (_hWaveOut != IntPtr.Zero)
+            {
+                try { waveOutReset(_hWaveOut); } catch { }
+                while (_waveOutDoneQueue.TryDequeue(out _)) { }
+                int hdrSize = Marshal.SizeOf<WaveHdr>();
+                foreach (var kvp in _waveOutPending.ToArray())
+                {
+                    if (_waveOutPending.TryRemove(kvp.Key, out var bufPtr))
+                    {
+                        try { waveOutUnprepareHeader(_hWaveOut, kvp.Key, (uint)hdrSize); } catch { }
+                        try { Marshal.FreeHGlobal(kvp.Key); } catch { }
+                        try { Marshal.FreeHGlobal(bufPtr); } catch { }
+                    }
+                }
+                Interlocked.Exchange(ref _pendingOutBuffers, 0);
+                var hOut = _hWaveOut;
+                _hWaveOut = IntPtr.Zero;
+                try { waveOutClose(hOut); } catch { }
+            }
         }
     }
 
@@ -1074,7 +1142,7 @@ public sealed class GeminiLiveService : IDisposable
         Interlocked.Exchange(ref _echoCooldownUntilTicks, 0);
 
         try { _cts?.Cancel(); } catch { }
-        CloseAudioDevices();
+        await Task.Run(CloseAudioDevices);
 
         while (_micSendQueue.TryDequeue(out _)) { }
 
@@ -1113,9 +1181,14 @@ public sealed class GeminiLiveService : IDisposable
     {
         _isActive = false;
         try { _cts?.Cancel(); } catch { }
-        CloseAudioDevices();
-        try { _ws?.Dispose(); } catch { }
+        var sock = _ws;
+        _ws = null;
+        _ = Task.Run(() =>
+        {
+            CloseAudioDevices();
+            try { sock?.Dispose(); } catch { }
+        });
         try { _cts?.Dispose(); } catch { }
-        _wsSendLock.Dispose();
+        _cts = null;
     }
 }

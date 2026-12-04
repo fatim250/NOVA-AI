@@ -71,6 +71,7 @@ public partial class MainWindow : Window
     private bool? _lastChargingState;
     private IntPtr _hwnd;
     private int _tickCount;
+    private int _systemTickRunning;
     private bool _suppressSliderEvents;
 
     private string? _pendingPowerAction; // "restart" | "shutdown"
@@ -184,6 +185,7 @@ public partial class MainWindow : Window
             PushDropletAlert("Received from Phone", $"{fileName} saved to Downloads\\From phone", "PHONE", null, AlertAppKind.System);
             ShowSpeechBubble($"Saved {fileName} from your phone.", JangoMood.Happy, speak: false);
         });
+        _phoneLinkService.LanInfoUpdated += () => Dispatcher.BeginInvoke(UpdatePhoneLinkUi);
         _phoneLinkService.Start();
         UpdatePhoneLinkUi();
 
@@ -191,14 +193,14 @@ public partial class MainWindow : Window
         _screenWatcher.IssueDetected += OnWatchFindingDetected;
         _screenWatcher.StatusChanged += _ => Dispatcher.BeginInvoke(UpdateWatchScreenUi);
 
-        // Wire offline Windows wake-word ("Hey <Name>" / "Hey Notch")
+        // Wire offline Windows wake-word ("Hey <Name>" / "Hey Notch") — starts off-UI-thread after brief startup settle
         _wakeWordService.IsSuppressed = () => _isSystemLocked || _geminiLiveService.IsActive || _voiceService.IsSpeakingNow;
         _wakeWordService.WakeWordDetected += phrase => Dispatcher.BeginInvoke(() =>
         {
             ShowSpeechBubble($"Heard \"{phrase}\" — listening!", JangoMood.Happy, speak: false);
             _ = StartTalkWithNotchAsync();
         });
-        _wakeWordService.StartOrUpdate(_profileMemoryService.Profile.AssistantName, _settingsStore.Current.WakeWordEnabled);
+        _wakeWordService.StartOrUpdate(_profileMemoryService.Profile.AssistantName, _settingsStore.Current.WakeWordEnabled, initialDelayMs: 1800);
 
         _clapService.IsSuppressed = () => _isSystemLocked || _geminiLiveService.IsSpeaking || _voiceService.IsSpeakingNow;
         _clapService.ClapDetected += OnClapDetected;
@@ -219,7 +221,7 @@ public partial class MainWindow : Window
         };
         StartDropletIntroMorph();
         UpdateCompactTelemetry(triggerPowerHudOnChange: false);
-        RefreshOpenAppsAndActivity();
+        _ = RefreshOpenAppsAndActivityAsync();
 
         _systemTick.Interval = TimeSpan.FromSeconds(1);
         _systemTick.Tick += OnSystemTick;
@@ -1075,125 +1077,146 @@ public partial class MainWindow : Window
     private async void OnSystemTick(object? sender, EventArgs e)
     {
         if (_isSystemLocked) return;
-        _tickCount++;
+        if (System.Threading.Interlocked.Exchange(ref _systemTickRunning, 1) == 1) return;
 
-        UpdateCompactTelemetry(triggerPowerHudOnChange: true);
-
-        // Fullscreen detection
-        bool fs = Win32Native.IsForegroundWindowFullscreen(_hwnd);
-        if (fs != _isFullscreenAppActive)
+        try
         {
-            _isFullscreenAppActive = fs;
-            if (fs && _settingsStore.Current.HideInFullscreen)
-            {
-                TransitionTo(NotchViewState.Hidden);
-            }
-            else if (!fs && _state == NotchViewState.Hidden)
-            {
-                TransitionTo(NotchViewState.Collapsed);
-            }
-        }
+            _tickCount++;
 
-        // Power countdown tick
-        if (!string.IsNullOrEmpty(_pendingPowerAction))
-        {
-            _powerCountdownSec--;
-            if (_powerCountdownSec <= 0)
-            {
-                var act = _pendingPowerAction;
-                _pendingPowerAction = null;
-                PowerCountdownBanner.Visibility = Visibility.Collapsed;
-                ExecuteConfirmedPowerAction(act);
-            }
-            else
-            {
-                var label = _pendingPowerAction == "restart" ? "Restarting" : "Shutting down";
-                PowerCountdownText.Text = $"{label} in {_powerCountdownSec}s — click Cancel to stop";
-                PrimaryStatusText.Text = $"{label} {_powerCountdownSec}s";
-                PrimaryStatusText.Visibility = Visibility.Visible;
-            }
-        }
+            UpdateCompactTelemetry(triggerPowerHudOnChange: true);
 
-        // Poll live Windows SMTC media every 1 second while playing (2s when idle)
-        if (_mediaController.IsPlaying || _tickCount % 2 == 0)
-        {
-            var media = await _mediaController.PollAsync();
-            UpdateMediaUi(media);
-            _companionWindow?.SetMusicDancing(media.IsPlaying);
-        }
-
-        // Refresh open Windows apps & coding activity every 3 seconds when expanded
-        if (_tickCount % 3 == 0 && _state == NotchViewState.Expanded)
-        {
-            RefreshOpenAppsAndActivity();
-        }
-
-        // Check due To-do reminders ("Reminders that talk" when PC is unlocked)
-        var now = DateTimeOffset.Now;
-        bool todoUpdated = false;
-        foreach (var todo in _settingsStore.Todos)
-        {
-            if (!todo.Completed && !todo.Reminded && todo.DueAt.HasValue && todo.DueAt.Value <= now)
+            // Fullscreen detection
+            bool fs = Win32Native.IsForegroundWindowFullscreen(_hwnd);
+            if (fs != _isFullscreenAppActive)
             {
-                todo.Reminded = true;
-                todoUpdated = true;
-                if (!_isSystemLocked)
+                _isFullscreenAppActive = fs;
+                if (fs && _settingsStore.Current.HideInFullscreen)
                 {
-                    PushDropletAlert(todo.Title, $"Due {now:HH:mm} · from your to-do list", "REMINDER", todo.Id, AlertAppKind.Reminder);
-                    if (_settingsStore.Current.TalkOnDueTodoEnabled && _settingsStore.HasGeminiApiKey)
+                    TransitionTo(NotchViewState.Hidden);
+                }
+                else if (!fs && _state == NotchViewState.Hidden)
+                {
+                    TransitionTo(NotchViewState.Collapsed);
+                }
+            }
+
+            // Power countdown tick
+            if (!string.IsNullOrEmpty(_pendingPowerAction))
+            {
+                _powerCountdownSec--;
+                if (_powerCountdownSec <= 0)
+                {
+                    var act = _pendingPowerAction;
+                    _pendingPowerAction = null;
+                    PowerCountdownBanner.Visibility = Visibility.Collapsed;
+                    ExecuteConfirmedPowerAction(act);
+                }
+                else
+                {
+                    var label = _pendingPowerAction == "restart" ? "Restarting" : "Shutting down";
+                    PowerCountdownText.Text = $"{label} in {_powerCountdownSec}s — click Cancel to stop";
+                    PrimaryStatusText.Text = $"{label} {_powerCountdownSec}s";
+                    PrimaryStatusText.Visibility = Visibility.Visible;
+                }
+            }
+
+            // Poll live Windows SMTC media every 1 second while playing (2s when idle), guarded against hung SMTC providers
+            if (_mediaController.IsPlaying || _tickCount % 2 == 0)
+            {
+                var pollTask = _mediaController.PollAsync();
+                var finished = await System.Threading.Tasks.Task.WhenAny(
+                    pollTask,
+                    System.Threading.Tasks.Task.Delay(2500));
+                if (finished == pollTask)
+                {
+                    var media = await pollTask;
+                    UpdateMediaUi(media);
+                    _companionWindow?.SetMusicDancing(media.IsPlaying);
+                }
+            }
+
+            // Refresh open Windows apps & coding activity off-thread every 4 seconds ONLY while viewing Apps or Activity tab
+            if (_tickCount % 4 == 0 && _state == NotchViewState.Expanded &&
+                (_activeTab == "Apps" || _activeTab == "Activity"))
+            {
+                _ = RefreshOpenAppsAndActivityAsync();
+            }
+
+            // Check due To-do reminders ("Reminders that talk" when PC is unlocked)
+            var now = DateTimeOffset.Now;
+            bool todoUpdated = false;
+            foreach (var todo in _settingsStore.Todos)
+            {
+                if (!todo.Completed && !todo.Reminded && todo.DueAt.HasValue && todo.DueAt.Value <= now)
+                {
+                    todo.Reminded = true;
+                    todoUpdated = true;
+                    if (!_isSystemLocked)
                     {
-                        string duePrompt =
-                            $"The user's to-do reminder is due right now: \"{todo.Title}\". " +
-                            "Tell them warmly that it's due, suggest 2 or 3 crisp first steps or ideas, and offer to help (for example by writing a note, email, or document for it).";
-                        _ = StartTalkWithNotchAsync(duePrompt);
-                    }
-                    else
-                    {
-                        ShowSpeechBubble($"Reminder: {todo.Title}", JangoMood.Surprised, speak: _settingsStore.Current.TalkOnDueTodoEnabled);
+                        PushDropletAlert(todo.Title, $"Due {now:HH:mm} · from your to-do list", "REMINDER", todo.Id, AlertAppKind.Reminder);
+                        if (_settingsStore.Current.TalkOnDueTodoEnabled && _settingsStore.HasGeminiApiKey)
+                        {
+                            string duePrompt =
+                                $"The user's to-do reminder is due right now: \"{todo.Title}\". " +
+                                "Tell them warmly that it's due, suggest 2 or 3 crisp first steps or ideas, and offer to help (for example by writing a note, email, or document for it).";
+                            _ = StartTalkWithNotchAsync(duePrompt);
+                        }
+                        else
+                        {
+                            ShowSpeechBubble($"Reminder: {todo.Title}", JangoMood.Surprised, speak: _settingsStore.Current.TalkOnDueTodoEnabled);
+                        }
                     }
                 }
             }
-        }
-        if (todoUpdated)
-        {
-            _settingsStore.SaveTodos();
-            RenderTodoList();
-        }
+            if (todoUpdated)
+            {
+                _settingsStore.SaveTodos();
+                RenderTodoList();
+            }
 
-        // Poll Instagram Business / Creator DMs every 45 seconds when configured
-        if (_tickCount % 45 == 10 && _settingsStore.HasInstagramToken)
-        {
-            _ = PollInstagramDmsIntoChatsAsync();
-        }
+            // Poll Instagram Business / Creator DMs every 45 seconds when configured
+            if (_tickCount % 45 == 10 && _settingsStore.HasInstagramToken)
+            {
+                _ = PollInstagramDmsIntoChatsAsync();
+            }
 
-        // Proactive check-ins (max 3/day, 9:00-21:00, only when active at PC and nothing playing or fullscreen)
-        int idle = Win32Native.GetUserIdleSeconds();
-        if (_settingsStore.Current.ProactiveChatsEnabled &&
-            _settingsStore.HasGeminiApiKey &&
-            (DateTimeOffset.UtcNow - _lastProactiveCheckUtc).TotalMinutes >= 45 &&
-            _profileMemoryService.CanSendProactiveChatNow(
-                DateTime.Now,
-                _isSystemLocked,
-                _isFullscreenAppActive,
-                _mediaController.IsPlaying,
-                _geminiLiveService.IsActive,
-                isUserActive: idle < 60))
-        {
-            _lastProactiveCheckUtc = DateTimeOffset.UtcNow;
-            _ = TriggerProactiveCheckInAsync();
-        }
+            // Proactive check-ins (max 3/day, 9:00-21:00, only when active at PC and nothing playing or fullscreen)
+            int idle = Win32Native.GetUserIdleSeconds();
+            if (_settingsStore.Current.ProactiveChatsEnabled &&
+                _settingsStore.HasGeminiApiKey &&
+                (DateTimeOffset.UtcNow - _lastProactiveCheckUtc).TotalMinutes >= 45 &&
+                _profileMemoryService.CanSendProactiveChatNow(
+                    DateTime.Now,
+                    _isSystemLocked,
+                    _isFullscreenAppActive,
+                    _mediaController.IsPlaying,
+                    _geminiLiveService.IsActive,
+                    isUserActive: idle < 60))
+            {
+                _lastProactiveCheckUtc = DateTimeOffset.UtcNow;
+                _ = TriggerProactiveCheckInAsync();
+            }
 
-        // Sleepy mood after 75s idle
-        if (idle >= 75 && !_mediaController.IsPlaying && _jangoMood != JangoMood.Sleepy)
-        {
-            SetJangoMood(JangoMood.Sleepy);
-        }
-        else if (idle < 5 && _jangoMood == JangoMood.Sleepy)
-        {
-            SetJangoMood(JangoMood.Happy);
-        }
+            // Sleepy mood after 75s idle
+            if (idle >= 75 && !_mediaController.IsPlaying && _jangoMood != JangoMood.Sleepy)
+            {
+                SetJangoMood(JangoMood.Sleepy);
+            }
+            else if (idle < 5 && _jangoMood == JangoMood.Sleepy)
+            {
+                SetJangoMood(JangoMood.Happy);
+            }
 
-        TickHealthyBreakAndStandby();
+            TickHealthyBreakAndStandby();
+        }
+        catch
+        {
+            // Never let a transient timer exception kill or stall the WPF dispatcher
+        }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _systemTickRunning, 0);
+        }
     }
 
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
@@ -1256,6 +1279,7 @@ public partial class MainWindow : Window
         _bubbleHideTimer.Stop();
         _dropletHideTimer.Stop();
         _hudHideTimer.Stop();
+        ShutdownGpuJango();
         StopPrivacyAndBreakForLock();
         if (_companionWindow is not null)
         {

@@ -171,7 +171,12 @@ public static class Win32Native
             if (pid == currentPid) return true;
 
             string procName = "Window";
-            try { procName = Process.GetProcessById((int)pid).ProcessName; } catch { }
+            try
+            {
+                using var proc = Process.GetProcessById((int)pid);
+                procName = proc.ProcessName;
+            }
+            catch { }
 
             results.Add(new OpenAppWindowInfo
             {
@@ -381,47 +386,84 @@ public sealed class BatteryPowerService
 
 public sealed class NetworkService
 {
-    private string _cachedSsid = "Home Wi-Fi";
+    private volatile string _cachedSsid = "Home Wi-Fi";
     private DateTimeOffset _lastChecked = DateTimeOffset.MinValue;
+    private int _refreshing;
 
     public string ActiveNetwork => GetActiveWifiName("Home Wi-Fi");
 
     public string GetActiveWifiName(string fallback = "Home Wi-Fi")
     {
+        if ((DateTimeOffset.UtcNow - _lastChecked).TotalSeconds >= 20)
+        {
+            _ = GetActiveWifiNameAsync(fallback);
+        }
+        return string.IsNullOrWhiteSpace(_cachedSsid)
+            ? (string.IsNullOrWhiteSpace(fallback) ? "Home Wi-Fi" : fallback)
+            : _cachedSsid;
+    }
+
+    public async Task<string> GetActiveWifiNameAsync(string fallback = "Home Wi-Fi")
+    {
         if ((DateTimeOffset.UtcNow - _lastChecked).TotalSeconds < 20)
+            return _cachedSsid;
+
+        if (System.Threading.Interlocked.Exchange(ref _refreshing, 1) == 1)
             return _cachedSsid;
 
         _lastChecked = DateTimeOffset.UtcNow;
         try
         {
-            var psi = new ProcessStartInfo
+            var resolved = await Task.Run(() =>
             {
-                FileName = "netsh.exe",
-                Arguments = "wlan show interfaces",
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using var proc = Process.Start(psi);
-            if (proc is not null)
-            {
-                var output = proc.StandardOutput.ReadToEnd();
-                proc.WaitForExit(1200);
-                var match = Regex.Match(output, @"^\s*SSID\s*:\s*(.+)$", RegexOptions.Multiline);
-                if (match.Success)
+                try
                 {
-                    var ssid = match.Groups[1].Value.Trim();
-                    if (!string.IsNullOrWhiteSpace(ssid))
+                    var psi = new ProcessStartInfo
                     {
-                        _cachedSsid = ssid;
-                        return _cachedSsid;
+                        FileName = "netsh.exe",
+                        Arguments = "wlan show interfaces",
+                        RedirectStandardOutput = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    };
+                    using var proc = Process.Start(psi);
+                    if (proc is not null)
+                    {
+                        var readTask = proc.StandardOutput.ReadToEndAsync();
+                        if (readTask.Wait(1200))
+                        {
+                            var match = Regex.Match(readTask.Result, @"^\s*SSID\s*:\s*(.+)$", RegexOptions.Multiline);
+                            if (match.Success)
+                            {
+                                var ssid = match.Groups[1].Value.Trim();
+                                if (!string.IsNullOrWhiteSpace(ssid)) return ssid;
+                            }
+                        }
+                        else
+                        {
+                            try { proc.Kill(entireProcessTree: true); } catch { }
+                        }
                     }
                 }
+                catch { }
+                return string.Empty;
+            });
+
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                _cachedSsid = resolved;
+                return _cachedSsid;
             }
         }
-        catch { }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _refreshing, 0);
+        }
 
-        _cachedSsid = string.IsNullOrWhiteSpace(fallback) ? "Home Wi-Fi" : fallback;
+        if (string.IsNullOrWhiteSpace(_cachedSsid))
+        {
+            _cachedSsid = string.IsNullOrWhiteSpace(fallback) ? "Home Wi-Fi" : fallback;
+        }
         return _cachedSsid;
     }
 }
@@ -524,6 +566,9 @@ public sealed class SpeechAndGeminiService : IDisposable
 
     private object? _sapiVoice;
     private Type? _sapiVoiceType;
+    private readonly System.Collections.Concurrent.BlockingCollection<Action> _sapiQueue = new(16);
+    private System.Threading.Thread? _sapiThread;
+    private volatile bool _sapiDisposed;
     private SpeechRecognizer? _winRtRecognizer;
     private Process? _offlineRecoProcess;
     private DateTimeOffset _muteMicUntilUtc = DateTimeOffset.MinValue;
@@ -540,11 +585,56 @@ public sealed class SpeechAndGeminiService : IDisposable
 
     public SpeechAndGeminiService()
     {
-        InitSapi();
+        // Defer SAPI COM initialization lazily onto a dedicated background STA worker so startup NEVER blocks the UI thread.
     }
 
-    private void InitSapi()
+    private void EnsureSapiWorkerStarted()
     {
+        if (_sapiDisposed || _sapiThread is not null) return;
+        lock (_sapiQueue)
+        {
+            if (_sapiDisposed || _sapiThread is not null) return;
+            _sapiThread = new System.Threading.Thread(SapiWorkerLoop)
+            {
+                IsBackground = true,
+                Name = "WindowsNotch.SapiStaWorker"
+            };
+            _sapiThread.SetApartmentState(System.Threading.ApartmentState.STA);
+            _sapiThread.Start();
+        }
+    }
+
+    private void SapiWorkerLoop()
+    {
+        try
+        {
+            foreach (var work in _sapiQueue.GetConsumingEnumerable())
+            {
+                if (_sapiDisposed) break;
+                try { work(); } catch { }
+            }
+        }
+        catch { }
+        finally
+        {
+            if (_sapiVoice is not null)
+            {
+                try { Marshal.FinalReleaseComObject(_sapiVoice); } catch { }
+                _sapiVoice = null;
+            }
+        }
+    }
+
+    private void EnqueueSapiWork(Action work)
+    {
+        if (_sapiDisposed) return;
+        EnsureSapiWorkerStarted();
+        try { _sapiQueue.TryAdd(work); } catch { }
+    }
+
+    private void InitSapiOnWorker()
+    {
+        if (_sapiVoice is not null) return;
         try
         {
             _sapiVoiceType = Type.GetTypeFromProgID("SAPI.SpVoice");
@@ -609,15 +699,15 @@ public sealed class SpeechAndGeminiService : IDisposable
 
     public void Speak(string text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return;
+        if (string.IsNullOrWhiteSpace(text) || _sapiDisposed) return;
 
         int wordCount = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
         double estSeconds = Math.Clamp(wordCount * 0.42 + 0.9, 1.4, 10.0);
         _muteMicUntilUtc = DateTimeOffset.UtcNow.AddSeconds(estSeconds);
 
-        try
+        EnqueueSapiWork(() =>
         {
-            if (_sapiVoice is null) InitSapi();
+            InitSapiOnWorker();
             if (_sapiVoice is not null && _sapiVoiceType is not null)
             {
                 _sapiVoiceType.InvokeMember(
@@ -627,17 +717,14 @@ public sealed class SpeechAndGeminiService : IDisposable
                     _sapiVoice,
                     new object[] { text, SapiSpeakAsyncPurge });
             }
-        }
-        catch
-        {
-            // Ignore transient audio device contention
-        }
+        });
     }
 
     public void StopSpeaking()
     {
         _muteMicUntilUtc = DateTimeOffset.MinValue;
-        try
+        if (_sapiThread is null || _sapiDisposed) return;
+        EnqueueSapiWork(() =>
         {
             if (_sapiVoice is not null && _sapiVoiceType is not null)
             {
@@ -648,8 +735,7 @@ public sealed class SpeechAndGeminiService : IDisposable
                     _sapiVoice,
                     new object[] { string.Empty, SapiSpeakAsyncPurge });
             }
-        }
-        catch { }
+        });
     }
 
     public async Task<(bool Started, string Message)> StartListeningAsync()
@@ -959,10 +1045,7 @@ try {
     public void Dispose()
     {
         StopForLock();
-        if (_sapiVoice is not null)
-        {
-            try { Marshal.FinalReleaseComObject(_sapiVoice); } catch { }
-            _sapiVoice = null;
-        }
+        _sapiDisposed = true;
+        try { _sapiQueue.CompleteAdding(); } catch { }
     }
 }

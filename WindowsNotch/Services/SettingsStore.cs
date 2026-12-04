@@ -135,19 +135,31 @@ public sealed class SettingsStore
         return cfg;
     }
 
+    private string? _cachedGeminiKey;
+    private string? _cachedInstagramToken;
+    private string? _cachedPhoneLinkKey;
+
     public bool HasGeminiApiKey => !string.IsNullOrWhiteSpace(GetDecryptedGeminiApiKey());
 
     public string GetDecryptedGeminiApiKey()
     {
-        if (string.IsNullOrWhiteSpace(Current.EncryptedGeminiApiKey)) return string.Empty;
-        return LocalDpapiSecretStore.UnprotectString(Current.EncryptedGeminiApiKey);
+        if (_cachedGeminiKey is not null) return _cachedGeminiKey;
+        if (string.IsNullOrWhiteSpace(Current.EncryptedGeminiApiKey))
+        {
+            _cachedGeminiKey = string.Empty;
+            return string.Empty;
+        }
+        _cachedGeminiKey = LocalDpapiSecretStore.UnprotectString(Current.EncryptedGeminiApiKey);
+        return _cachedGeminiKey;
     }
 
     public void SetGeminiApiKey(string plainKey)
     {
-        Current.EncryptedGeminiApiKey = string.IsNullOrWhiteSpace(plainKey)
+        var clean = string.IsNullOrWhiteSpace(plainKey) ? string.Empty : plainKey.Trim();
+        _cachedGeminiKey = clean;
+        Current.EncryptedGeminiApiKey = string.IsNullOrEmpty(clean)
             ? string.Empty
-            : LocalDpapiSecretStore.ProtectString(plainKey.Trim());
+            : LocalDpapiSecretStore.ProtectString(clean);
         Save();
     }
 
@@ -155,30 +167,46 @@ public sealed class SettingsStore
 
     public string GetDecryptedInstagramToken()
     {
-        if (string.IsNullOrWhiteSpace(Current.EncryptedInstagramToken)) return string.Empty;
-        return LocalDpapiSecretStore.UnprotectString(Current.EncryptedInstagramToken);
+        if (_cachedInstagramToken is not null) return _cachedInstagramToken;
+        if (string.IsNullOrWhiteSpace(Current.EncryptedInstagramToken))
+        {
+            _cachedInstagramToken = string.Empty;
+            return string.Empty;
+        }
+        _cachedInstagramToken = LocalDpapiSecretStore.UnprotectString(Current.EncryptedInstagramToken);
+        return _cachedInstagramToken;
     }
 
     public void SetInstagramToken(string plainToken)
     {
-        Current.EncryptedInstagramToken = string.IsNullOrWhiteSpace(plainToken)
+        var clean = string.IsNullOrWhiteSpace(plainToken) ? string.Empty : plainToken.Trim();
+        _cachedInstagramToken = clean;
+        Current.EncryptedInstagramToken = string.IsNullOrEmpty(clean)
             ? string.Empty
-            : LocalDpapiSecretStore.ProtectString(plainToken.Trim());
+            : LocalDpapiSecretStore.ProtectString(clean);
         Save();
     }
 
     public string GetDecryptedPhoneLinkKey()
     {
-        if (string.IsNullOrWhiteSpace(Current.EncryptedPhoneLinkKey)) return string.Empty;
-        return LocalDpapiSecretStore.UnprotectString(Current.EncryptedPhoneLinkKey);
+        if (_cachedPhoneLinkKey is not null) return _cachedPhoneLinkKey;
+        if (string.IsNullOrWhiteSpace(Current.EncryptedPhoneLinkKey))
+        {
+            _cachedPhoneLinkKey = string.Empty;
+            return string.Empty;
+        }
+        _cachedPhoneLinkKey = LocalDpapiSecretStore.UnprotectString(Current.EncryptedPhoneLinkKey);
+        return _cachedPhoneLinkKey;
     }
 
     public void SetPhoneLinkPairing(string deviceName, string plainKey)
     {
         Current.PairedPhoneName = string.IsNullOrWhiteSpace(deviceName) ? string.Empty : deviceName.Trim();
-        Current.EncryptedPhoneLinkKey = string.IsNullOrWhiteSpace(plainKey)
+        var clean = string.IsNullOrWhiteSpace(plainKey) ? string.Empty : plainKey.Trim();
+        _cachedPhoneLinkKey = clean;
+        Current.EncryptedPhoneLinkKey = string.IsNullOrEmpty(clean)
             ? string.Empty
-            : LocalDpapiSecretStore.ProtectString(plainKey.Trim());
+            : LocalDpapiSecretStore.ProtectString(clean);
         Save();
     }
 

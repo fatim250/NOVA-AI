@@ -290,27 +290,27 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.6.0 release metadata: WindowsNotch v3.6.0 workflow, modular services, Watch & Help, Phone Link, Messaging, Writer, Memory & release notes", () => {
+test("v3.6.1 release metadata: WindowsNotch v3.6.1 workflow, modular services, Watch & Help, Phone Link, Messaging, Writer, Memory & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.6.0");
+  assert.equal(pkg.version, "3.6.1");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.6.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.6.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.6.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.6.1</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.6.1.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.6.1.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.6.0.0"'));
+  assert.ok(manifest.includes('version="3.6.1.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.6.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.6.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.6.0.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.6.1-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.6.1"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.6.1.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest: true"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
@@ -489,10 +489,27 @@ test("v3.6.0 release metadata: WindowsNotch v3.6.0 workflow, modular services, W
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.6.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.6.1.md")),
     true,
-    "RELEASE_NOTES_v3.6.0.md must exist at repository root"
+    "RELEASE_NOTES_v3.6.1.md must exist at repository root"
   );
+
+  // Anti-freeze / "Not Responding" regression guards
+  assert.ok(mainCs.includes("_systemTickRunning"), "OnSystemTick must have re-entrancy guard");
+  assert.ok(mainCs.includes("ShutdownGpuJango()"), "OnClosing must detach CompositionTarget.Rendering");
+  assert.ok(settingsCs.includes("_cachedGeminiKey"), "SettingsStore must cache decrypted DPAPI secrets");
+  assert.ok(coreCs.includes("WindowsNotch.SapiStaWorker"), "SAPI COM TTS must run on a dedicated background STA worker");
+  assert.ok(coreCs.includes("GetActiveWifiNameAsync"), "NetworkService must not block UI thread on netsh.exe");
+  assert.ok(coreCs.includes("using var proc = Process.GetProcessById"), "GetOpenDesktopWindows must dispose Process handles");
+  assert.ok(geminiLiveCs.includes("_waveInRecycleQueue"), "GeminiLiveService must not call waveInAddBuffer inside WinMM callback");
+  assert.ok(geminiLiveCs.includes("_waveOutDoneQueue"), "GeminiLiveService must not call waveOutUnprepareHeader inside WinMM callback");
+  assert.ok(geminiLiveCs.includes("Task.Run(OpenAudioDevices)"), "OpenAudioDevices must run off the UI thread");
+  assert.ok(geminiLiveCs.includes("Task.Run(CloseAudioDevices)"), "CloseAudioDevices must run off the UI thread");
+  const profileCs = fs.readFileSync(path.join(winRoot, "Services/ProfileAndMemoryService.cs"), "utf8");
+  assert.ok(profileCs.includes("PauseForLiveSession"), "OfflineWakeWordService must coordinate mic handoff with Gemini Live");
+  assert.ok(profileCs.includes("ScheduleMemorySave"), "RecordExchange must debounce disk writes off the UI thread");
+  const phoneCs = fs.readFileSync(path.join(winRoot, "Services/PhoneLinkService.cs"), "utf8");
+  assert.ok(phoneCs.includes("LanInfoUpdated"), "PhoneLinkService must detect LAN IP asynchronously");
 });
 
 test("todoParser: parses natural-language dates, relative times, and quick presets", () => {

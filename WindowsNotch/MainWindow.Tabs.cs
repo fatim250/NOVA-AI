@@ -295,9 +295,29 @@ public partial class MainWindow
         RefreshOpenAppsAndActivity();
     }
 
-    private void RefreshOpenAppsAndActivity()
+    private int _appsRefreshRunning;
+
+    private void RefreshOpenAppsAndActivity() => _ = RefreshOpenAppsAndActivityAsync();
+
+    private async System.Threading.Tasks.Task RefreshOpenAppsAndActivityAsync()
     {
-        var windows = Win32Native.GetOpenDesktopWindows(_hwnd);
+        if (System.Threading.Interlocked.Exchange(ref _appsRefreshRunning, 1) == 1) return;
+        List<OpenAppWindowInfo> windows;
+        try
+        {
+            var selfHwnd = _hwnd;
+            windows = await System.Threading.Tasks.Task.Run(() => Win32Native.GetOpenDesktopWindows(selfHwnd));
+        }
+        catch
+        {
+            System.Threading.Interlocked.Exchange(ref _appsRefreshRunning, 0);
+            return;
+        }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _appsRefreshRunning, 0);
+        }
+
         AppsCountText.Text = $"Open Windows · {windows.Count} active · Click to switch, × to close";
         AppsListPanel.Children.Clear();
 
@@ -744,10 +764,10 @@ public partial class MainWindow
         }
     }
 
-    private void ControlWifi_Click(object sender, RoutedEventArgs e)
+    private async void ControlWifi_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        var ssid = _networkService.GetActiveWifiName(_settingsStore.Current.LastWifiName);
+        var ssid = await _networkService.GetActiveWifiNameAsync(_settingsStore.Current.LastWifiName);
         _settingsStore.Current.LastWifiName = ssid;
         _settingsStore.Save();
         TransitionTo(NotchViewState.Collapsed);
@@ -1348,6 +1368,7 @@ public partial class MainWindow
             await _voiceService.StopListeningAsync();
         }
         _voiceService.StopSpeaking();
+        _wakeWordService.PauseForLiveSession();
 
         string ctx = BuildGeminiLiveContextSummary();
 
@@ -1363,6 +1384,7 @@ public partial class MainWindow
         if (!started)
         {
             _geminiLiveCaption = string.Empty;
+            _wakeWordService.ResumeAfterLiveSession();
             UpdateMediaUi(_mediaController.Latest);
             ShowSpeechBubble(msg, JangoMood.Sad, speak: false);
         }
@@ -1404,6 +1426,7 @@ public partial class MainWindow
             else if (status == "disconnected")
             {
                 _geminiLiveCaption = string.Empty;
+                _wakeWordService.ResumeAfterLiveSession();
             }
             UpdateMediaUi(_mediaController.Latest);
         });
@@ -1769,8 +1792,8 @@ public partial class MainWindow
         CheckUpdateBtn.Content = "Checking...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         var summary = ok
-            ? $"Latest: {tag} · Current: v3.6.0"
-            : "v3.6.0 · Up to date";
+            ? $"Latest: {tag} · Current: v3.6.1"
+            : "v3.6.1 · Up to date";
         CheckUpdateBtn.Content = summary;
         PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "UPDATER");
     }

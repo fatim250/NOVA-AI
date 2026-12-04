@@ -62,11 +62,12 @@ public sealed class PhoneLinkService : IDisposable
     public event Action<int, bool, string?>? BatteryUpdated; // (pct, charging, headsUpMessageOrNull)
     public event Action<PhoneNotificationPayload>? NotificationReceived;
     public event Action<string, string>? FileReceivedFromPhone; // (fileName, savedPath)
+    public event Action? LanInfoUpdated;
 
     public PhoneLinkService()
     {
         RegeneratePairingCode();
-        LocalLanAddress = DetectPrivateLanIpv4();
+        LocalLanAddress = "127.0.0.1";
     }
 
     public void LoadSavedPairing(string deviceName, string decryptedKey)
@@ -100,10 +101,21 @@ public sealed class PhoneLinkService : IDisposable
     {
         if (_cts is not null) return;
         _cts = new CancellationTokenSource();
-        LocalLanAddress = DetectPrivateLanIpv4();
+        var token = _cts.Token;
 
-        _ = Task.Run(() => RunUdpDiscoveryLoopAsync(_cts.Token));
-        _ = Task.Run(() => RunHttpServerLoopAsync(_cts.Token));
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                LocalLanAddress = DetectPrivateLanIpv4();
+                LanInfoUpdated?.Invoke();
+            }
+            catch { }
+
+            if (token.IsCancellationRequested) return;
+            _ = Task.Run(() => RunUdpDiscoveryLoopAsync(token), token);
+            _ = Task.Run(() => RunHttpServerLoopAsync(token), token);
+        }, token);
     }
 
     public (bool Queued, string Message) FindMyPhone(int durationSeconds = 30)
@@ -492,12 +504,22 @@ public sealed class PhoneLinkService : IDisposable
 
     public void Dispose()
     {
-        try { _cts?.Cancel(); } catch { }
-        try { _udpListener?.Close(); } catch { }
-        try { _udpListener?.Dispose(); } catch { }
-        try { _httpListener?.Stop(); } catch { }
-        try { _httpListener?.Close(); } catch { }
-        try { _cts?.Dispose(); } catch { }
+        var cts = _cts;
+        var udp = _udpListener;
+        var http = _httpListener;
         _cts = null;
+        _udpListener = null;
+        _httpListener = null;
+        IsServerListening = false;
+
+        try { cts?.Cancel(); } catch { }
+        _ = Task.Run(() =>
+        {
+            try { udp?.Close(); } catch { }
+            try { udp?.Dispose(); } catch { }
+            try { http?.Stop(); } catch { }
+            try { http?.Close(); } catch { }
+            try { cts?.Dispose(); } catch { }
+        });
     }
 }
