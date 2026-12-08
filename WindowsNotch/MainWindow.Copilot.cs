@@ -212,8 +212,8 @@ public partial class MainWindow
         });
 
         // Gather matching local chat messages if available
-        var seedMsgs = _chatService.Threads
-            .Where(t => t.ContactName.Contains(workflow.ContactName, StringComparison.OrdinalIgnoreCase))
+        var seedMsgs = _chatThreads
+            .Where(t => t.Contact.Contains(workflow.ContactName, StringComparison.OrdinalIgnoreCase))
             .SelectMany(t => t.Messages)
             .Select(m => $"{m.Sender}: {m.Text}")
             .ToList();
@@ -305,17 +305,12 @@ public partial class MainWindow
             {
                 // Copy approved reply cleanly & paste into active chat window (or record in Chats tab)
                 try { Clipboard.SetText(approvedText); } catch { }
-                var matchingThread = _chatService.Threads.FirstOrDefault(t =>
-                    t.ContactName.Contains(_activeChatCopilot.ContactName, StringComparison.OrdinalIgnoreCase));
+                var matchingThread = _chatThreads.FirstOrDefault(t =>
+                    t.Contact.Contains(_activeChatCopilot.ContactName, StringComparison.OrdinalIgnoreCase));
                 if (matchingThread is not null)
                 {
-                    matchingThread.Messages.Add(new ChatMessageRecord
-                    {
-                        Sender = "You",
-                        Text = approvedText,
-                        Timestamp = DateTime.Now.ToString("HH:mm"),
-                        Outgoing = true,
-                    });
+                    matchingThread.Messages.Add(("You", approvedText, DateTime.Now.ToString("HH:mm"), true));
+                    if (_activeTab == "Chats") RenderChats();
                 }
             });
 

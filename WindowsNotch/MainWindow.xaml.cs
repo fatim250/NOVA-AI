@@ -1168,7 +1168,7 @@ public partial class MainWindow : Window
             {
                 _ = System.Threading.Tasks.Task.Run(() =>
                 {
-                    var (procName, winTitle) = Win32Native.GetForegroundAppSummary(_hwnd);
+                    var (procName, winTitle, _) = Win32Native.GetForegroundAppSummary(_hwnd);
                     Dispatcher.BeginInvoke(() => UpdateContextActionBar(procName, winTitle));
                 });
             }

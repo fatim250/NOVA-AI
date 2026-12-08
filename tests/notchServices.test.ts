@@ -979,6 +979,12 @@ test("WindowsNotch v3.8.0 native WPF & server parity: Ctrl+Shift+G, ArgumentList
   assert.ok(serverTs.includes('app.post("/api/writing/fix"'));
   assert.ok(serverTs.includes('app.post("/api/chat-copilot/analyze"'));
   assert.ok(serverTs.includes('"WindowsNotch/MainWindow.Copilot.cs"'));
+
+  // Regression guards for C# WPF compilation (CS1061 / CS0246 / CS8132)
+  const copilotCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.Copilot.cs"), "utf8");
+  assert.equal(copilotCs.includes("_chatService.Threads"), false, "Use _chatThreads, not _chatService.Threads");
+  assert.equal(copilotCs.includes("ChatMessageRecord"), false, "Use ChatThreadVm tuple Messages, not ChatMessageRecord");
+  assert.ok(mainCs.includes("var (procName, winTitle, _) = Win32Native.GetForegroundAppSummary(_hwnd);"), "GetForegroundAppSummary returns a 3-tuple");
 });
 
 
