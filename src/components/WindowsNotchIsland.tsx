@@ -9,16 +9,22 @@ import {
   Check,
   CheckSquare,
   ChevronUp,
+  Copy,
+  Edit3,
   FolderKanban,
+  Globe,
   Loader2,
   MessageSquare,
   Mic,
   MicOff,
   Music2,
+  RefreshCw,
   Search,
   Send,
   SlidersHorizontal,
+  Sparkles,
   Sun,
+  Undo2,
   Usb,
   Volume2,
   VolumeX,
@@ -44,7 +50,15 @@ import {
   isDecemberMonth,
   type LocalWeatherSnapshot,
 } from "../utils/weatherAndChristmas";
+import {
+  detectInlineTypos,
+  getContextActionsForApp,
+  type AuditLogEntry,
+  type ContextQuickAction,
+  type WritingTone,
+} from "../utils/writingAndCopilot";
 import type {
+  BrowserCopilotCardState,
   ChatConversation,
   DesktopWindowApp,
   DropletAlertItem,
@@ -59,6 +73,7 @@ import type {
   TrackedActivityJob,
   UserMemoryProfile,
   WindowsNotchSettings,
+  WritingCorrectionCardState,
 } from "../types/windowsNotch";
 
 interface WindowsNotchIslandProps {
@@ -170,6 +185,26 @@ interface WindowsNotchIslandProps {
   aiBusy: boolean;
   onToggleVoiceLive: () => void;
   onSubmitAssistantPrompt: (prompt: string) => void;
+
+  // v3.8.0: Writing Copilot, Browser & Chat Copilot, Context Bar & Smart Undo
+  writingFixCard: WritingCorrectionCardState | null;
+  onChangeWritingTone: (tone: WritingTone) => void;
+  onAcceptWritingFix: () => void;
+  onCopyWritingFix: () => void;
+  onDismissWritingFix: () => void;
+
+  browserCopilotCard: BrowserCopilotCardState | null;
+  onSelectCopilotSuggestion: (text: string, style: string) => void;
+  onEditCopilotDraft: (text: string) => void;
+  onToggleCopilotEditing: () => void;
+  onRegenerateCopilot: () => void;
+  onApproveSendCopilot: () => void;
+  onCancelCopilot: () => void;
+
+  auditLog: AuditLogEntry[];
+  latestUndoable: AuditLogEntry | null;
+  onUndoLastAction: () => void;
+  onRunContextAction: (action: ContextQuickAction) => void;
 }
 
 const TABS: Array<{ id: NotchTabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -244,6 +279,12 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
   const isPeek = notchState === "peek";
 
   const activeWorkingJob = activityJobs.find((j) => j.status === "working") ?? null;
+  const focusedApp = props.apps.find((a) => a.isFocused) ?? props.apps[0] ?? null;
+  const contextActions = getContextActionsForApp(
+    focusedApp?.name ?? "Desktop",
+    focusedApp?.windowTitle ?? ""
+  );
+  const inlineTypoResult = detectInlineTypos(commandInput);
   const unreadChats = conversations.reduce((sum, c) => sum + c.unreadCount, 0);
   const unreadAlerts = alerts.filter((a) => a.unread).length;
   const openTodos = todos.filter((t) => !t.completed).length;
@@ -635,6 +676,8 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                         clapLevel={props.clapLevel}
                         clapListening={props.clapListening}
                         updateStatus={props.updateStatus}
+                        auditLog={props.auditLog}
+                        onUndoLastAction={props.onUndoLastAction}
                         onUpdateSettings={props.onUpdateSettings}
                         onLockPc={props.onLockPc}
                         onSleepPc={props.onSleepPc}
@@ -706,65 +749,137 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                     )}
                   </div>
 
-                  {/* Voice & Jango Command Footer Bar */}
-                  <div className="pt-2.5 border-t border-white/8 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={props.onToggleVoiceLive}
-                      disabled={!settings.voiceAssistantEnabled}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                        voiceStatus !== "disconnected"
-                          ? "bg-sky-500/24 border border-sky-400/45 text-sky-100"
-                          : "bg-white/[0.06] hover:bg-white/12 border border-white/10 text-slate-200 disabled:opacity-45"
-                      }`}
-                    >
-                      {voiceStatus === "connecting" ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : voiceStatus !== "disconnected" ? (
-                        <Mic className="w-3.5 h-3.5 text-sky-300" />
-                      ) : (
-                        <MicOff className="w-3.5 h-3.5 text-slate-400" />
-                      )}
-                      {voiceStatus === "disconnected"
-                        ? "Voice Live"
-                        : voiceStatus === "speaking"
-                        ? "Jango Speaking"
-                        : voiceStatus === "connecting"
-                        ? "Connecting..."
-                        : "Listening"}
-                    </button>
+                  {/* Universal Context-Aware Action Bar + Smart Undo */}
+                  <div className="pt-2 border-t border-white/8 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="text-[10px] font-medium text-slate-400 truncate max-w-[140px]">
+                        {focusedApp?.name || "Desktop"}
+                      </span>
+                      {contextActions.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={() => props.onRunContextAction(act)}
+                          className="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/12 border border-white/10 text-[10.5px] text-slate-200 flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Sparkles className="w-2.5 h-2.5 text-sky-300" />
+                          {act.label}
+                          {act.shortcut && (
+                            <span className="text-[9.5px] font-mono text-slate-400 ml-0.5">
+                              {act.shortcut}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
 
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const clean = commandInput.trim();
-                        if (!clean || aiBusy) return;
-                        props.onSubmitAssistantPrompt(clean);
-                        setCommandInput("");
-                      }}
-                      className="flex-1 flex items-center gap-1.5 min-w-[200px]"
-                    >
-                      <input
-                        type="text"
-                        value={commandInput}
-                        onChange={(e) => setCommandInput(e.target.value)}
-                        placeholder='Ask Jango — e.g. "add call mom at 5pm", "reply to Maya", "start break"...'
-                        className="flex-1 bg-black/40 border border-white/12 rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
-                      />
+                    {props.latestUndoable && (
                       <button
-                        type="submit"
-                        disabled={aiBusy || !commandInput.trim()}
-                        aria-label="Send command to Jango"
-                        className="px-3 py-1.5 rounded-xl bg-sky-500/22 hover:bg-sky-500/32 border border-sky-400/35 text-xs text-sky-100 flex items-center gap-1 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+                        type="button"
+                        onClick={props.onUndoLastAction}
+                        title={`Undo: ${props.latestUndoable.summary}`}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/35 text-[10.5px] font-medium text-amber-100 flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
                       >
-                        {aiBusy ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Send className="w-3.5 h-3.5" />
-                        )}
-                        Ask
+                        <Undo2 className="w-3 h-3" />
+                        Undo
                       </button>
-                    </form>
+                    )}
+                  </div>
+
+                  {/* Voice & Jango Command Footer Bar with Live Inline Typo Auto-Fix */}
+                  <div className="pt-2 border-t border-white/8 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={props.onToggleVoiceLive}
+                        disabled={!settings.voiceAssistantEnabled}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                          voiceStatus !== "disconnected"
+                            ? "bg-sky-500/24 border border-sky-400/45 text-sky-100"
+                            : "bg-white/[0.06] hover:bg-white/12 border border-white/10 text-slate-200 disabled:opacity-45"
+                        }`}
+                      >
+                        {voiceStatus === "connecting" ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : voiceStatus !== "disconnected" ? (
+                          <Mic className="w-3.5 h-3.5 text-sky-300" />
+                        ) : (
+                          <MicOff className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                        {voiceStatus === "disconnected"
+                          ? "Voice Live"
+                          : voiceStatus === "speaking"
+                          ? "Jango Speaking"
+                          : voiceStatus === "connecting"
+                          ? "Connecting..."
+                          : "Listening"}
+                      </button>
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const clean = commandInput.trim();
+                          if (!clean || aiBusy) return;
+                          props.onSubmitAssistantPrompt(clean);
+                          setCommandInput("");
+                        }}
+                        className="flex-1 flex items-center gap-1.5 min-w-[200px]"
+                      >
+                        <input
+                          type="text"
+                          value={commandInput}
+                          onChange={(e) => setCommandInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Tab" && inlineTypoResult.hasTypos) {
+                              e.preventDefault();
+                              setCommandInput(inlineTypoResult.fixedText);
+                            }
+                          }}
+                          placeholder='Ask Jango — e.g. "open chrome profile 1, check Instagram with Sara", "fix my text"...'
+                          className={`flex-1 bg-black/40 border rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none ${
+                            inlineTypoResult.hasTypos
+                              ? "border-amber-400/60 focus:border-amber-300"
+                              : "border-white/12 focus:border-sky-400/60"
+                          }`}
+                        />
+                        {inlineTypoResult.hasTypos && (
+                          <button
+                            type="button"
+                            onClick={() => setCommandInput(inlineTypoResult.fixedText)}
+                            title={`Fix ${inlineTypoResult.matches.length} typo(s) (or press Tab)`}
+                            className="px-2.5 py-1.5 rounded-xl bg-amber-500/22 hover:bg-amber-500/32 border border-amber-400/40 text-[11px] font-medium text-amber-100 whitespace-nowrap shrink-0"
+                          >
+                            Fix (Tab)
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={aiBusy || !commandInput.trim()}
+                          aria-label="Send command to Jango"
+                          className="px-3 py-1.5 rounded-xl bg-sky-500/22 hover:bg-sky-500/32 border border-sky-400/35 text-xs text-sky-100 flex items-center gap-1 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          {aiBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          Ask
+                        </button>
+                      </form>
+                    </div>
+
+                    {inlineTypoResult.hasTypos && (
+                      <div className="flex items-center justify-between gap-2 px-1 text-[10.5px] text-amber-200/90">
+                        <span className="truncate">
+                          Typo check:{" "}
+                          {inlineTypoResult.matches
+                            .slice(0, 3)
+                            .map((m) => `${m.original} → ${m.suggestion}`)
+                            .join(" · ")}
+                        </span>
+                        <span className="text-slate-400 shrink-0">Press Tab to auto-fix</span>
+                      </div>
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -773,9 +888,251 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
         )}
       </motion.div>
 
+      {/* Notch Writing & Typo Correction Card (Ctrl+Shift+G or "Fix my text") */}
+      <AnimatePresence>
+        {props.writingFixCard && (
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.95 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className="pointer-events-auto mt-2.5 w-[min(94vw,470px)] rounded-2xl bg-[#0C111A]/95 backdrop-blur-2xl border border-sky-400/35 px-4 py-3.5 shadow-2xl space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-200">
+                <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+                <span>Writing Copilot · Ctrl+Shift+G</span>
+              </div>
+              <div className="flex items-center gap-1">
+                {(["Natural", "Professional", "Witty/Casual"] as WritingTone[]).map((tone) => {
+                  const active = props.writingFixCard?.tone === tone;
+                  return (
+                    <button
+                      key={tone}
+                      type="button"
+                      onClick={() => props.onChangeWritingTone(tone)}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] border transition-colors ${
+                        active
+                          ? "bg-sky-500/24 border-sky-400/50 text-white font-medium"
+                          : "bg-white/[0.04] border-white/10 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {tone}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {props.writingFixCard.loading ? (
+              <div className="flex items-center gap-2 py-3 text-xs text-slate-300">
+                <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
+                <span>Polishing spelling, grammar &amp; clarity ({props.writingFixCard.tone})...</span>
+              </div>
+            ) : props.writingFixCard.error ? (
+              <div className="text-xs text-rose-200 bg-rose-500/12 border border-rose-400/30 rounded-xl px-3 py-2">
+                {props.writingFixCard.error}
+              </div>
+            ) : (
+              <>
+                <div className="rounded-xl bg-black/45 border border-white/10 px-3 py-2.5 space-y-1.5">
+                  <div className="text-[10px] text-slate-400 line-through truncate">
+                    {props.writingFixCard.originalText}
+                  </div>
+                  <p className="text-xs text-white leading-relaxed font-medium">
+                    {props.writingFixCard.correctedText}
+                  </p>
+                </div>
+                <p className="text-[10.5px] text-slate-300">
+                  {props.writingFixCard.changesSummary}
+                </p>
+              </>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={props.onDismissWritingFix}
+                className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 text-[11px] text-slate-300"
+              >
+                Dismiss
+              </button>
+              <button
+                type="button"
+                disabled={props.writingFixCard.loading || Boolean(props.writingFixCard.error)}
+                onClick={props.onCopyWritingFix}
+                className="px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/14 border border-white/10 text-[11px] text-slate-100 flex items-center gap-1 disabled:opacity-45"
+              >
+                <Copy className="w-3 h-3" />
+                Copy
+              </button>
+              <button
+                type="button"
+                disabled={props.writingFixCard.loading || Boolean(props.writingFixCard.error)}
+                onClick={props.onAcceptWritingFix}
+                className="px-3 py-1 rounded-lg bg-emerald-500/24 hover:bg-emerald-500/34 border border-emerald-400/40 text-[11px] font-medium text-emerald-100 flex items-center gap-1 disabled:opacity-45"
+              >
+                <Check className="w-3 h-3" />
+                Accept &amp; Replace
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Profile-Aware Browser & Chat Copilot Card (Mandatory Human Approval Gate) */}
+      <AnimatePresence>
+        {props.browserCopilotCard && (
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.95 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            className="pointer-events-auto mt-2.5 w-[min(94vw,490px)] rounded-2xl bg-[#0D1119]/96 backdrop-blur-2xl border border-emerald-400/35 px-4 py-3.5 shadow-2xl space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Globe className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-white truncate">
+                    {props.browserCopilotCard.platform} · {props.browserCopilotCard.contactName}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {props.browserCopilotCard.browser === "edge" ? "Edge" : "Chrome"} ({props.browserCopilotCard.profileName}) · Draft requires approval
+                  </div>
+                </div>
+              </div>
+              {props.browserCopilotCard.vibeTag && !props.browserCopilotCard.loading && (
+                <span className="px-2 py-0.5 rounded-lg bg-emerald-500/18 border border-emerald-400/30 text-[10px] text-emerald-200 whitespace-nowrap shrink-0">
+                  {props.browserCopilotCard.vibeTag}
+                </span>
+              )}
+            </div>
+
+            {props.browserCopilotCard.loading ? (
+              <div className="flex items-center gap-2 py-3 text-xs text-slate-300">
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-300" />
+                <span>
+                  Reading visible {props.browserCopilotCard.platform} thread with{" "}
+                  {props.browserCopilotCard.contactName} &amp; analyzing tone...
+                </span>
+              </div>
+            ) : props.browserCopilotCard.error ? (
+              <div className="text-xs text-rose-200 bg-rose-500/12 border border-rose-400/30 rounded-xl px-3 py-2">
+                {props.browserCopilotCard.error}
+              </div>
+            ) : (
+              <>
+                <div className="rounded-xl bg-white/[0.04] border border-white/10 px-3 py-2 space-y-1">
+                  <p className="text-[11px] text-slate-200 leading-relaxed">
+                    {props.browserCopilotCard.moodSummary}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    Style: {props.browserCopilotCard.responseStyle}
+                    {props.browserCopilotCard.recentTopics.length > 0
+                      ? ` · Topics: ${props.browserCopilotCard.recentTopics.join(", ")}`
+                      : ""}
+                  </p>
+                </div>
+
+                {/* 3 Tailored Reply Suggestions */}
+                {props.browserCopilotCard.suggestions.length > 0 && (
+                  <div className="space-y-1">
+                    {props.browserCopilotCard.suggestions.map((s) => {
+                      const selected = props.browserCopilotCard?.draftText === s.text;
+                      return (
+                        <button
+                          key={s.style}
+                          type="button"
+                          onClick={() => props.onSelectCopilotSuggestion(s.text, s.style)}
+                          className={`w-full text-left px-3 py-1.5 rounded-xl border text-[11px] transition-colors ${
+                            selected
+                              ? "bg-sky-500/18 border-sky-400/45 text-white"
+                              : "bg-black/35 border-white/8 text-slate-300 hover:bg-white/[0.06]"
+                          }`}
+                        >
+                          <span className="text-[10px] font-semibold text-sky-300 mr-1.5">
+                            {s.style}:
+                          </span>
+                          <span>{s.text}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Draft Preview / Inline Editor */}
+                <div className="rounded-xl bg-black/45 border border-white/12 p-2.5">
+                  <div className="text-[10px] text-amber-200/90 mb-1">
+                    Draft reply (not sent until you click Send or say “Yes, send it”)
+                  </div>
+                  {props.browserCopilotCard.isEditing ? (
+                    <textarea
+                      rows={2}
+                      value={props.browserCopilotCard.draftText}
+                      onChange={(e) => props.onEditCopilotDraft(e.target.value)}
+                      className="w-full bg-black/50 border border-sky-400/40 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none resize-none"
+                    />
+                  ) : (
+                    <p className="text-xs text-white leading-relaxed">
+                      “{props.browserCopilotCard.draftText}”
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={props.browserCopilotCard.loading}
+                  onClick={props.onRegenerateCopilot}
+                  className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 text-[11px] text-slate-200 flex items-center gap-1 disabled:opacity-45"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Regenerate
+                </button>
+                <button
+                  type="button"
+                  disabled={props.browserCopilotCard.loading}
+                  onClick={props.onToggleCopilotEditing}
+                  className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 text-[11px] text-slate-200 flex items-center gap-1 disabled:opacity-45"
+                >
+                  <Edit3 className="w-3 h-3" />
+                  {props.browserCopilotCard.isEditing ? "Done Edit" : "Edit"}
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={props.onCancelCopilot}
+                  className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 text-[11px] text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    props.browserCopilotCard.loading ||
+                    Boolean(props.browserCopilotCard.error) ||
+                    !props.browserCopilotCard.draftText.trim()
+                  }
+                  onClick={props.onApproveSendCopilot}
+                  className="px-3 py-1 rounded-lg bg-emerald-500/26 hover:bg-emerald-500/36 border border-emerald-400/45 text-[11px] font-semibold text-emerald-100 flex items-center gap-1 disabled:opacity-45"
+                >
+                  <Send className="w-3 h-3" />
+                  Send
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Confirm-Before-Send Messaging Safety Card */}
       <AnimatePresence>
-        {pendingChatConfirm && (
+        {pendingChatConfirm && !props.browserCopilotCard && (
           <motion.div
             initial={{ opacity: 0, y: -12, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -813,7 +1170,7 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
 
       {/* Jango Speech Bubble */}
       <AnimatePresence>
-        {speechBubble && !pendingChatConfirm && (
+        {speechBubble && !pendingChatConfirm && !props.writingFixCard && !props.browserCopilotCard && (
           <motion.div
             initial={{ opacity: 0, y: -10, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}

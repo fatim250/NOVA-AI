@@ -42,6 +42,7 @@ import {
   type LocalWeatherSnapshot,
   type WeatherPreviewMode,
 } from "../utils/weatherAndChristmas";
+import type { AuditLogEntry, WritingTone } from "../utils/writingAndCopilot";
 import type {
   DesktopWindowApp,
   MediaTrackItem,
@@ -564,6 +565,8 @@ interface ControlTabProps {
   clapLevel: number;
   clapListening: boolean;
   updateStatus: string;
+  auditLog: AuditLogEntry[];
+  onUndoLastAction: () => void;
   onUpdateSettings: (patch: Partial<WindowsNotchSettings>) => void;
   onLockPc: () => void;
   onSleepPc: () => void;
@@ -613,6 +616,8 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
   clapLevel,
   clapListening,
   updateStatus,
+  auditLog,
+  onUndoLastAction,
   onUpdateSettings,
   onLockPc,
   onSleepPc,
@@ -931,6 +936,69 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
         )}
       </div>
 
+      {/* Copilot Preferences (Local Writing Tone, Chrome Profile & Smart Undo Audit) */}
+      <div className="rounded-xl bg-white/[0.035] border border-white/10 p-2.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10.5px] font-semibold text-white">Writing Tone:</span>
+            {(["Natural", "Professional", "Witty/Casual"] as WritingTone[]).map((tone) => {
+              const active = (settings.preferredWritingTone || "Natural") === tone;
+              return (
+                <button
+                  key={tone}
+                  type="button"
+                  onClick={() => onUpdateSettings({ preferredWritingTone: tone })}
+                  className={`px-2 py-0.5 rounded-lg border text-[10px] transition-colors ${
+                    active
+                      ? "bg-sky-500/25 border-sky-400/50 text-white font-medium"
+                      : "bg-white/[0.04] border-white/10 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {tone}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10.5px] text-slate-400">Chrome Profile:</span>
+            {(["Default", "Profile 1", "Profile 2"] as const).map((prof) => {
+              const active = (settings.defaultChromeProfile || "Profile 1") === prof;
+              return (
+                <button
+                  key={prof}
+                  type="button"
+                  onClick={() => onUpdateSettings({ defaultChromeProfile: prof })}
+                  className={`px-2 py-0.5 rounded-lg border text-[10px] transition-colors ${
+                    active
+                      ? "bg-emerald-500/22 border-emerald-400/45 text-emerald-100 font-medium"
+                      : "bg-white/[0.04] border-white/10 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {prof}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {auditLog.length > 0 && (
+          <div className="pt-1.5 border-t border-white/8 flex items-center justify-between gap-2 text-[10px]">
+            <span className="text-slate-400 truncate">
+              Last audit: <span className="text-slate-200">{auditLog[0].summary}</span>
+            </span>
+            {auditLog.some((e) => e.undoable && !e.undone) && (
+              <button
+                type="button"
+                onClick={onUndoLastAction}
+                className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-100 shrink-0"
+              >
+                Undo Last
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Private Local Wi-Fi Phone Link Drawer (Notch Island for Android) */}
       {phoneSetupOpen && (
         <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/25 p-2.5 space-y-2">
@@ -1163,7 +1231,7 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
           onClick={onCheckUpdates}
           className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/12 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap shrink-0"
         >
-          {updateStatus || "v3.6.0 · Check Updates"}
+          {updateStatus || "v3.8.0 · Check Updates"}
         </button>
       </div>
 

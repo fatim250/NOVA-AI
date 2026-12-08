@@ -53,6 +53,9 @@ public partial class MainWindow : Window
     private readonly ScreenWatcherService _screenWatcher = new();
     private readonly OfflineWakeWordService _wakeWordService = new();
     private readonly WeatherService _weatherService = new();
+    private readonly WritingAssistantService _writingService = new();
+    private readonly BrowserChatCopilot _browserCopilot = new();
+    private AuditAndUndoService _auditService = null!;
     private ContactsAndMessagingService _contactsService = null!;
     private ProfileAndMemoryService _profileMemoryService = null!;
     private DateTimeOffset _lastProactiveCheckUtc = DateTimeOffset.UtcNow.AddMinutes(-20);
@@ -123,6 +126,7 @@ public partial class MainWindow : Window
         _hwnd = new WindowInteropHelper(this).Handle;
         Win32Native.RegisterPrivacyHotkey(_hwnd);
         Win32Native.RegisterTalkHotkey(_hwnd);
+        Win32Native.RegisterWritingFixHotkey(_hwnd);
 
         var source = HwndSource.FromHwnd(_hwnd);
         source?.AddHook(WndProc);
@@ -130,6 +134,7 @@ public partial class MainWindow : Window
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
+        _auditService = new AuditAndUndoService(_settingsStore.DataDirectory);
         _contactsService = new ContactsAndMessagingService(_settingsStore.DataDirectory);
         _profileMemoryService = new ProfileAndMemoryService(_settingsStore.DataDirectory);
 
@@ -388,6 +393,16 @@ public partial class MainWindow : Window
         {
             int count = Math.Max(1, Math.Min(4, _notificationService.TotalCount));
             baseH += 92 + (count * 84);
+        }
+        if (WritingFixCardBorder.Visibility == Visibility.Visible)
+        {
+            baseH += 210;
+            baseW = Math.Max(baseW, 470);
+        }
+        if (ChatCopilotCardBorder.Visibility == Visibility.Visible)
+        {
+            baseH += 310;
+            baseW = Math.Max(baseW, 490);
         }
 
         Width = baseW;
@@ -1148,6 +1163,16 @@ public partial class MainWindow : Window
                 }
             }
 
+            // Refresh Universal Context-Aware Action Bar off-thread every 3 seconds while expanded
+            if (_tickCount % 3 == 0 && _state == NotchViewState.Expanded)
+            {
+                _ = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var (procName, winTitle) = Win32Native.GetForegroundAppSummary(_hwnd);
+                    Dispatcher.BeginInvoke(() => UpdateContextActionBar(procName, winTitle));
+                });
+            }
+
             // Refresh open Windows apps & coding activity off-thread every 4 seconds ONLY while viewing Apps or Activity tab
             if (_tickCount % 4 == 0 && _state == NotchViewState.Expanded &&
                 (_activeTab == "Apps" || _activeTab == "Activity"))
@@ -1278,6 +1303,14 @@ public partial class MainWindow : Window
                     handled = true;
                 }
             }
+            else if (id == Win32Native.WritingFixHotkeyId)
+            {
+                if (!_isSystemLocked)
+                {
+                    _ = TriggerWritingFixAsync();
+                    handled = true;
+                }
+            }
         }
         return IntPtr.Zero;
     }
@@ -1288,6 +1321,7 @@ public partial class MainWindow : Window
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         Win32Native.UnregisterPrivacyHotkey(_hwnd);
         Win32Native.UnregisterTalkHotkey(_hwnd);
+        Win32Native.UnregisterWritingFixHotkey(_hwnd);
         _systemTick.Stop();
         _bubbleHideTimer.Stop();
         _dropletHideTimer.Stop();

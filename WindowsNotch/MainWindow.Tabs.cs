@@ -1834,8 +1834,8 @@ public partial class MainWindow
         CheckUpdateBtn.Content = "Checking...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         var summary = ok
-            ? $"Latest: {tag} · Current: v3.7.0"
-            : "v3.7.0 · Up to date";
+            ? $"Latest: {tag} · Current: v3.8.0"
+            : "v3.8.0 · Up to date";
         CheckUpdateBtn.Content = summary;
         PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "UPDATER");
     }
@@ -2409,6 +2409,11 @@ public partial class MainWindow
 
     private void CommandInputBox_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Tab && ApplyInlinePromptTypoFix())
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
@@ -2422,6 +2427,44 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(text)) return;
         CommandInputBox.Clear();
         var lower = text.ToLowerInvariant();
+
+        // v3.8.0: Route Writing Fix, Profile-Aware Browser & Chat Copilot, Send Confirmation, and Undo
+        var workflow = _browserCopilot.ParseWorkflowCommand(text, _settingsStore.Current.DefaultChromeProfile);
+        if (workflow.Kind == CopilotWorkflowKind.ConfirmSend && ChatCopilotCardBorder.Visibility == Visibility.Visible)
+        {
+            ApproveAndSendCopilotDraft();
+            return;
+        }
+        if (workflow.Kind == CopilotWorkflowKind.CancelSend && ChatCopilotCardBorder.Visibility == Visibility.Visible)
+        {
+            _browserCopilot.SendGate.Cancel();
+            ChatCopilotCardBorder.Visibility = Visibility.Collapsed;
+            _activeChatCopilot = null;
+            SyncWindowBounds();
+            ShowSpeechBubble("Cancelled drafted reply. Nothing was sent.", JangoMood.Neutral, speak: false);
+            return;
+        }
+        if (workflow.Kind == CopilotWorkflowKind.UndoLast)
+        {
+            var (ok, msg, rec) = _auditService.TryUndoLatest();
+            if (ok && rec is not null && rec.UndoKind == "text_replace" && !string.IsNullOrEmpty(rec.PreviousValue))
+            {
+                await _writingService.PasteAcceptedTextAsync(rec.PreviousValue, _lastCapturedSourceHwnd);
+            }
+            RefreshQuickUndoUi();
+            ShowSpeechBubble(msg, ok ? JangoMood.Happy : JangoMood.Neutral, speak: false);
+            return;
+        }
+        if (workflow.Kind == CopilotWorkflowKind.WritingFix)
+        {
+            await TriggerWritingFixAsync(workflow.ExplicitText, workflow.Tone);
+            return;
+        }
+        if (workflow.Kind == CopilotWorkflowKind.BrowserChatCopilot)
+        {
+            await RunBrowserChatCopilotAsync(workflow);
+            return;
+        }
 
         if (lower.Contains("stop listening"))
         {

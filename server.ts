@@ -765,7 +765,7 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
-      "RELEASE_NOTES_v3.7.0.md",
+      "RELEASE_NOTES_v3.8.0.md",
       "WindowsNotch/WindowsNotch.csproj",
       "WindowsNotch/app.manifest",
       "WindowsNotch/App.xaml",
@@ -775,6 +775,7 @@ async function startServer() {
       "WindowsNotch/MainWindow.JangoGpu.cs",
       "WindowsNotch/MainWindow.Tabs.cs",
       "WindowsNotch/MainWindow.VoiceAndActions.cs",
+      "WindowsNotch/MainWindow.Copilot.cs",
       "WindowsNotch/CompanionWindow.xaml",
       "WindowsNotch/CompanionWindow.xaml.cs",
       "WindowsNotch/Services/SettingsStore.cs",
@@ -790,6 +791,9 @@ async function startServer() {
       "WindowsNotch/Services/ProfileAndMemoryService.cs",
       "WindowsNotch/Services/WeatherService.cs",
       "WindowsNotch/Services/AmbientSceneRenderer.cs",
+      "WindowsNotch/Services/WritingAssistantService.cs",
+      "WindowsNotch/Services/BrowserChatCopilot.cs",
+      "WindowsNotch/Services/AuditAndUndoService.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
     for (const relPath of allowlistedFiles) {
@@ -801,24 +805,261 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "3.7.0", files });
+    res.json({ version: "3.8.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "3.7.0",
-      latestVersion: "3.7.0",
+      currentVersion: "3.8.0",
+      latestVersion: "3.8.0",
       upToDate: true,
-      releaseName: "Release 3.7.0 — Live Weather & December Christmas Privacy/Standby/Break Scenes",
+      releaseName: "Release 3.8.0 — Writing Copilot, Profile-Aware Browser Chat Copilot & Smart Undo",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Live local weather drawn big on Privacy, Standby Clock, and Break screens (sun arc, sunrise/sunset glow, real-phase moon & stars, clouds, rain splashes, layered snow, wind, fog, lightning)",
-        "December Christmas scene with twinkling top string lights, decorated tree, star & presents, snowbank, and Jango's Santa hat",
-        "Quick Control toggles: Control → 🎄 (Christmas) and Control → 🌦 (Weather)",
+        "Real-Time Writing & Typo Copilot (Ctrl+Shift+G or 'Fix my text') with Natural, Professional & Witty/Casual tones, live prompt-bar auto-fix, and dictation cleanup",
+        "Profile-Aware Browser & Chat Copilot: launches Chrome/Edge profiles safely (--profile-directory), analyzes conversation tone, suggests 3 reply styles, and enforces explicit confirmation before sending",
+        "Universal Context-Aware Action Bar, JSONL Action Audit & one-click Undo, plus preserved v3.7.0 Weather & December Christmas scenes",
       ],
     });
+  });
+
+  // Real-Time Writing & Typo Correction Copilot (Ctrl+Shift+G / "Fix my text")
+  app.post("/api/writing/fix", async (req, res) => {
+    const body = (req.body ?? {}) as {
+      text?: unknown;
+      tone?: unknown;
+      mode?: unknown;
+    };
+    const rawText = typeof body.text === "string" ? body.text.trim() : "";
+    if (!rawText || rawText.length > 4000) {
+      res.status(400).json({ error: "Provide between 1 and 4000 characters of text to fix." });
+      return;
+    }
+
+    const ALLOWED_TONES = new Set(["Natural", "Professional", "Witty/Casual"]);
+    const tone =
+      typeof body.tone === "string" && ALLOWED_TONES.has(body.tone) ? body.tone : "Natural";
+    const mode = body.mode === "dictation" ? "dictation" : "selection";
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: "Gemini API key is not configured on the server.",
+        retryable: false,
+      });
+      return;
+    }
+
+    try {
+      const { response, modelUsed } = await callGenerateWithResilience(ai, (model) => ({
+        model,
+        contents: `Mode: ${mode}\nRequested tone: ${tone}\n\nOriginal text:\n${rawText}`,
+        config: {
+          systemInstruction: `You are Windows Notch Writing Copilot.
+Fix spelling typos, grammar mistakes, punctuation, capitalization, and awkward phrasing while preserving the user's original intent and meaning.
+Adapt subtly to the requested tone:
+- "Natural": clean, clear, human, minimal rewrite.
+- "Professional": polished, concise, workplace-ready.
+- "Witty/Casual": warm, relaxed, clever, conversational.
+Return valid JSON matching the schema with correctedText, a 1-sentence changesSummary, and up to 6 key word/phrase corrections.`,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              correctedText: { type: Type.STRING },
+              changesSummary: { type: Type.STRING },
+              corrections: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    original: { type: Type.STRING },
+                    fixed: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                  },
+                  required: ["original", "fixed", "reason"],
+                },
+              },
+            },
+            required: ["correctedText", "changesSummary", "corrections"],
+          },
+          ...(model === PRIMARY_MODEL
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+        },
+      }));
+
+      const parsed = JSON.parse((response.text ?? "{}").trim() || "{}") as {
+        correctedText?: string;
+        changesSummary?: string;
+        corrections?: Array<{ original: string; fixed: string; reason: string }>;
+      };
+      if (!parsed.correctedText?.trim()) {
+        res.status(502).json({ error: "Writing Copilot returned an empty response.", retryable: true });
+        return;
+      }
+
+      res.json({
+        correctedText: parsed.correctedText.trim(),
+        changesSummary: (parsed.changesSummary || "Fixed spelling and grammar.").trim(),
+        corrections: Array.isArray(parsed.corrections) ? parsed.corrections.slice(0, 6) : [],
+        tone,
+        modelUsed,
+      });
+    } catch (err: unknown) {
+      const details = extractErrorDetails(err);
+      res.status(details.status).json({ error: details.message, retryable: details.transient });
+    }
+  });
+
+  // Profile-Aware Browser & Chat Copilot Conversation Analyzer (NEVER auto-sends)
+  app.post("/api/chat-copilot/analyze", async (req, res) => {
+    const body = (req.body ?? {}) as {
+      contactName?: unknown;
+      platform?: unknown;
+      profileName?: unknown;
+      goal?: unknown;
+      messages?: unknown;
+    };
+
+    const contactName =
+      typeof body.contactName === "string" ? body.contactName.trim().slice(0, 80) : "";
+    if (!contactName) {
+      res.status(400).json({ error: "A contactName is required for conversation analysis." });
+      return;
+    }
+
+    const ALLOWED_PLATFORMS = new Set(["Instagram", "WhatsApp", "Telegram", "Messenger"]);
+    const platform =
+      typeof body.platform === "string" && ALLOWED_PLATFORMS.has(body.platform)
+        ? body.platform
+        : "Instagram";
+    const profileName =
+      typeof body.profileName === "string" ? body.profileName.trim().slice(0, 48) : "Profile 1";
+    const goal =
+      typeof body.goal === "string" && body.goal.trim()
+        ? body.goal.trim().slice(0, 120)
+        : "reply naturally";
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages.slice(-15) : [];
+    const messages = rawMessages
+      .filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null)
+      .map((m) => ({
+        sender: String(m.sender ?? "Contact").slice(0, 60),
+        text: String(m.text ?? "").slice(0, 500),
+        timestamp: String(m.timestamp ?? "").slice(0, 30),
+      }))
+      .filter((m) => m.text.trim().length > 0);
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: "Gemini API key is not configured on the server.",
+        retryable: false,
+      });
+      return;
+    }
+
+    try {
+      const { response, modelUsed } = await callGenerateWithResilience(ai, (model) => ({
+        model,
+        contents: JSON.stringify(
+          {
+            contactName,
+            platform,
+            profileName,
+            userGoal: goal,
+            recentMessages: messages,
+          },
+          null,
+          2
+        ),
+        config: {
+          systemInstruction: `You are Windows Notch Browser & Chat Copilot.
+Analyze the visible chat thread with ${contactName} on ${platform} (opened via browser profile "${profileName}").
+User's requested goal: "${goal}".
+Summarize the other person's mood/vibe, recent topics, and response style in plain, helpful, respectful language.
+Generate exactly 3 natural, tasteful, human-sounding reply suggestions matching these exact styles:
+1. "Playful/Flirty" (charming, light, respectful — never creepy or pushy)
+2. "Warm & Genuine" (friendly, thoughtful, authentic)
+3. "Short & Witty" (crisp, breezy, 1 short sentence)
+Choose recommendedMood: "love" if the goal is playful/flirty or warm romance, otherwise "happy" or "neutral".
+CRITICAL: All replies are DRAFTS ONLY for human approval.`,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              moodSummary: { type: Type.STRING },
+              vibeTag: { type: Type.STRING },
+              recentTopics: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              responseStyle: { type: Type.STRING },
+              suggestions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    style: {
+                      type: Type.STRING,
+                      enum: ["Playful/Flirty", "Warm & Genuine", "Short & Witty"],
+                    },
+                    text: { type: Type.STRING },
+                  },
+                  required: ["style", "text"],
+                },
+              },
+              recommendedMood: {
+                type: Type.STRING,
+                enum: ["love", "happy", "neutral", "surprised"],
+              },
+            },
+            required: [
+              "moodSummary",
+              "vibeTag",
+              "recentTopics",
+              "responseStyle",
+              "suggestions",
+              "recommendedMood",
+            ],
+          },
+          ...(model === PRIMARY_MODEL
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+        },
+      }));
+
+      const parsed = JSON.parse((response.text ?? "{}").trim() || "{}") as {
+        moodSummary?: string;
+        vibeTag?: string;
+        recentTopics?: string[];
+        responseStyle?: string;
+        suggestions?: Array<{
+          style: "Playful/Flirty" | "Warm & Genuine" | "Short & Witty";
+          text: string;
+        }>;
+        recommendedMood?: "love" | "happy" | "neutral" | "surprised";
+      };
+
+      res.json({
+        contactName,
+        platform,
+        profileName,
+        moodSummary: (parsed.moodSummary || "Friendly and open tone.").trim(),
+        vibeTag: (parsed.vibeTag || "Warm & Engaged").trim(),
+        recentTopics: Array.isArray(parsed.recentTopics) ? parsed.recentTopics.slice(0, 4) : [],
+        responseStyle: (parsed.responseStyle || "Casual and concise").trim(),
+        suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 3) : [],
+        recommendedMood: parsed.recommendedMood || "happy",
+        modelUsed,
+      });
+    } catch (err: unknown) {
+      const details = extractErrorDetails(err);
+      res.status(details.status).json({ error: details.message, retryable: details.transient });
+    }
   });
 
   // Watch & Help: inspects a changed screen frame for clear, definite mistakes only

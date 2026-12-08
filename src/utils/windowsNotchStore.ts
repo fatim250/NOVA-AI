@@ -52,6 +52,13 @@ export const DEFAULT_WINDOWS_NOTCH_SETTINGS: WindowsNotchSettings = {
   weatherBackdropEnabled: true,
   christmasSceneEnabled: true,
   weatherPreviewOverride: "auto",
+  preferredWritingTone: "Natural",
+  defaultChromeProfile: "Profile 1",
+  chromeProfileAliases: {
+    personal: "Profile 1",
+    work: "Profile 2",
+    default: "Default",
+  },
 };
 
 export const INITIAL_MEDIA_TRACKS: MediaTrackItem[] = [

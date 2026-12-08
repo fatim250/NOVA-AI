@@ -37,10 +37,13 @@ public static class Win32Native
     public const int WmClose = 0x0010;
     public const int PrivacyHotkeyId = 0x5041;
     public const int TalkHotkeyId = 0x5441;
+    public const int WritingFixHotkeyId = 0x4741;
     private const uint ModControl = 0x0002;
     private const uint ModAlt = 0x0001;
+    private const uint ModShift = 0x0004;
     private const uint VkP = 0x50;
     private const uint VkT = 0x54;
+    private const uint VkG = 0x47;
     private const int SwRestore = 9;
     private const uint KeyEventFKeyUp = 0x0002;
 
@@ -97,11 +100,71 @@ public static class Win32Native
     public static void UnregisterPrivacyHotkey(IntPtr hwnd) => UnregisterHotKey(hwnd, PrivacyHotkeyId);
     public static void RegisterTalkHotkey(IntPtr hwnd) => RegisterHotKey(hwnd, TalkHotkeyId, ModControl | ModAlt, VkT);
     public static void UnregisterTalkHotkey(IntPtr hwnd) => UnregisterHotKey(hwnd, TalkHotkeyId);
+    public static void RegisterWritingFixHotkey(IntPtr hwnd) => RegisterHotKey(hwnd, WritingFixHotkeyId, ModControl | ModShift, VkG);
+    public static void UnregisterWritingFixHotkey(IntPtr hwnd) => UnregisterHotKey(hwnd, WritingFixHotkeyId);
 
     public static void SendVirtualKey(byte vk)
     {
         keybd_event(vk, 0, 0, UIntPtr.Zero);
         keybd_event(vk, 0, KeyEventFKeyUp, UIntPtr.Zero);
+    }
+
+    public static void SendCtrlC()
+    {
+        const byte vkControl = 0x11;
+        const byte vkC = 0x43;
+        keybd_event(vkControl, 0, 0, UIntPtr.Zero);
+        keybd_event(vkC, 0, 0, UIntPtr.Zero);
+        keybd_event(vkC, 0, KeyEventFKeyUp, UIntPtr.Zero);
+        keybd_event(vkControl, 0, KeyEventFKeyUp, UIntPtr.Zero);
+    }
+
+    public static void SendCtrlV()
+    {
+        const byte vkControl = 0x11;
+        const byte vkV = 0x56;
+        keybd_event(vkControl, 0, 0, UIntPtr.Zero);
+        keybd_event(vkV, 0, 0, UIntPtr.Zero);
+        keybd_event(vkV, 0, KeyEventFKeyUp, UIntPtr.Zero);
+        keybd_event(vkControl, 0, KeyEventFKeyUp, UIntPtr.Zero);
+    }
+
+    public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
+
+    public static void FocusWindowHandle(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            ShowWindow(hwnd, SwRestore);
+            SetForegroundWindow(hwnd);
+        }
+        catch { }
+    }
+
+    public static (string ProcessName, string WindowTitle, IntPtr Handle) GetForegroundAppSummary(IntPtr selfHwnd)
+    {
+        try
+        {
+            var fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg == selfHwnd) return ("Desktop", string.Empty, IntPtr.Zero);
+            int len = GetWindowTextLength(fg);
+            var sb = new StringBuilder(Math.Max(1, len + 1));
+            if (len > 0) GetWindowText(fg, sb, sb.Capacity);
+            GetWindowThreadProcessId(fg, out uint pid);
+            string procName = "Desktop";
+            try
+            {
+                using var proc = Process.GetProcessById((int)pid);
+                procName = proc.ProcessName;
+            }
+            catch { }
+            return (procName, sb.ToString().Trim(), fg);
+        }
+        catch
+        {
+            return ("Desktop", string.Empty, IntPtr.Zero);
+        }
     }
 
     public static void ToggleWindowsLiveCaptions()

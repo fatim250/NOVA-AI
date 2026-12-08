@@ -62,6 +62,16 @@ public sealed class AppSettings
     // v3.7.0: Weather & December Christmas scenes on Privacy, Standby Clock & Break screens + Jango Santa hat
     public bool WeatherBackdropEnabled { get; set; } = true;
     public bool ChristmasSceneEnabled { get; set; } = true;
+
+    // v3.8.0: Writing Copilot & Profile-Aware Browser Copilot local preferences
+    public string PreferredWritingTone { get; set; } = "Natural";
+    public string DefaultChromeProfile { get; set; } = "Profile 1";
+    public Dictionary<string, string> ChromeProfileAliases { get; set; } = new()
+    {
+        ["personal"] = "Profile 1",
+        ["work"] = "Profile 2",
+        ["default"] = "Default",
+    };
 }
 
 public sealed class ShelfEntryRecord
@@ -136,6 +146,17 @@ public sealed class SettingsStore
         {
             cfg.GeminiVoiceName = "Kore";
         }
+        if (string.IsNullOrWhiteSpace(cfg.PreferredWritingTone))
+        {
+            cfg.PreferredWritingTone = "Natural";
+        }
+        cfg.DefaultChromeProfile = BrowserChatCopilot.SanitizeProfileDirectory(cfg.DefaultChromeProfile) ?? "Profile 1";
+        cfg.ChromeProfileAliases ??= new Dictionary<string, string>
+        {
+            ["personal"] = "Profile 1",
+            ["work"] = "Profile 2",
+            ["default"] = "Default",
+        };
         return cfg;
     }
 

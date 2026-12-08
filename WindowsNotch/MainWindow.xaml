@@ -630,7 +630,7 @@
                   <!-- Row 4: Weather (🌦), Christmas (🎄), Phone Link, Watch Screen, Camera, Break, Privacy, Wi-Fi, BT & Check Updates -->
                   <Border BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,2,0,6">
                     <DockPanel>
-                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v3.7.0 · Check Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0"/>
+                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v3.8.0 · Check Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0"/>
                       <WrapPanel VerticalAlignment="Center">
                         <Button x:Name="TileWeatherBackdrop" Tag="WeatherBackdropEnabled" Content="🌦 Weather: ON" Click="ControlTile_Click" Style="{StaticResource AccentButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,3" ToolTip="Toggle live local weather backdrop on Privacy, Standby Clock, and Break screens"/>
                         <Button x:Name="TileChristmasScene" Tag="ChristmasSceneEnabled" Content="🎄 Christmas: ON" Click="ControlTile_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,3" ToolTip="Toggle December Christmas lights, tree, snowbank, and Jango's Santa hat"/>
@@ -881,14 +881,26 @@
             </Grid>
           </Border>
 
-          <!-- BOTTOM VOICE LIVE, SPEAK, MOOD & QUICK COMMAND BAR -->
-          <DockPanel Grid.Row="2" Margin="0,10,0,0">
-            <Button x:Name="SpeakBriefingBtn" DockPanel.Dock="Left" Content="🔊 Speak" Click="SpeakBriefing_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Have Notch speak a live status briefing or answer your text aloud (no mic required)"/>
-            <Button x:Name="VoiceLiveBtn" DockPanel.Dock="Left" Content="🎤 Voice Live" Click="VoiceLive_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Private in-app voice commands inside Notch (never opens Windows Voice Typing)"/>
-            <Button x:Name="MoodCycleBtn" DockPanel.Dock="Left" Content="Mood" Click="MoodCycle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Cycle companion eyes mood"/>
-            <Button x:Name="CommandAskBtn" DockPanel.Dock="Right" Content="Ask Jango" Click="CommandAsk_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
-            <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" ToolTip='Try "status briefing", "roam", "dock", "hello", "add call mom at 5pm", "play", "captions", "break"'/>
-          </DockPanel>
+          <!-- BOTTOM CONTEXT-AWARE ACTION BAR + VOICE LIVE, SPEAK, MOOD & QUICK COMMAND BAR -->
+          <StackPanel Grid.Row="2" Margin="0,8,0,0">
+            <DockPanel x:Name="ContextActionBar" Margin="0,0,0,6">
+              <Button x:Name="QuickUndoBtn" DockPanel.Dock="Right" Content="↩ Undo" Visibility="Collapsed" Click="QuickUndo_Click" Style="{StaticResource AmberButtonStyle}" Padding="8,2" FontSize="10.5"/>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="ContextAppLabel" Text="Desktop" Foreground="{StaticResource MutedInkBrush}" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="2,0,8,0"/>
+                <Button x:Name="ContextActionPrimaryBtn" Content="✨ Fix Text (Ctrl+Shift+G)" Tag="fix_text" Click="ContextActionPrimary_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,2" FontSize="10.5" Margin="0,0,5,0"/>
+                <Button x:Name="ContextActionFixBtn" Content="Fix Text" Click="ContextActionFixText_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,2" FontSize="10.5"/>
+              </StackPanel>
+            </DockPanel>
+
+            <DockPanel>
+              <Button x:Name="SpeakBriefingBtn" DockPanel.Dock="Left" Content="🔊 Speak" Click="SpeakBriefing_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Have Notch speak a live status briefing or answer your text aloud (no mic required)"/>
+              <Button x:Name="VoiceLiveBtn" DockPanel.Dock="Left" Content="🎤 Voice Live" Click="VoiceLive_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Private in-app voice commands inside Notch (never opens Windows Voice Typing)"/>
+              <Button x:Name="MoodCycleBtn" DockPanel.Dock="Left" Content="Mood" Click="MoodCycle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Cycle companion eyes mood"/>
+              <Button x:Name="CommandAskBtn" DockPanel.Dock="Right" Content="Ask Jango" Click="CommandAsk_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
+              <Button x:Name="PromptTypoFixBtn" DockPanel.Dock="Right" Content="Fix (Tab)" Visibility="Collapsed" Click="PromptTypoFix_Click" Style="{StaticResource AmberButtonStyle}" Padding="8,4" FontSize="10.5" Margin="5,0,0,0" ToolTip="Apply inline typo correction (Tab)"/>
+              <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" TextChanged="CommandInputBox_TextChanged" ToolTip='Try "open chrome profile 1, open instagram, check messages with Ana", "fix my text", "undo", "break"'/>
+            </DockPanel>
+          </StackPanel>
         </Grid>
       </Grid>
     </Border>
@@ -1081,6 +1093,82 @@
         <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto">
           <StackPanel x:Name="StackItemsPanel"/>
         </ScrollViewer>
+      </StackPanel>
+    </Border>
+
+    <!-- ================================================================ -->
+    <!-- v3.8.0: WRITING & TYPO CORRECTION COPILOT CARD (Ctrl+Shift+G)    -->
+    <!-- ================================================================ -->
+    <Border x:Name="WritingFixCardBorder"
+            Visibility="Collapsed"
+            Width="436"
+            Margin="0,10,0,0"
+            Padding="14,12"
+            CornerRadius="20"
+            Background="#F00C111A"
+            BorderBrush="#5538BDF8"
+            BorderThickness="1">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="24" ShadowDepth="7" Opacity="0.58" Color="#000000"/>
+      </Border.Effect>
+      <StackPanel>
+        <DockPanel Margin="0,0,0,8">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button x:Name="WritingToneNaturalBtn" Content="Natural" Tag="Natural" Click="WritingToneSelect_Click" Style="{StaticResource AccentButtonStyle}" Padding="7,2" FontSize="10" Margin="0,0,4,0"/>
+            <Button x:Name="WritingToneProBtn" Content="Pro" Tag="Professional" Click="WritingToneSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="10" Margin="0,0,4,0"/>
+            <Button x:Name="WritingToneWittyBtn" Content="Witty" Tag="Witty/Casual" Click="WritingToneSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="10"/>
+          </StackPanel>
+          <TextBlock Text="✨ Writing Copilot · Ctrl+Shift+G" Foreground="{StaticResource PrimaryInkBrush}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+
+        <Border Background="#5504060A" BorderBrush="#1AFFFFFF" BorderThickness="1" CornerRadius="12" Padding="10,8" Margin="0,0,0,6">
+          <StackPanel>
+            <TextBlock x:Name="WritingFixOriginalText" Text="" Foreground="{StaticResource MutedInkBrush}" FontSize="10.5" TextDecorations="Strikethrough" TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
+            <TextBlock x:Name="WritingFixCorrectedText" Text="" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+
+        <TextBlock x:Name="WritingFixSummaryText" Text="" Foreground="{StaticResource SecondaryInkBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="2,0,2,8"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="WritingFixDismissBtn" Content="Dismiss" Click="WritingFixDismiss_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="0,0,6,0"/>
+          <Button x:Name="WritingFixCopyBtn" Content="Copy" Click="WritingFixCopy_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="0,0,6,0"/>
+          <Button x:Name="WritingFixAcceptBtn" Content="✓ Accept &amp; Replace" Click="WritingFixAccept_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="10,4" FontSize="11"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- ================================================================ -->
+    <!-- v3.8.0: BROWSER & CHAT COPILOT CARD (Approval Gate Enforced)     -->
+    <!-- ================================================================ -->
+    <Border x:Name="ChatCopilotCardBorder"
+            Visibility="Collapsed"
+            Width="456"
+            Margin="0,10,0,0"
+            Padding="14,12"
+            CornerRadius="20"
+            Background="#F00D131C"
+            BorderBrush="#5534D399"
+            BorderThickness="1">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="26" ShadowDepth="8" Opacity="0.6" Color="#000000"/>
+      </Border.Effect>
+      <StackPanel>
+        <TextBlock x:Name="ChatCopilotHeaderText" Text="Instagram · Copilot" Foreground="{StaticResource PrimaryInkBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+        <TextBlock x:Name="ChatCopilotMoodText" Text="Analyzing conversation tone..." Foreground="{StaticResource SecondaryInkBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+        <StackPanel x:Name="ChatCopilotSuggestionsPanel" Margin="0,0,0,8"/>
+
+        <TextBlock Text="Draft reply (never sent until you click Send or say 'Yes, send it'):" Foreground="#FCD34D" FontSize="10" Margin="2,0,0,4"/>
+        <TextBox x:Name="ChatCopilotDraftBox" Style="{StaticResource GlassInputStyle}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" MaxHeight="76" Margin="0,0,0,8"/>
+
+        <DockPanel>
+          <Button x:Name="ChatCopilotRegenerateBtn" DockPanel.Dock="Left" Content="Regenerate" Click="ChatCopilotRegenerate_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11"/>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="ChatCopilotCancelBtn" Content="Cancel" Click="ChatCopilotCancel_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="0,0,6,0"/>
+            <Button x:Name="ChatCopilotSendBtn" Content="Send" Click="ChatCopilotSend_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="12,4" FontSize="11"/>
+          </StackPanel>
+        </DockPanel>
       </StackPanel>
     </Border>
   </StackPanel>

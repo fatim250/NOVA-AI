@@ -204,6 +204,42 @@ export interface WindowsNotchSettings {
     | "wind"
     | "fog"
     | "thunderstorm";
+  preferredWritingTone: "Natural" | "Professional" | "Witty/Casual";
+  defaultChromeProfile: string;
+  chromeProfileAliases: Record<string, string>;
+}
+
+export interface WritingCorrectionCardState {
+  originalText: string;
+  correctedText: string;
+  changesSummary: string;
+  corrections: Array<{ original: string; fixed: string; reason: string }>;
+  tone: "Natural" | "Professional" | "Witty/Casual";
+  loading?: boolean;
+  error?: string;
+}
+
+export interface BrowserCopilotCardState {
+  browser: "chrome" | "edge";
+  profileName: string;
+  platform: "Instagram" | "WhatsApp" | "Telegram" | "Messenger";
+  targetUrl: string;
+  contactName: string;
+  goal: string;
+  loading?: boolean;
+  error?: string;
+  moodSummary: string;
+  vibeTag: string;
+  recentTopics: string[];
+  responseStyle: string;
+  suggestions: Array<{
+    style: "Playful/Flirty" | "Warm & Genuine" | "Short & Witty";
+    text: string;
+  }>;
+  draftText: string;
+  isEditing: boolean;
+  awaitingApproval: boolean;
+  conversationId?: string;
 }
 
 export interface PowerCountdownState {

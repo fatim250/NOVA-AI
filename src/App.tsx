@@ -30,6 +30,17 @@ import {
   type LocalWeatherSnapshot,
 } from "./utils/weatherAndChristmas";
 import {
+  appendAuditEntry,
+  buildSafeBrowserLaunchArgs,
+  ChatSendGateMachine,
+  findLatestUndoableEntry,
+  markAuditEntryUndone,
+  parseCopilotCommand,
+  type AuditLogEntry,
+  type ContextQuickAction,
+  type WritingTone,
+} from "./utils/writingAndCopilot";
+import {
   createInitialTodos,
   DEFAULT_WINDOWS_NOTCH_SETTINGS,
   INITIAL_ACTIVITY_JOBS,
@@ -43,6 +54,7 @@ import {
   saveLocalSection,
 } from "./utils/windowsNotchStore";
 import type {
+  BrowserCopilotCardState,
   ChatConversation,
   DesktopWindowApp,
   DropletAlertItem,
@@ -57,6 +69,7 @@ import type {
   TrackedActivityJob,
   UserMemoryProfile,
   WindowsNotchSettings,
+  WritingCorrectionCardState,
 } from "./types/windowsNotch";
 
 function nowClock(): string {
@@ -76,7 +89,7 @@ export default function App() {
   const [fullscreenAppActive, setFullscreenAppActive] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [usbDeviceConnected, setUsbDeviceConnected] = useState(true);
-  const [updateStatus, setUpdateStatus] = useState("Release 3.7.0 · Up to date (SHA-256 verified)");
+  const [updateStatus, setUpdateStatus] = useState("Release 3.8.0 · Up to date (SHA-256 verified)");
   const [localWeather, setLocalWeather] = useState<LocalWeatherSnapshot>(() =>
     createFallbackWeather()
   );
@@ -108,6 +121,15 @@ export default function App() {
   const [userMemory, setUserMemory] = useState<UserMemoryProfile>(() =>
     loadLocalSection("memory", INITIAL_USER_MEMORY)
   );
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(() =>
+    loadLocalSection("audit_log", [])
+  );
+  const [writingFixCard, setWritingFixCard] = useState<WritingCorrectionCardState | null>(null);
+  const [browserCopilotCard, setBrowserCopilotCard] = useState<BrowserCopilotCardState | null>(null);
+  const [workspaceDraft, setWorkspaceDraft] = useState(
+    "Hey Sara, teh sunset photos from tommorow's trip look amazing! Im definately down for coffee this week."
+  );
+  const sendGateRef = useRef(new ChatSendGateMachine());
 
   // Live desktop collections
   const [apps, setApps] = useState<DesktopWindowApp[]>(INITIAL_OPEN_APPS);
@@ -179,6 +201,7 @@ export default function App() {
   useEffect(() => saveLocalSection("shelf", shelfItems), [shelfItems]);
   useEffect(() => saveLocalSection("todos", todos), [todos]);
   useEffect(() => saveLocalSection("memory", userMemory), [userMemory]);
+  useEffect(() => saveLocalSection("audit_log", auditLog), [auditLog]);
 
   // Helper: speak text + show Jango speech bubble
   const sayAsJango = useCallback(
@@ -288,8 +311,9 @@ export default function App() {
     settings.standbyIdleSeconds,
   ]);
 
-  // Global keyboard shortcuts: Ctrl+Alt+P (Privacy Standby) & Ctrl+Alt+T (Talk with the Notch)
+  // Global keyboard shortcuts: Ctrl+Alt+P (Privacy Standby), Ctrl+Alt+T (Talk), Ctrl+Shift+G (Writing Fix)
   const toggleVoiceLiveRef = useRef<() => void>(() => {});
+  const triggerWritingFixRef = useRef<(customText?: string, tone?: WritingTone) => void>(() => {});
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "p") {
@@ -301,6 +325,11 @@ export default function App() {
         e.preventDefault();
         if (!desktopLocked) {
           toggleVoiceLiveRef.current();
+        }
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        if (!desktopLocked) {
+          triggerWritingFixRef.current();
         }
       }
     };
@@ -1309,9 +1338,400 @@ export default function App() {
     toggleVoiceLiveRef.current = handleToggleVoiceLive;
   }, [handleToggleVoiceLive]);
 
-  // Structured Assistant Command Execution (/api/notch/assistant)
+  // ============================================================================
+  // v3.8.0: Real-Time Writing Copilot (Ctrl+Shift+G / "Fix my text")
+  // ============================================================================
+  const runWritingFix = useCallback(
+    async (explicitText?: string, explicitTone?: WritingTone) => {
+      const selected =
+        typeof window !== "undefined" ? window.getSelection()?.toString().trim() ?? "" : "";
+      const sourceText = (explicitText || selected || workspaceDraft).trim();
+      const tone: WritingTone = explicitTone || settings.preferredWritingTone || "Natural";
+
+      if (!sourceText) {
+        sayAsJango("Select or type some text first, then press Ctrl+Shift+G.", "neutral", 3400);
+        return;
+      }
+
+      setBrowserCopilotCard(null);
+      setJangoMood("surprised");
+      setWritingFixCard({
+        originalText: sourceText,
+        correctedText: "",
+        changesSummary: "",
+        corrections: [],
+        tone,
+        loading: true,
+      });
+
+      try {
+        const resp = await fetch("/api/writing/fix", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: sourceText, tone, mode: "selection" }),
+        });
+        const data = (await resp.json()) as {
+          correctedText?: string;
+          changesSummary?: string;
+          corrections?: Array<{ original: string; fixed: string; reason: string }>;
+          error?: string;
+        };
+        if (!resp.ok || data.error || !data.correctedText) {
+          setWritingFixCard((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  loading: false,
+                  error: data.error || "Writing Copilot could not polish this text right now.",
+                }
+              : null
+          );
+          setJangoMood("sad");
+          return;
+        }
+        setWritingFixCard({
+          originalText: sourceText,
+          correctedText: data.correctedText,
+          changesSummary: data.changesSummary || "Polished spelling, grammar, and clarity.",
+          corrections: data.corrections || [],
+          tone,
+          loading: false,
+        });
+        setJangoMood("happy");
+      } catch {
+        setWritingFixCard((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                error: "Unable to reach the Writing Copilot service. Check your connection and retry.",
+              }
+            : null
+        );
+        setJangoMood("sad");
+      }
+    },
+    [workspaceDraft, settings.preferredWritingTone, sayAsJango]
+  );
+
+  useEffect(() => {
+    triggerWritingFixRef.current = (txt, tone) => {
+      void runWritingFix(txt, tone);
+    };
+  }, [runWritingFix]);
+
+  const handleAcceptWritingFix = useCallback(() => {
+    if (!writingFixCard || !writingFixCard.correctedText) return;
+    const prevDraft = workspaceDraft;
+    const nextDraft = prevDraft.includes(writingFixCard.originalText)
+      ? prevDraft.replace(writingFixCard.originalText, writingFixCard.correctedText)
+      : writingFixCard.correctedText;
+    setWorkspaceDraft(nextDraft);
+    setAuditLog((prev) =>
+      appendAuditEntry(prev, {
+        category: "writing_fix",
+        summary: `Replaced text (${writingFixCard.tone})`,
+        undoable: true,
+        undoPayload: {
+          kind: "text_replace",
+          previousValue: prevDraft,
+          nextValue: nextDraft,
+        },
+      })
+    );
+    setWritingFixCard(null);
+    sayAsJango("Replaced text cleanly. Click Undo anytime to revert.", "happy", 3400);
+  }, [writingFixCard, workspaceDraft, sayAsJango]);
+
+  // ============================================================================
+  // v3.8.0: Profile-Aware Browser & Chat Copilot (Mandatory Human Approval Gate)
+  // ============================================================================
+  const runBrowserChatCopilot = useCallback(
+    async (opts: {
+      browser?: "chrome" | "edge";
+      profileName?: string;
+      platform?: "Instagram" | "WhatsApp" | "Telegram" | "Messenger";
+      targetUrl?: string;
+      contactName?: string;
+      goal?: string;
+    }) => {
+      const browser = opts.browser ?? "chrome";
+      const profileName = opts.profileName || settings.defaultChromeProfile || "Profile 1";
+      const platform = opts.platform ?? "Instagram";
+      const targetUrl =
+        opts.targetUrl ||
+        (platform === "WhatsApp"
+          ? "https://web.whatsapp.com/"
+          : "https://www.instagram.com/direct/inbox/");
+      const contactName = opts.contactName || "Sara K.";
+      const goal = opts.goal || "reply naturally";
+
+      // Validate safe non-shell browser launch args first
+      let launchSpec;
+      try {
+        launchSpec = buildSafeBrowserLaunchArgs(browser, profileName, targetUrl);
+      } catch (err) {
+        sayAsJango(
+          err instanceof Error ? err.message : "Blocked unsafe browser profile launch.",
+          "angry",
+          4800
+        );
+        return;
+      }
+
+      // Find matching conversation messages (or thread context)
+      const matchedConv =
+        conversations.find(
+          (c) =>
+            c.contactName.toLowerCase().includes(contactName.toLowerCase()) ||
+            contactName.toLowerCase().includes(c.contactName.toLowerCase())
+        ) ?? conversations.find((c) => c.platform === platform);
+
+      const threadMessages = matchedConv?.messages?.length
+        ? matchedConv.messages
+        : [
+            {
+              id: "ctx-1",
+              sender: contactName,
+              text: "Hey! Saw your story earlier — that dark desk setup looks super clean.",
+              timestamp: "10:22",
+            },
+            {
+              id: "ctx-2",
+              sender: contactName,
+              text: "Are you free to catch up later this week?",
+              timestamp: "10:24",
+            },
+          ];
+
+      setWritingFixCard(null);
+      setJangoMood("surprised");
+      sendGateRef.current.beginAnalysis(contactName, platform, launchSpec.profileDirectory);
+
+      setAuditLog((prev) =>
+        appendAuditEntry(prev, {
+          category: "browser_launch",
+          summary: `Opened ${launchSpec.executable} (${launchSpec.profileDirectory}) → ${platform}`,
+          undoable: false,
+        })
+      );
+
+      setBrowserCopilotCard({
+        browser,
+        profileName: launchSpec.profileDirectory,
+        platform,
+        targetUrl: launchSpec.url,
+        contactName,
+        goal,
+        loading: true,
+        moodSummary: "",
+        vibeTag: "",
+        recentTopics: [],
+        responseStyle: "",
+        suggestions: [],
+        draftText: "",
+        isEditing: false,
+        awaitingApproval: false,
+        conversationId: matchedConv?.id,
+      });
+
+      try {
+        const resp = await fetch("/api/chat-copilot/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contactName,
+            platform,
+            profileName: launchSpec.profileDirectory,
+            goal,
+            messages: threadMessages,
+          }),
+        });
+        const data = (await resp.json()) as {
+          moodSummary?: string;
+          vibeTag?: string;
+          recentTopics?: string[];
+          responseStyle?: string;
+          suggestions?: Array<{
+            style: "Playful/Flirty" | "Warm & Genuine" | "Short & Witty";
+            text: string;
+          }>;
+          recommendedMood?: "love" | "happy" | "neutral" | "surprised";
+          error?: string;
+        };
+
+        if (!resp.ok || data.error) {
+          setBrowserCopilotCard((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  loading: false,
+                  error: data.error || "Could not analyze the conversation right now.",
+                }
+              : null
+          );
+          setJangoMood("sad");
+          return;
+        }
+
+        const suggestions = data.suggestions ?? [];
+        const initialDraft = suggestions[0]?.text ?? "";
+        if (initialDraft) {
+          sendGateRef.current.stageDraft(initialDraft);
+        }
+        const wantsFlirty = /flirt|playful/i.test(goal);
+        setJangoMood(wantsFlirty || data.recommendedMood === "love" ? "love" : "happy");
+
+        setAuditLog((prev) =>
+          appendAuditEntry(prev, {
+            category: "chat_draft",
+            summary: `Drafted ${platform} reply for ${contactName} (awaiting approval)`,
+            undoable: false,
+          })
+        );
+
+        setBrowserCopilotCard({
+          browser,
+          profileName: launchSpec.profileDirectory,
+          platform,
+          targetUrl: launchSpec.url,
+          contactName,
+          goal,
+          loading: false,
+          moodSummary: data.moodSummary || "Warm and friendly conversation.",
+          vibeTag: data.vibeTag || "Warm Vibe",
+          recentTopics: data.recentTopics || [],
+          responseStyle: data.responseStyle || "Casual",
+          suggestions,
+          draftText: initialDraft,
+          isEditing: false,
+          awaitingApproval: true,
+          conversationId: matchedConv?.id,
+        });
+      } catch {
+        setBrowserCopilotCard((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                error: "Unable to reach Browser & Chat Copilot right now.",
+              }
+            : null
+        );
+        setJangoMood("sad");
+      }
+    },
+    [conversations, settings.defaultChromeProfile, sayAsJango]
+  );
+
+  const handleApproveSendCopilot = useCallback(() => {
+    if (!browserCopilotCard || !browserCopilotCard.draftText.trim()) return;
+    try {
+      const snap = sendGateRef.current.getSnapshot();
+      if (snap.state !== "awaiting_approval" || snap.draftText !== browserCopilotCard.draftText.trim()) {
+        sendGateRef.current.stageDraft(browserCopilotCard.draftText);
+      }
+      sendGateRef.current.approveExplicitly();
+      sendGateRef.current.executeSend((approvedText) => {
+        if (browserCopilotCard.conversationId) {
+          handleSendChatReply(browserCopilotCard.conversationId, approvedText);
+        } else {
+          setConversations((prev) => [
+            {
+              id: `chat-copilot-${Date.now()}`,
+              platform: browserCopilotCard.platform,
+              contactName: browserCopilotCard.contactName,
+              supportsDirectReply: true,
+              unreadCount: 0,
+              messages: [
+                {
+                  id: `out-${Date.now()}`,
+                  sender: "You",
+                  text: approvedText,
+                  timestamp: nowClock(),
+                  outgoing: true,
+                },
+              ],
+            },
+            ...prev,
+          ]);
+        }
+      });
+
+      setAuditLog((prev) =>
+        appendAuditEntry(prev, {
+          category: "chat_sent",
+          summary: `Sent approved ${browserCopilotCard.platform} reply to ${browserCopilotCard.contactName}`,
+          undoable: false,
+        })
+      );
+      sayAsJango(
+        `Sent your approved ${browserCopilotCard.platform} reply to ${browserCopilotCard.contactName}.`,
+        "happy",
+        3800
+      );
+      setBrowserCopilotCard(null);
+      sendGateRef.current.reset();
+    } catch (err) {
+      sayAsJango(
+        err instanceof Error ? err.message : "Send blocked until explicitly approved.",
+        "sad",
+        3600
+      );
+    }
+  }, [browserCopilotCard, handleSendChatReply, sayAsJango]);
+
+  const handleUndoLastAction = useCallback(() => {
+    const latest = findLatestUndoableEntry(auditLog);
+    if (!latest || !latest.undoPayload) {
+      sayAsJango("Nothing recent to undo.", "neutral", 2400);
+      return;
+    }
+    if (latest.undoPayload.kind === "text_replace") {
+      setWorkspaceDraft(latest.undoPayload.previousValue);
+    }
+    setAuditLog((prev) => markAuditEntryUndone(prev, latest.id));
+    sayAsJango(`Undid: ${latest.summary}.`, "happy", 3000);
+  }, [auditLog, sayAsJango]);
+
+  // Structured Assistant Command Execution (/api/notch/assistant + v3.8.0 Copilot Routing)
   const handleSubmitAssistantPrompt = useCallback(
     async (prompt: string) => {
+      const copilotIntent = parseCopilotCommand(
+        prompt,
+        settings.defaultChromeProfile || "Profile 1"
+      );
+
+      if (copilotIntent.kind === "confirm_send" && browserCopilotCard?.awaitingApproval) {
+        handleApproveSendCopilot();
+        return;
+      }
+      if (copilotIntent.kind === "cancel_send" && browserCopilotCard) {
+        sendGateRef.current.cancel();
+        setBrowserCopilotCard(null);
+        sayAsJango("Cancelled drafted reply. Nothing was sent.", "neutral", 3000);
+        return;
+      }
+      if (copilotIntent.kind === "undo_last") {
+        handleUndoLastAction();
+        return;
+      }
+      if (copilotIntent.kind === "writing_fix") {
+        await runWritingFix(copilotIntent.rawTextToFix, copilotIntent.tone);
+        return;
+      }
+      if (copilotIntent.kind === "browser_chat_copilot") {
+        await runBrowserChatCopilot({
+          browser: copilotIntent.browser,
+          profileName: copilotIntent.profileName,
+          platform: copilotIntent.platform,
+          targetUrl: copilotIntent.targetUrl,
+          contactName: copilotIntent.contactName,
+          goal: copilotIntent.goal,
+        });
+        return;
+      }
+
       setAiBusy(true);
       try {
         const res = await fetch("/api/notch/assistant", {
@@ -1545,6 +1965,11 @@ export default function App() {
       handleLockPc,
       pushDropletAlert,
       sayAsJango,
+      browserCopilotCard,
+      handleApproveSendCopilot,
+      handleUndoLastAction,
+      runWritingFix,
+      runBrowserChatCopilot,
     ]
   );
 
@@ -1997,6 +2422,75 @@ export default function App() {
           aiBusy={aiBusy}
           onToggleVoiceLive={handleToggleVoiceLive}
           onSubmitAssistantPrompt={handleSubmitAssistantPrompt}
+          writingFixCard={writingFixCard}
+          onChangeWritingTone={(tone) => {
+            setSettings((s) => ({ ...s, preferredWritingTone: tone }));
+            if (writingFixCard) {
+              void runWritingFix(writingFixCard.originalText, tone);
+            }
+          }}
+          onAcceptWritingFix={handleAcceptWritingFix}
+          onCopyWritingFix={() => {
+            if (!writingFixCard?.correctedText) return;
+            navigator.clipboard?.writeText(writingFixCard.correctedText).catch(() => {});
+            sayAsJango("Copied polished text to clipboard.", "happy", 2600);
+          }}
+          onDismissWritingFix={() => setWritingFixCard(null)}
+          browserCopilotCard={browserCopilotCard}
+          onSelectCopilotSuggestion={(text, style) => {
+            sendGateRef.current.stageDraft(text);
+            if (/flirt|playful/i.test(style)) setJangoMood("love");
+            setBrowserCopilotCard((prev) =>
+              prev ? { ...prev, draftText: text, isEditing: false, awaitingApproval: true } : null
+            );
+          }}
+          onEditCopilotDraft={(text) => {
+            if (text.trim()) {
+              sendGateRef.current.editDraft(text);
+            }
+            setBrowserCopilotCard((prev) =>
+              prev ? { ...prev, draftText: text, awaitingApproval: true } : null
+            );
+          }}
+          onToggleCopilotEditing={() =>
+            setBrowserCopilotCard((prev) => (prev ? { ...prev, isEditing: !prev.isEditing } : null))
+          }
+          onRegenerateCopilot={() => {
+            if (!browserCopilotCard) return;
+            void runBrowserChatCopilot({
+              browser: browserCopilotCard.browser,
+              profileName: browserCopilotCard.profileName,
+              platform: browserCopilotCard.platform,
+              targetUrl: browserCopilotCard.targetUrl,
+              contactName: browserCopilotCard.contactName,
+              goal: browserCopilotCard.goal,
+            });
+          }}
+          onApproveSendCopilot={handleApproveSendCopilot}
+          onCancelCopilot={() => {
+            sendGateRef.current.cancel();
+            setBrowserCopilotCard(null);
+            sayAsJango("Cancelled drafted message.", "neutral", 2600);
+          }}
+          auditLog={auditLog}
+          latestUndoable={findLatestUndoableEntry(auditLog)}
+          onUndoLastAction={handleUndoLastAction}
+          onRunContextAction={(act: ContextQuickAction) => {
+            if (act.promptOrAction.kind === "writing_fix") {
+              void runWritingFix();
+            } else if (act.promptOrAction.kind === "browser_copilot") {
+              void runBrowserChatCopilot({
+                platform: act.promptOrAction.platform ?? "Instagram",
+                contactName: act.promptOrAction.contactName ?? "Sara K.",
+                goal: "reply naturally",
+              });
+            } else if (act.promptOrAction.kind === "open_tab") {
+              setActiveTab(act.promptOrAction.tab);
+              setNotchState("expanded");
+            } else {
+              void handleSubmitAssistantPrompt(act.promptOrAction.prompt);
+            }
+          }}
         />
 
         {/* 1-Minute Healthy Break Warning Droplet (One-Time 5m Postpone) */}
@@ -2138,16 +2632,18 @@ export default function App() {
             <div className="p-6 md:p-8 flex-1 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
               <div className="md:col-span-7 space-y-3">
                 <div className="text-[11px] font-mono text-sky-300/90">
-                  Windows Notch · Release 3.6.0 · Watch &amp; Help · Phone Link · Gemini Live
+                  Windows Notch · Release 3.8.0 · Writing Copilot · Browser Chat Copilot · Weather &amp; Christmas
                 </div>
                 <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white leading-tight">
                   Hover or click the floating pill above to explore all 9 tabs.
                 </h1>
                 <p className="text-sm text-slate-300/90 leading-relaxed max-w-xl">
-                  Drag files or text straight onto the notch to pin them to Shelf, poke Jango for
-                  live reactions, test Fullscreen auto-hide, or press{" "}
-                  <span className="font-mono text-sky-200">Ctrl+Alt+P</span> for the blurred
-                  Privacy Standby screen.
+                  Press <span className="font-mono text-sky-200">Ctrl+Shift+G</span> to fix typos in
+                  the scratchpad on the right, ask Jango to open{" "}
+                  <span className="font-mono text-emerald-200">Chrome Profile 1 → Instagram</span>{" "}
+                  with approval-gated replies, or press{" "}
+                  <span className="font-mono text-sky-200">Ctrl+Alt+P</span> for Weather &amp;
+                  Christmas Standby.
                 </p>
                 <div className="pt-2 flex flex-wrap items-center gap-2.5">
                   <button
@@ -2162,28 +2658,53 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => void runWritingFix()}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/35 text-xs font-medium text-emerald-100 transition-colors whitespace-nowrap"
+                  >
+                    Fix Draft (Ctrl+Shift+G)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runBrowserChatCopilot({
+                        browser: "chrome",
+                        profileName: settings.defaultChromeProfile || "Profile 1",
+                        platform: "Instagram",
+                        contactName: "Sara K.",
+                        goal: "flirt naturally",
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    Try Chat Copilot
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setDrawerOpen(true)}
-                    className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
                   >
                     <Code2 className="w-3.5 h-3.5 text-sky-300" />
-                    WPF C# Source &amp; Docs
+                    WPF C# Source
                   </button>
                 </div>
               </div>
 
-              {/* Quiet Code / Session Preview Panel */}
-              <div className="md:col-span-5 rounded-xl bg-black/45 border border-white/8 p-4 font-mono text-[11px] text-slate-300 space-y-1.5">
-                <div className="text-slate-500 text-[10px] pb-1 border-b border-white/8">
-                  WindowsNotch/MainWindow.JangoGpu.cs
+              {/* Interactive Writing Scratchpad for Ctrl+Shift+G & Undo */}
+              <div className="md:col-span-5 rounded-xl bg-black/45 border border-white/10 p-4 space-y-2">
+                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400 pb-1.5 border-b border-white/8">
+                  <span>Writing Scratchpad</span>
+                  <span className="text-sky-300">Ctrl+Shift+G</span>
                 </div>
-                <div className="text-sky-300">RenderOptions.ProcessRenderMode = RenderMode.Default;</div>
-                <div className="text-slate-400">
-                  // CompositionTarget.Rendering hardware loop
-                </div>
-                <div>JangoIrisOffset.X = Lerp(curr.X, target.X, 0.22);</div>
-                <div>JangoIrisOffset.Y = Lerp(curr.Y, target.Y, 0.22);</div>
-                <div className="text-emerald-300">
-                  // Idle CPU &lt; 0.6% · 7 synchronized moods
+                <textarea
+                  rows={4}
+                  value={workspaceDraft}
+                  onChange={(e) => setWorkspaceDraft(e.target.value)}
+                  aria-label="Writing scratchpad for Ctrl+Shift+G typo correction"
+                  className="w-full bg-transparent text-xs text-slate-100 leading-relaxed focus:outline-none resize-none"
+                />
+                <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-white/8">
+                  <span>Select text or click Fix Draft</span>
+                  <span>Tone: {settings.preferredWritingTone || "Natural"}</span>
                 </div>
               </div>
             </div>

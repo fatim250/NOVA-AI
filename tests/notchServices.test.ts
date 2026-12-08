@@ -22,6 +22,19 @@ import {
   isDecemberMonth,
   mapWmoWeatherCode,
 } from "../src/utils/weatherAndChristmas";
+import {
+  ChatSendGateMachine,
+  appendAuditEntry,
+  buildSafeBrowserLaunchArgs,
+  cleanDictationText,
+  detectInlineTypos,
+  findLatestUndoableEntry,
+  getContextActionsForApp,
+  markAuditEntryUndone,
+  parseCopilotCommand,
+  sanitizeBrowserProfileName,
+  validateSafeHttpsUrl,
+} from "../src/utils/writingAndCopilot";
 
 test("settingsStore: defines all 4 required glass finishes with surface styles", () => {
   assert.deepEqual([...VALID_GLASS_FINISHES], [
@@ -296,27 +309,27 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.7.0 release metadata: WindowsNotch v3.7.0 workflow, weather & Christmas services, anti-freeze guards & release notes", () => {
+test("v3.8.0 release metadata: WindowsNotch v3.8.0 workflow, Writing & Browser Copilot, Weather & Christmas, anti-freeze guards & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.7.0");
+  assert.equal(pkg.version, "3.8.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.7.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.7.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.7.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.8.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.8.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.8.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.7.0.0"'));
+  assert.ok(manifest.includes('version="3.8.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.7.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.7.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.7.0.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.8.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.8.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.8.0.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest: true"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
@@ -495,9 +508,9 @@ test("v3.7.0 release metadata: WindowsNotch v3.7.0 workflow, weather & Christmas
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.7.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.8.0.md")),
     true,
-    "RELEASE_NOTES_v3.7.0.md must exist at repository root"
+    "RELEASE_NOTES_v3.8.0.md must exist at repository root"
   );
 
   // Anti-freeze / "Not Responding" regression guards
@@ -580,7 +593,7 @@ test("clapDetector: classifies 2 claps, 3 claps, 4 claps, rejects 5+ applause, a
   assert.equal(classifier.evaluate(10100), null);
 });
 
-test("WindowsNotch v3.6.0: native WPF modular files, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
+test("WindowsNotch v3.8.0: native WPF modular files, XAML StaticResources, every event handler, MIT LICENSE, and docs match", () => {
   const repoRoot = process.cwd();
   const wpfRoot = path.join(repoRoot, "WindowsNotch");
   const expectedFiles = [
@@ -594,6 +607,7 @@ test("WindowsNotch v3.6.0: native WPF modular files, XAML StaticResources, every
     "MainWindow.JangoGpu.cs",
     "MainWindow.Tabs.cs",
     "MainWindow.VoiceAndActions.cs",
+    "MainWindow.Copilot.cs",
     "CompanionWindow.xaml",
     "CompanionWindow.xaml.cs",
     "Services/SettingsStore.cs",
@@ -609,6 +623,9 @@ test("WindowsNotch v3.6.0: native WPF modular files, XAML StaticResources, every
     "Services/ProfileAndMemoryService.cs",
     "Services/WeatherService.cs",
     "Services/AmbientSceneRenderer.cs",
+    "Services/WritingAssistantService.cs",
+    "Services/BrowserChatCopilot.cs",
+    "Services/AuditAndUndoService.cs",
   ];
   for (const rel of expectedFiles) {
     assert.equal(
@@ -628,6 +645,7 @@ test("WindowsNotch v3.6.0: native WPF modular files, XAML StaticResources, every
     "MainWindow.JangoGpu.cs",
     "MainWindow.Tabs.cs",
     "MainWindow.VoiceAndActions.cs",
+    "MainWindow.Copilot.cs",
   ]
     .map((f) => fs.readFileSync(path.join(wpfRoot, f), "utf8"))
     .join("\n");
@@ -651,9 +669,9 @@ test("WindowsNotch v3.6.0: native WPF modular files, XAML StaticResources, every
   }
 
   // 2. Verify EVERY event handler bound in MainWindow.xaml is implemented in MainWindow.*.cs
-  const eventAttrRegex = /\b(?:Click|KeyDown|ValueChanged|Drop|DragOver|MouseEnter|MouseLeave|MouseLeftButtonUp|MouseLeftButtonDown)="([A-Za-z0-9_]+)"/g;
+  const eventAttrRegex = /\b(?:Click|KeyDown|TextChanged|ValueChanged|Drop|DragOver|MouseEnter|MouseLeave|MouseLeftButtonUp|MouseLeftButtonDown)="([A-Za-z0-9_]+)"/g;
   const boundHandlers = new Set([...mainXaml.matchAll(eventAttrRegex)].map((m) => m[1]));
-  assert.ok(boundHandlers.size >= 30, "Expected full set of 9-tab + droplet + roaming + v3.6.0 XAML event handlers");
+  assert.ok(boundHandlers.size >= 40, "Expected full set of 9-tab + droplet + roaming + v3.8.0 XAML event handlers");
   for (const handler of boundHandlers) {
     const methodRegex = new RegExp(`\\bvoid\\s+${handler}\\s*\\(`);
     assert.equal(
@@ -774,6 +792,195 @@ test("weatherAndChristmas v3.7.0: sun arc, sunrise/sunset orange glow, lunar pha
   assert.ok(rendererCs.includes("DrawChristmasLightsTop"));
   assert.ok(rendererCs.includes("DrawSnowbankAndTree"));
 });
+
+test("writingAndCopilot v3.8.0: command parsing, safe profile arg sanitization, HTTPS validation, and typo/dictation cleanup", () => {
+  // Multi-step Profile-Aware Browser & Chat Copilot command parsing
+  const igCmd = parseCopilotCommand(
+    "Open Chrome Profile 1, open Instagram, check my messages with Person1, analyze our conversation, and help me reply (or flirt naturally)"
+  );
+  assert.equal(igCmd.kind, "browser_chat_copilot");
+  assert.equal(igCmd.browser, "chrome");
+  assert.equal(igCmd.profileName, "Profile 1");
+  assert.equal(igCmd.platform, "Instagram");
+  assert.equal(igCmd.targetUrl, "https://www.instagram.com/direct/inbox/");
+  assert.equal(igCmd.contactName, "Person1");
+  assert.equal(igCmd.goal, "flirt naturally");
+
+  const edgeWaCmd = parseCopilotCommand(
+    "Open Edge profile Work, open WhatsApp, check messages with Alex"
+  );
+  assert.equal(edgeWaCmd.kind, "browser_chat_copilot");
+  assert.equal(edgeWaCmd.browser, "edge");
+  assert.equal(edgeWaCmd.profileName, "Work");
+  assert.equal(edgeWaCmd.platform, "WhatsApp");
+  assert.equal(edgeWaCmd.contactName, "Alex");
+
+  // Writing fix, confirmation, cancellation, undo intents
+  const fixCmd = parseCopilotCommand("Fix my text in a professional tone");
+  assert.equal(fixCmd.kind, "writing_fix");
+  assert.equal(fixCmd.tone, "Professional");
+
+  assert.equal(parseCopilotCommand("Yes, send it").kind, "confirm_send");
+  assert.equal(parseCopilotCommand("Cancel").kind, "cancel_send");
+  assert.equal(parseCopilotCommand("Undo").kind, "undo_last");
+
+  // Strict browser profile argument sanitization (blocks flag/shell/path injection)
+  assert.equal(sanitizeBrowserProfileName("Default"), "Default");
+  assert.equal(sanitizeBrowserProfileName("Profile 1"), "Profile 1");
+  assert.equal(sanitizeBrowserProfileName("Work_2026"), "Work_2026");
+  assert.equal(sanitizeBrowserProfileName("--remote-debugging-port=9222"), null);
+  assert.equal(sanitizeBrowserProfileName("Profile 1; calc.exe"), null);
+  assert.equal(sanitizeBrowserProfileName("../AppData"), null);
+  assert.equal(sanitizeBrowserProfileName("Profile 1 && whoami"), null);
+
+  // Strict HTTPS URL validation
+  assert.equal(
+    validateSafeHttpsUrl("https://www.instagram.com/direct/inbox/"),
+    "https://www.instagram.com/direct/inbox/"
+  );
+  assert.equal(validateSafeHttpsUrl("javascript:alert(1)"), null);
+  assert.equal(validateSafeHttpsUrl("file:///C:/Windows/System32/cmd.exe"), null);
+  assert.equal(validateSafeHttpsUrl("http://insecure.example.com"), null);
+
+  // Safe non-shell browser launch args
+  const launch = buildSafeBrowserLaunchArgs("chrome", "Profile 1", "https://www.instagram.com/direct/inbox/");
+  assert.equal(launch.executable, "chrome.exe");
+  assert.deepEqual(launch.args, [
+    "--profile-directory=Profile 1",
+    "https://www.instagram.com/direct/inbox/",
+  ]);
+  assert.throws(() =>
+    buildSafeBrowserLaunchArgs("chrome", "--disable-web-security", "https://www.instagram.com/")
+  );
+  assert.throws(() =>
+    buildSafeBrowserLaunchArgs("edge", "Default", "javascript:alert(1)")
+  );
+
+  // Inline typo detector & dictation cleanup
+  const typos = detectInlineTypos("open chorme proflie 1 adn chekc my instgram mesages");
+  assert.equal(typos.hasTypos, true);
+  assert.ok(typos.matches.length >= 4);
+  assert.equal(typos.fixedText, "open Chrome profile 1 and check my Instagram messages");
+
+  const dictation = cleanDictationText("  helo  i  cant beleive it worked tommorow  ");
+  assert.equal(dictation, "Hello I can't believe it worked tomorrow.");
+});
+
+test("ChatSendGateMachine & Audit/Undo v3.8.0: strictly blocks auto-send without explicit approval and supports LIFO undo", () => {
+  const gate = new ChatSendGateMachine();
+  let sentPayload: string | null = null;
+
+  gate.beginAnalysis("Person1", "Instagram", "Profile 1");
+  // Cannot send during analysis
+  assert.throws(() => gate.executeSend((d) => { sentPayload = d; }));
+
+  gate.stageDraft("You always bring the best energy — coffee this week?");
+  assert.equal(gate.getSnapshot().state, "awaiting_approval");
+  assert.equal(gate.getSnapshot().explicitlyApproved, false);
+
+  // Cannot send before explicit approval
+  assert.throws(() => gate.executeSend((d) => { sentPayload = d; }));
+  assert.equal(sentPayload, null);
+
+  // Approving then editing MUST reset explicit approval
+  gate.approveExplicitly();
+  gate.editDraft("You always bring the best energy — free for coffee Thursday?");
+  assert.equal(gate.getSnapshot().state, "awaiting_approval");
+  assert.equal(gate.getSnapshot().explicitlyApproved, false);
+  assert.throws(() => gate.executeSend((d) => { sentPayload = d; }));
+
+  // Explicit approval allows exactly one send, then clears approval
+  gate.approveExplicitly();
+  const afterSend = gate.executeSend((d) => { sentPayload = d; });
+  assert.equal(sentPayload, "You always bring the best energy — free for coffee Thursday?");
+  assert.equal(afterSend.state, "sent");
+  assert.equal(afterSend.explicitlyApproved, false);
+  assert.throws(() => gate.executeSend(() => {}));
+
+  // Cancel clears draft and blocks sending
+  gate.stageDraft("Another draft");
+  gate.cancel();
+  assert.equal(gate.getSnapshot().state, "cancelled");
+  assert.throws(() => gate.approveExplicitly());
+  assert.throws(() => gate.executeSend(() => {}));
+
+  // Context-Aware Action Bar adapts by foreground app
+  assert.equal(getContextActionsForApp("Visual Studio Code", "App.tsx")[0].label, "Explain Error");
+  assert.equal(getContextActionsForApp("Google Chrome", "Docs")[0].label, "Summarize Page");
+  assert.equal(getContextActionsForApp("File Explorer", "Downloads")[0].label, "Organize Folder");
+  assert.equal(getContextActionsForApp("Instagram", "DM")[0].label, "Analyze & Reply");
+
+  // Audit trail & LIFO Undo
+  let log = appendAuditEntry([], {
+    category: "writing_fix",
+    summary: "Replaced text (Natural)",
+    undoable: true,
+    undoPayload: { kind: "text_replace", previousValue: "teh old", nextValue: "the old" },
+  });
+  const latest = findLatestUndoableEntry(log);
+  assert.ok(latest !== null);
+  assert.equal(latest!.undoPayload?.previousValue, "teh old");
+
+  log = markAuditEntryUndone(log, latest!.id);
+  assert.equal(findLatestUndoableEntry(log), null);
+});
+
+test("WindowsNotch v3.8.0 native WPF & server parity: Ctrl+Shift+G, ArgumentList launch, SendGate, audit.jsonl, and server endpoints", () => {
+  const repoRoot = process.cwd();
+  const wpfRoot = path.join(repoRoot, "WindowsNotch");
+
+  const coreCs = fs.readFileSync(path.join(wpfRoot, "Services/CoreServices.cs"), "utf8");
+  const mainCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml.cs"), "utf8");
+  const mainXaml = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml"), "utf8");
+  const writingCs = fs.readFileSync(path.join(wpfRoot, "Services/WritingAssistantService.cs"), "utf8");
+  const browserCs = fs.readFileSync(path.join(wpfRoot, "Services/BrowserChatCopilot.cs"), "utf8");
+  const auditCs = fs.readFileSync(path.join(wpfRoot, "Services/AuditAndUndoService.cs"), "utf8");
+  const settingsCs = fs.readFileSync(path.join(wpfRoot, "Services/SettingsStore.cs"), "utf8");
+  const serverTs = fs.readFileSync(path.join(repoRoot, "server.ts"), "utf8");
+
+  // Hotkey & clipboard capture/restore
+  assert.ok(coreCs.includes("WritingFixHotkeyId"));
+  assert.ok(coreCs.includes("RegisterWritingFixHotkey"));
+  assert.ok(coreCs.includes("GetForegroundAppSummary"));
+  assert.ok(mainCs.includes("RegisterWritingFixHotkey(_hwnd)"));
+  assert.ok(mainCs.includes("UpdateContextActionBar"));
+  assert.ok(writingCs.includes("CaptureSelectedTextSafeAsync"));
+  assert.ok(writingCs.includes("DetectInlineTypos"));
+  assert.ok(writingCs.includes("CleanDictationText"));
+
+  // Safe non-shell profile launch & mandatory human-in-the-loop gate
+  assert.ok(browserCs.includes("SanitizeProfileDirectory"));
+  assert.ok(browserCs.includes("TryValidateHttpsUrl"));
+  assert.ok(browserCs.includes("UseShellExecute = false"));
+  assert.ok(browserCs.includes("psi.ArgumentList.Add"));
+  assert.ok(browserCs.includes("ChatSendGateStateMachine"));
+
+  // JSONL audit trail & persisted local preferences
+  assert.ok(auditCs.includes("audit.jsonl"));
+  assert.ok(auditCs.includes("TryUndoLatest"));
+  assert.ok(settingsCs.includes("PreferredWritingTone"));
+  assert.ok(settingsCs.includes("DefaultChromeProfile"));
+  assert.ok(settingsCs.includes("ChromeProfileAliases"));
+
+  // XAML cards & context action bar
+  for (const xName of [
+    "ContextActionBar",
+    "ContextAppLabel",
+    "ContextActionPrimaryBtn",
+    "QuickUndoBtn",
+    "PromptTypoFixBtn",
+    "WritingFixCardBorder",
+    "ChatCopilotCardBorder",
+  ]) {
+    assert.ok(mainXaml.includes(`x:Name="${xName}"`), `Missing v3.8.0 x:Name="${xName}" in MainWindow.xaml`);
+  }
+
+  // Server endpoints
+  assert.ok(serverTs.includes('app.post("/api/writing/fix"'));
+  assert.ok(serverTs.includes('app.post("/api/chat-copilot/analyze"'));
+  assert.ok(serverTs.includes('"WindowsNotch/MainWindow.Copilot.cs"'));
+});
+
 
 
 
