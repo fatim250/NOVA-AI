@@ -52,6 +52,17 @@ public partial class MainWindow
         _jangoBlinkTimer.Start();
 
         SetJangoMood(JangoMood.Happy);
+        UpdateSeasonalDecorations();
+    }
+
+    public void UpdateSeasonalDecorations()
+    {
+        bool showSantaHat = _settingsStore.Current.ChristmasSceneEnabled && WeatherService.IsDecember(DateTime.Now);
+        if (JangoSantaHat is not null)
+        {
+            JangoSantaHat.Visibility = showSantaHat ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _companionWindow?.SetSantaHat(showSantaHat);
     }
 
     private void ShutdownGpuJango()

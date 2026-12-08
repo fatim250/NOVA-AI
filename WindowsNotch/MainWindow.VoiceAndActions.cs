@@ -64,6 +64,12 @@ public partial class MainWindow
             return;
         }
 
+        var cfg = _settingsStore.Current;
+        var weather = _weatherService.Latest;
+        var sun = WeatherService.ComputeSunPosition(DateTime.Now, weather.SunriseLocal, weather.SunsetLocal);
+        var moon = WeatherService.ComputeMoonPhase(DateTime.Now);
+        bool showChristmas = cfg.ChristmasSceneEnabled && WeatherService.IsDecember(DateTime.Now);
+
         var win = new Window
         {
             WindowStyle = WindowStyle.None,
@@ -71,14 +77,52 @@ public partial class MainWindow
             WindowState = WindowState.Maximized,
             Topmost = true,
             ShowInTaskbar = false,
-            Background = new SolidColorBrush(Color.FromArgb(242, 6, 8, 12)),
+            Background = new SolidColorBrush(Color.FromArgb(245, 6, 8, 12)),
             Cursor = Cursors.None,
+        };
+
+        var rootGrid = new Grid();
+        var sceneView = new AmbientWeatherChristmasView(
+            weather,
+            cfg.WeatherBackdropEnabled,
+            cfg.ChristmasSceneEnabled);
+        rootGrid.Children.Add(sceneView);
+
+        string BuildWeatherBadgeText(WeatherSnapshot snap)
+        {
+            var s = WeatherService.ComputeSunPosition(DateTime.Now, snap.SunriseLocal, snap.SunsetLocal);
+            var m = WeatherService.ComputeMoonPhase(DateTime.Now);
+            string emoji = WeatherService.GetEmoji(snap.Kind, s.IsNight);
+            string moonPart = s.IsNight ? $"  ·  🌙 {m.Name}" : "";
+            string decPart = (cfg.ChristmasSceneEnabled && WeatherService.IsDecember(DateTime.Now)) ? "  ·  🎄 December" : "";
+            return $"{emoji} {snap.TemperatureC}°C  ·  {snap.ConditionLabel}{moonPart}  ·  {snap.LocationName}{decPart}";
+        }
+
+        var weatherBadgeText = new TextBlock
+        {
+            Text = BuildWeatherBadgeText(weather),
+            Foreground = new SolidColorBrush(Color.FromArgb(238, 248, 250, 252)),
+            FontSize = 13,
+            FontWeight = FontWeights.Medium,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var weatherBadge = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(110, 6, 10, 20)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(16, 6, 16, 6),
+            Margin = new Thickness(0, 0, 0, 18),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Visibility = cfg.WeatherBackdropEnabled ? Visibility.Visible : Visibility.Collapsed,
+            Child = weatherBadgeText,
         };
 
         var date = new TextBlock
         {
             Text = DateTime.Now.ToString("dddd d MMMM"),
-            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            Foreground = new SolidColorBrush(Color.FromArgb(230, 226, 232, 240)),
             FontSize = 18,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 6),
@@ -98,26 +142,34 @@ public partial class MainWindow
             Text = _mediaController.Latest.HasSession
                 ? $"♪ {_mediaController.Latest.Title}  ·  {(charging ? "⚡ " : "")}{pct}%"
                 : $"{(charging ? "⚡ Charging" : "On battery")}  ·  {pct}%",
-            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-            FontSize = 13,
+            Foreground = new SolidColorBrush(Color.FromArgb(220, 226, 232, 240)),
+            FontSize = 13.5,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 26, 0, 0),
+            Margin = new Thickness(0, 24, 0, 0),
         };
         var hint = new TextBlock
         {
-            Text = "Privacy Standby · Move mouse or press any key to resume",
-            Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+            Text = showChristmas
+                ? "Privacy Standby · Move mouse or press any key to resume"
+                : "Privacy Standby · Move mouse or press any key to resume",
+            Foreground = new SolidColorBrush(Color.FromArgb(175, 203, 213, 225)),
             FontSize = 11.5,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 14, 0, 0),
+            Margin = new Thickness(0, 12, 0, 0),
         };
 
-        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        var stack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        stack.Children.Add(weatherBadge);
         stack.Children.Add(date);
         stack.Children.Add(clock);
         stack.Children.Add(statusLine);
         stack.Children.Add(hint);
-        win.Content = stack;
+        rootGrid.Children.Add(stack);
+        win.Content = rootGrid;
 
         var armedAt = Environment.TickCount64 + 450;
         var tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -125,6 +177,10 @@ public partial class MainWindow
         {
             clock.Text = DateTime.Now.ToString("HH:mm");
             date.Text = DateTime.Now.ToString("dddd d MMMM");
+            var latestW = _weatherService.Latest;
+            sceneView.UpdateState(latestW, _settingsStore.Current.WeatherBackdropEnabled, _settingsStore.Current.ChristmasSceneEnabled);
+            weatherBadge.Visibility = _settingsStore.Current.WeatherBackdropEnabled ? Visibility.Visible : Visibility.Collapsed;
+            weatherBadgeText.Text = BuildWeatherBadgeText(latestW);
         };
         tick.Start();
 
@@ -132,6 +188,7 @@ public partial class MainWindow
         {
             if (Environment.TickCount64 < armedAt) return;
             tick.Stop();
+            sceneView.Stop();
             _privacyWindow = null;
             win.Close();
         }
@@ -139,7 +196,12 @@ public partial class MainWindow
         win.MouseMove += (_, _) => Dismiss();
         win.MouseDown += (_, _) => Dismiss();
         win.KeyDown += (_, _) => Dismiss();
-        win.Closed += (_, _) => { tick.Stop(); _privacyWindow = null; };
+        win.Closed += (_, _) =>
+        {
+            tick.Stop();
+            sceneView.Stop();
+            _privacyWindow = null;
+        };
 
         _privacyWindow = win;
         win.Show();
@@ -151,6 +213,9 @@ public partial class MainWindow
 
         int remaining = Math.Max(30, _settingsStore.Current.BreakDurationSeconds);
         bool allowClose = false;
+        var cfg = _settingsStore.Current;
+        var weather = _weatherService.Latest;
+        var sun = WeatherService.ComputeSunPosition(DateTime.Now, weather.SunriseLocal, weather.SunsetLocal);
 
         var win = new Window
         {
@@ -159,13 +224,30 @@ public partial class MainWindow
             WindowState = WindowState.Maximized,
             Topmost = true,
             ShowInTaskbar = false,
-            Background = new SolidColorBrush(Color.FromArgb(242, 7, 11, 18)),
+            Background = new SolidColorBrush(Color.FromArgb(245, 7, 11, 18)),
+        };
+
+        var rootGrid = new Grid();
+        var sceneView = new AmbientWeatherChristmasView(
+            weather,
+            cfg.WeatherBackdropEnabled,
+            cfg.ChristmasSceneEnabled);
+        rootGrid.Children.Add(sceneView);
+
+        var weatherInfo = new TextBlock
+        {
+            Text = $"{WeatherService.GetEmoji(weather.Kind, sun.IsNight)} {weather.TemperatureC}°C  ·  {weather.ConditionLabel}  ·  {weather.LocationName}",
+            Foreground = new SolidColorBrush(Color.FromArgb(225, 226, 232, 240)),
+            FontSize = 12.5,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 12),
+            Visibility = cfg.WeatherBackdropEnabled ? Visibility.Visible : Visibility.Collapsed,
         };
 
         var timerText = new TextBlock
         {
             Text = FormatSec(remaining),
-            Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+            Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
             FontFamily = new FontFamily("Cascadia Mono, Consolas"),
             FontSize = 86,
             FontWeight = FontWeights.SemiBold,
@@ -183,7 +265,7 @@ public partial class MainWindow
         var cueBody = new TextBlock
         {
             Text = "Look 20 feet away, roll your shoulders back, and drink a glass of water.",
-            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            Foreground = new SolidColorBrush(Color.FromArgb(230, 226, 232, 240)),
             FontSize = 14,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
@@ -193,7 +275,7 @@ public partial class MainWindow
             Content = "Hold 2s for Emergency Dismiss",
             Style = (Style)Application.Current.Resources["DangerButtonStyle"],
             Padding = new Thickness(16, 8, 16, 8),
-            Margin = new Thickness(0, 34, 0, 0),
+            Margin = new Thickness(0, 30, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Center,
         };
 
@@ -215,12 +297,30 @@ public partial class MainWindow
             emergencyBtn.Content = "Hold 2s for Emergency Dismiss";
         };
 
-        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        var stack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        stack.Children.Add(weatherInfo);
         stack.Children.Add(timerText);
         stack.Children.Add(cueTitle);
         stack.Children.Add(cueBody);
         stack.Children.Add(emergencyBtn);
-        win.Content = stack;
+
+        var card = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(132, 6, 10, 18)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(26),
+            Padding = new Thickness(42, 34, 42, 34),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = stack,
+        };
+        rootGrid.Children.Add(card);
+        win.Content = rootGrid;
 
         var countdown = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         countdown.Tick += (_, _) =>
@@ -246,6 +346,7 @@ public partial class MainWindow
             {
                 countdown.Stop();
                 holdTimer.Stop();
+                sceneView.Stop();
                 _breakWindow = null;
             }
         };

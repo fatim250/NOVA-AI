@@ -12,10 +12,10 @@
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>WindowsNotch</AssemblyName>
     <RootNamespace>WindowsNotch</RootNamespace>
-    <Version>3.6.1</Version>
-    <AssemblyVersion>3.6.1.0</AssemblyVersion>
-    <FileVersion>3.6.1.0</FileVersion>
-    <InformationalVersion>3.6.1-responsiveness-fix</InformationalVersion>
+    <Version>3.7.0</Version>
+    <AssemblyVersion>3.7.0.0</AssemblyVersion>
+    <FileVersion>3.7.0.0</FileVersion>
+    <InformationalVersion>3.7.0-weather-christmas</InformationalVersion>
     <Product>Windows Notch</Product>
     <Company>Windows Notch Contributors</Company>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

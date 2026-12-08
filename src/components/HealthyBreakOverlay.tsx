@@ -1,7 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { Mic, Send, ShieldAlert } from "lucide-react";
+import { Eye, Mic, MicOff, Send, Sparkles } from "lucide-react";
 import { JangoCompanion } from "./JangoCompanion";
+import { AmbientWeatherChristmasCanvas } from "./AmbientWeatherChristmasCanvas";
+import {
+  applyWeatherPreviewOverride,
+  computeMoonPhase,
+  computeSunPosition,
+  getWeatherEmoji,
+  isDecemberMonth,
+  type LocalWeatherSnapshot,
+  type WeatherPreviewMode,
+} from "../utils/weatherAndChristmas";
 import type { JangoMood } from "../types/windowsNotch";
 
 interface HealthyBreakOverlayProps {
@@ -13,25 +23,17 @@ interface HealthyBreakOverlayProps {
   onToggleVoice: () => void;
   isVoiceActive: boolean;
   onEmergencyDismiss: () => void;
+  weather: LocalWeatherSnapshot;
+  weatherEnabled: boolean;
+  christmasEnabled: boolean;
+  weatherPreviewOverride: WeatherPreviewMode;
 }
 
-const WELLNESS_CUES = [
-  {
-    title: "20-20-20 Eye Rest",
-    detail: "Look at an object at least 20 feet away for 20 seconds to relax your eye muscles.",
-  },
-  {
-    title: "Hydrate & Reset",
-    detail: "Drink a full glass of water and unclench your jaw and shoulders.",
-  },
-  {
-    title: "Neck & Shoulder Stretch",
-    detail: "Roll your shoulders back slowly five times and gently tilt your neck side to side.",
-  },
-  {
-    title: "Brief Walk",
-    detail: "Stand up, walk around the room for a minute, and let your wrists rest flat.",
-  },
+const PROMPTS = [
+  "Look 20 feet away and let your eye muscles soften.",
+  "Drop your shoulders, unclench your jaw, and take a slow breath in.",
+  "Stand up, roll your wrists gently, and stretch your upper back.",
+  "Hydrate with a sip of water before returning to deep focus.",
 ];
 
 export const HealthyBreakOverlay: React.FC<HealthyBreakOverlayProps> = ({
@@ -43,167 +45,219 @@ export const HealthyBreakOverlay: React.FC<HealthyBreakOverlayProps> = ({
   onToggleVoice,
   isVoiceActive,
   onEmergencyDismiss,
+  weather,
+  weatherEnabled,
+  christmasEnabled,
+  weatherPreviewOverride,
 }) => {
-  const [clockText, setClockText] = useState(() =>
-    new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-  );
-  const [prompt, setPrompt] = useState("");
+  const [promptIndex, setPromptIndex] = useState(0);
+  const [breathPhase, setBreathPhase] = useState<"Inhale" | "Hold" | "Exhale">("Inhale");
+  const [chatInput, setChatInput] = useState("");
   const [holdProgress, setHoldProgress] = useState(0);
-  const holdTimerRef = useRef<number | null>(null);
+  const holdStartRef = useRef<number | null>(null);
+  const holdRafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const id = window.setInterval(() => {
-      setClockText(
-        new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    const promptTimer = window.setInterval(() => {
+      setPromptIndex((prev) => (prev + 1) % PROMPTS.length);
+    }, 9000);
+    const breathTimer = window.setInterval(() => {
+      setBreathPhase((prev) =>
+        prev === "Inhale" ? "Hold" : prev === "Hold" ? "Exhale" : "Inhale"
       );
-    }, 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Block normal Escape / close shortcuts during healthy breaks; require Shift+Esc hold or emergency hold button
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.shiftKey) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+    }, 4000);
+    return () => {
+      clearInterval(promptTimer);
+      clearInterval(breathTimer);
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
-  const startEmergencyHold = () => {
-    const started = performance.now();
-    if (holdTimerRef.current) clearInterval(holdTimerRef.current);
-    holdTimerRef.current = window.setInterval(() => {
-      const elapsed = performance.now() - started;
-      const pct = Math.min(100, (elapsed / 2400) * 100);
-      setHoldProgress(pct);
-      if (pct >= 100) {
-        if (holdTimerRef.current) clearInterval(holdTimerRef.current);
-        onEmergencyDismiss();
-      }
-    }, 40);
-  };
-
-  const cancelEmergencyHold = () => {
-    if (holdTimerRef.current) {
-      clearInterval(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
+  const stopHold = () => {
+    holdStartRef.current = null;
+    if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
+    holdRafRef.current = null;
     setHoldProgress(0);
   };
 
+  const startHold = () => {
+    holdStartRef.current = performance.now();
+    const tick = (now: number) => {
+      if (holdStartRef.current === null) return;
+      const pct = Math.min(100, ((now - holdStartRef.current) / 3000) * 100);
+      setHoldProgress(pct);
+      if (pct >= 100) {
+        stopHold();
+        onEmergencyDismiss();
+        return;
+      }
+      holdRafRef.current = requestAnimationFrame(tick);
+    };
+    holdRafRef.current = requestAnimationFrame(tick);
+  };
+
+  useEffect(() => () => stopHold(), []);
+
+  const { weather: effectiveWeather, effectiveDate } = applyWeatherPreviewOverride(
+    weather,
+    weatherPreviewOverride
+  );
+  const sun = computeSunPosition(
+    effectiveDate,
+    effectiveWeather.sunriseIso,
+    effectiveWeather.sunsetIso
+  );
+  const moon = computeMoonPhase(effectiveDate);
+  const showChristmas = christmasEnabled && isDecemberMonth(effectiveDate);
+  const weatherEmoji = getWeatherEmoji(effectiveWeather.kind, sun.isNight);
+
   const mins = Math.floor(secondsRemaining / 60);
   const secs = secondsRemaining % 60;
-  const countdown = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-  const cueIdx = Math.floor(((totalSeconds - secondsRemaining) / 25) % WELLNESS_CUES.length);
-  const cue = WELLNESS_CUES[Math.max(0, cueIdx)];
-  const pctDone = totalSeconds > 0 ? ((totalSeconds - secondsRemaining) / totalSeconds) * 100 : 0;
+  const formatted = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  const progress = Math.max(0, Math.min(1, 1 - secondsRemaining / Math.max(1, totalSeconds)));
 
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.3 }}
-      className="fixed inset-0 z-50 bg-[#06080E]/92 backdrop-blur-3xl flex flex-col items-center justify-center px-6 text-slate-100"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Healthy break screen"
+      transition={{ duration: 0.35 }}
+      className="fixed inset-0 z-[90] bg-[#060910]/90 backdrop-blur-2xl flex flex-col items-center justify-center p-6 select-none overflow-hidden"
     >
-      <div className="w-full max-w-xl flex flex-col items-center text-center">
-        <div className="text-xs text-slate-400 font-mono tabular-nums tracking-wide">
-          {clockText} · Healthy Break Active
-        </div>
+      <AmbientWeatherChristmasCanvas
+        weather={effectiveWeather}
+        effectiveDate={effectiveDate}
+        weatherEnabled={weatherEnabled}
+        christmasEnabled={christmasEnabled}
+      />
 
-        <div className="mt-6">
-          <JangoCompanion mood={jangoMood} size={64} isSpeaking={isVoiceActive} />
-        </div>
-
-        <div className="mt-5 font-mono tabular-nums text-7xl font-semibold tracking-tight text-white">
-          {countdown}
-        </div>
-
-        <div className="w-64 h-1.5 rounded-full bg-white/10 overflow-hidden mt-4">
-          <div
-            className="h-full bg-sky-400 transition-all duration-500"
-            style={{ width: `${Math.min(100, Math.max(0, pctDone))}%` }}
-          />
-        </div>
-
-        <div className="mt-7 max-w-md">
-          <h2 className="text-lg font-semibold text-white font-display">{cue.title}</h2>
-          <p className="text-sm text-slate-300 mt-1.5 leading-relaxed">{cue.detail}</p>
-        </div>
-
-        {/* Jango remains available during the break */}
-        <div className="mt-8 w-full max-w-md bg-white/[0.04] border border-white/10 rounded-2xl p-4 text-left">
-          <div className="flex items-center justify-between gap-3 mb-2">
-            <span className="text-xs font-medium text-slate-300">
-              Jango stays available during your break
-            </span>
-            <button
-              type="button"
-              onClick={onToggleVoice}
-              className={`px-3 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                isVoiceActive
-                  ? "bg-emerald-500/25 border border-emerald-400/40 text-emerald-100"
-                  : "bg-white/8 border border-white/12 text-slate-200 hover:bg-white/14"
-              }`}
-            >
-              <Mic className="w-3.5 h-3.5" />
-              {isVoiceActive ? "Voice Live" : "Talk to Jango"}
-            </button>
-          </div>
-          {assistantReply && (
-            <p className="text-xs text-slate-300 leading-relaxed mb-3">{assistantReply}</p>
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!prompt.trim()) return;
-              onAskAssistant(prompt.trim());
-              setPrompt("");
-            }}
-            className="flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Ask Jango or say 'set break to 2 minutes'..."
-              className="flex-1 bg-black/40 border border-white/12 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
+      <div className="relative z-10 w-full max-w-md text-center space-y-5 rounded-3xl bg-black/42 backdrop-blur-2xl border border-white/14 px-7 py-7 shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
+        <div className="flex flex-col items-center gap-2.5">
+          <div className="relative">
+            <motion.div
+              animate={{
+                scale: breathPhase === "Inhale" ? 1.2 : breathPhase === "Hold" ? 1.2 : 0.94,
+                opacity: breathPhase === "Exhale" ? 0.35 : 0.65,
+              }}
+              transition={{ duration: 3.6, ease: "easeInOut" }}
+              className="absolute -inset-6 rounded-full bg-sky-500/18 blur-2xl"
             />
-            <button
-              type="submit"
-              className="px-3 py-2 rounded-xl bg-sky-500/20 border border-sky-400/35 text-xs font-medium text-sky-100 hover:bg-sky-500/30 transition-colors"
-              aria-label="Send message to Jango"
-            >
-              <Send className="w-3.5 h-3.5" />
-            </button>
-          </form>
+            <JangoCompanion
+              mood={jangoMood}
+              size={84}
+              gpuAccelerated
+              wearSantaHat={showChristmas}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-sky-200 font-medium tracking-wide uppercase">
+            <span className="inline-flex items-center gap-1.5">
+              <Eye className="w-3.5 h-3.5" />
+              Healthy Break · 20-20-20 Rest
+            </span>
+            {weatherEnabled && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 normal-case tracking-normal text-[11px] text-white/90">
+                <span>{weatherEmoji}</span>
+                <span className="tabular-nums font-semibold">{effectiveWeather.temperatureC}°C</span>
+                <span>· {effectiveWeather.conditionLabel}</span>
+                {sun.isNight && <span>· {moon.name}</span>}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Emergency-only hold-to-dismiss */}
-        <div className="mt-8 flex flex-col items-center gap-2">
+        {/* Circular countdown ring */}
+        <div className="relative mx-auto w-40 h-40 flex items-center justify-center">
+          <svg className="w-full h-full -rotate-90" viewBox="0 0 120 120">
+            <circle
+              cx="60"
+              cy="60"
+              r="52"
+              fill="none"
+              stroke="rgba(255,255,255,0.12)"
+              strokeWidth="6"
+            />
+            <circle
+              cx="60"
+              cy="60"
+              r="52"
+              fill="none"
+              stroke="#38BDF8"
+              strokeWidth="6"
+              strokeLinecap="round"
+              strokeDasharray={2 * Math.PI * 52}
+              strokeDashoffset={2 * Math.PI * 52 * (1 - progress)}
+              className="transition-all duration-700"
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <span className="text-4xl font-mono font-semibold text-white tabular-nums">
+              {formatted}
+            </span>
+            <span className="text-xs text-sky-200 mt-1 flex items-center gap-1">
+              <Sparkles className="w-3 h-3" />
+              {breathPhase}
+            </span>
+          </div>
+        </div>
+
+        <p className="text-sm text-slate-100 leading-relaxed min-h-[38px] px-2">
+          {assistantReply || PROMPTS[promptIndex]}
+        </p>
+
+        {/* Chat with Jango during break */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const clean = chatInput.trim();
+            if (!clean) return;
+            onAskAssistant(clean);
+            setChatInput("");
+          }}
+          className="flex items-center gap-2"
+        >
           <button
             type="button"
-            onPointerDown={startEmergencyHold}
-            onPointerUp={cancelEmergencyHold}
-            onPointerLeave={cancelEmergencyHold}
-            className="relative overflow-hidden px-4 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-slate-400 hover:text-slate-200 transition-colors flex items-center gap-2 select-none"
+            onClick={onToggleVoice}
+            aria-label="Toggle voice during break"
+            className={`p-2 rounded-xl border transition-colors ${
+              isVoiceActive
+                ? "bg-sky-500/25 border-sky-400/50 text-sky-100"
+                : "bg-white/[0.08] border-white/14 text-slate-200 hover:bg-white/14"
+            }`}
+          >
+            {isVoiceActive ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+          </button>
+          <input
+            type="text"
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder="Chat with Jango while resting..."
+            className="flex-1 bg-black/45 border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400/60"
+          />
+          <button
+            type="submit"
+            aria-label="Send message"
+            className="p-2 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-sky-100 transition-colors"
+          >
+            <Send className="w-4 h-4" />
+          </button>
+        </form>
+
+        {/* Emergency hold 3s to dismiss */}
+        <div className="pt-1">
+          <button
+            type="button"
+            onPointerDown={startHold}
+            onPointerUp={stopHold}
+            onPointerLeave={stopHold}
+            onPointerCancel={stopHold}
+            className="relative overflow-hidden px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/14 border border-white/15 text-xs font-medium text-slate-200 transition-colors"
           >
             <span
-              className="absolute inset-y-0 left-0 bg-rose-500/30 transition-[width] duration-75"
+              className="absolute inset-y-0 left-0 bg-rose-500/40 pointer-events-none"
               style={{ width: `${holdProgress}%` }}
             />
-            <ShieldAlert className="w-3.5 h-3.5 relative z-10 text-rose-400" />
-            <span className="relative z-10">
-              {holdProgress > 0
-                ? "Keep holding for emergency dismiss..."
-                : "Emergency exit only (hold 2.5s)"}
-            </span>
+            <span className="relative z-10">Hold 3s to end break early</span>
           </button>
         </div>
       </div>

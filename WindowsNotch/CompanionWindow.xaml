@@ -178,6 +178,17 @@
           </Canvas>
         </Border>
       </Border>
+
+      <!-- December Santa Hat perched atop the 3D robot head -->
+      <Canvas x:Name="BotSantaHat" Width="56" Height="26" Canvas.Left="21" Canvas.Top="-2" Visibility="Collapsed" IsHitTestVisible="False">
+        <Canvas.RenderTransform>
+          <RotateTransform Angle="-11" CenterX="26" CenterY="18"/>
+        </Canvas.RenderTransform>
+        <Path Data="M 6,19 C 11,4 27,-3 42,5 C 48,8 52,14 50,19 C 43,14 34,15 26,15 C 18,15 12,16 6,19 Z" Fill="#DC2626" Stroke="#991B1B" StrokeThickness="1.0"/>
+        <Path Data="M 13,12 C 19,5 30,2 39,7" Stroke="#55FFFFFF" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+        <Border Width="44" Height="8" CornerRadius="4" Canvas.Left="4" Canvas.Top="15" Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="0.8"/>
+        <Ellipse Width="10" Height="10" Canvas.Left="45" Canvas.Top="14" Fill="#FFFFFF" Stroke="#CBD5E1" StrokeThickness="0.8"/>
+      </Canvas>
     </Canvas>
   </Grid>
 </Window>

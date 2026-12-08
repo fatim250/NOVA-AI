@@ -7,6 +7,7 @@ interface JangoCompanionProps {
   isPlayingMusic?: boolean;
   isSpeaking?: boolean;
   gpuAccelerated?: boolean;
+  wearSantaHat?: boolean;
   onPoke?: () => void;
   onDoubleClickLove?: () => void;
   onHoverChange?: (hovering: boolean) => void;
@@ -24,6 +25,7 @@ export const JangoCompanion: React.FC<JangoCompanionProps> = ({
   isPlayingMusic = false,
   isSpeaking = false,
   gpuAccelerated = true,
+  wearSantaHat = false,
   onPoke,
   onDoubleClickLove,
   onHoverChange,
@@ -349,6 +351,47 @@ export const JangoCompanion: React.FC<JangoCompanionProps> = ({
             strokeLinecap="round"
             fill={mood === "surprised" ? "rgba(15,23,42,0.8)" : "none"}
           />
+
+          {/* December Santa Hat */}
+          {wearSantaHat && (
+            <g transform="translate(0, -3) rotate(-10 24 10)">
+              {/* Red velvet hat body */}
+              <path
+                d="M 10,12 C 13,0 24,-6 34,1 C 38,3.5 40.5,8.5 39,12 C 34,8 28,9 24,9 C 18,9 14,10 10,12 Z"
+                fill="#DC2626"
+                stroke="#991B1B"
+                strokeWidth="0.7"
+              />
+              {/* Hat highlight fold */}
+              <path
+                d="M 15,7 C 19,1.5 26,-1 32,2.5"
+                stroke="rgba(255,255,255,0.28)"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+                fill="none"
+              />
+              {/* Fluffy white cuff brim */}
+              <rect
+                x="8.5"
+                y="9.2"
+                width="29"
+                height="5.2"
+                rx="2.6"
+                fill="#F8FAFC"
+                stroke="#CBD5E1"
+                strokeWidth="0.6"
+              />
+              {/* Fluffy white pom-pom */}
+              <circle
+                cx="40.5"
+                cy="11.5"
+                r="3.3"
+                fill="#FFFFFF"
+                stroke="#CBD5E1"
+                strokeWidth="0.55"
+              />
+            </g>
+          )}
 
           {/* Subtle Sleepy Indicator */}
           {mood === "sleepy" && (

@@ -629,12 +629,143 @@ async function startServer() {
     });
   });
 
+  const weatherCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+
+  app.get("/api/weather", async (req, res) => {
+    let lat = typeof req.query.lat === "string" ? Number(req.query.lat) : Number.NaN;
+    let lon = typeof req.query.lon === "string" ? Number(req.query.lon) : Number.NaN;
+    let locationName = "Your Location";
+
+    const hasValidCoords =
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lon >= -180 &&
+      lon <= 180;
+
+    if (!hasValidCoords) {
+      // Keyless approximate IP geolocation
+      const geoController = new AbortController();
+      const geoTimeout = setTimeout(() => geoController.abort(), 3500);
+      try {
+        const geoResp = await fetch("https://get.geojs.io/v1/ip/geo.json", {
+          signal: geoController.signal,
+          headers: { Accept: "application/json" },
+        });
+        if (geoResp.ok) {
+          const geo = (await geoResp.json()) as {
+            latitude?: string;
+            longitude?: string;
+            city?: string;
+            region?: string;
+          };
+          const parsedLat = Number(geo.latitude);
+          const parsedLon = Number(geo.longitude);
+          if (Number.isFinite(parsedLat) && Number.isFinite(parsedLon)) {
+            lat = parsedLat;
+            lon = parsedLon;
+            locationName = [geo.city, geo.region].filter(Boolean).join(", ") || "Local Sky";
+          }
+        }
+      } catch {
+        // Fallback coordinates below
+      } finally {
+        clearTimeout(geoTimeout);
+      }
+    }
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      const hour = new Date().getHours();
+      const isDec = new Date().getMonth() === 11;
+      res.json({
+        locationName: "Local Sky",
+        temperatureC: isDec ? 1 : 17,
+        weatherCode: isDec ? 71 : 1,
+        windSpeedKmh: 10,
+        cloudCover: isDec ? 45 : 22,
+        isDay: hour >= 6 && hour < 18,
+        sunriseIso: null,
+        sunsetIso: null,
+        source: "fallback",
+      });
+      return;
+    }
+
+    const cacheKey = `${lat.toFixed(1)},${lon.toFixed(1)}`;
+    const cached = weatherCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    const meteoController = new AbortController();
+    const meteoTimeout = setTimeout(() => meteoController.abort(), 5000);
+    try {
+      const meteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
+        lat.toFixed(4)
+      )}&longitude=${encodeURIComponent(
+        lon.toFixed(4)
+      )}&current=temperature_2m,weather_code,wind_speed_10m,is_day,cloud_cover&daily=sunrise,sunset&forecast_days=1&timezone=auto`;
+      const meteoResp = await fetch(meteoUrl, {
+        signal: meteoController.signal,
+        headers: { Accept: "application/json" },
+      });
+      if (!meteoResp.ok) {
+        throw new Error(`Open-Meteo HTTP ${meteoResp.status}`);
+      }
+      const data = (await meteoResp.json()) as {
+        current?: {
+          temperature_2m?: number;
+          weather_code?: number;
+          wind_speed_10m?: number;
+          is_day?: number;
+          cloud_cover?: number;
+        };
+        daily?: {
+          sunrise?: string[];
+          sunset?: string[];
+        };
+      };
+
+      const payload = {
+        locationName,
+        temperatureC: Math.round(data.current?.temperature_2m ?? 14),
+        weatherCode: Math.trunc(data.current?.weather_code ?? 0),
+        windSpeedKmh: Math.round(data.current?.wind_speed_10m ?? 8),
+        cloudCover: Math.round(data.current?.cloud_cover ?? 20),
+        isDay: (data.current?.is_day ?? 1) === 1,
+        sunriseIso: data.daily?.sunrise?.[0] ?? null,
+        sunsetIso: data.daily?.sunset?.[0] ?? null,
+        source: "live",
+      };
+      weatherCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, payload });
+      res.json(payload);
+    } catch {
+      const hour = new Date().getHours();
+      const isDec = new Date().getMonth() === 11;
+      res.json({
+        locationName,
+        temperatureC: isDec ? 1 : 17,
+        weatherCode: isDec ? 71 : 1,
+        windSpeedKmh: 10,
+        cloudCover: isDec ? 45 : 22,
+        isDay: hour >= 6 && hour < 18,
+        sunriseIso: null,
+        sunsetIso: null,
+        source: "fallback",
+      });
+    } finally {
+      clearTimeout(meteoTimeout);
+    }
+  });
+
   app.get("/api/notch/source-bundle", async (_req, res) => {
     const fs = await import("fs/promises");
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
-      "RELEASE_NOTES_v3.6.0.md",
+      "RELEASE_NOTES_v3.7.0.md",
       "WindowsNotch/WindowsNotch.csproj",
       "WindowsNotch/app.manifest",
       "WindowsNotch/App.xaml",
@@ -657,6 +788,8 @@ async function startServer() {
       "WindowsNotch/Services/ContactsAndMessagingService.cs",
       "WindowsNotch/Services/DocumentWriterService.cs",
       "WindowsNotch/Services/ProfileAndMemoryService.cs",
+      "WindowsNotch/Services/WeatherService.cs",
+      "WindowsNotch/Services/AmbientSceneRenderer.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
     for (const relPath of allowlistedFiles) {
@@ -668,22 +801,22 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "3.6.0", files });
+    res.json({ version: "3.7.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "3.6.0",
-      latestVersion: "3.6.0",
+      currentVersion: "3.7.0",
+      latestVersion: "3.7.0",
       upToDate: true,
-      releaseName: "Release 3.6.0 — Watch & Help, Linked Phone, Messaging, Writer & Memory",
+      releaseName: "Release 3.7.0 — Live Weather & December Christmas Privacy/Standby/Break Scenes",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Watch and help: change-gated screen checking for clear code or homework mistakes",
-        "Private LAN Phone Link (6-digit pairing, battery, notifications, replies, Find My Phone, file sharing)",
-        "Nickname messaging with strict read-back confirmation, native .docx writer, wake word, talking due reminders, 300-exchange memory & music-aware live talk",
+        "Live local weather drawn big on Privacy, Standby Clock, and Break screens (sun arc, sunrise/sunset glow, real-phase moon & stars, clouds, rain splashes, layered snow, wind, fog, lightning)",
+        "December Christmas scene with twinkling top string lights, decorated tree, star & presents, snowbank, and Jango's Santa hat",
+        "Quick Control toggles: Control → 🎄 (Christmas) and Control → 🌦 (Weather)",
       ],
     });
   });

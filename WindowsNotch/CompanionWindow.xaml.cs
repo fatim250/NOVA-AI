@@ -76,6 +76,14 @@ public partial class CompanionWindow : Window
         };
     }
 
+    public void SetSantaHat(bool visible)
+    {
+        if (BotSantaHat is not null)
+        {
+            BotSantaHat.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     public void RoamFromNotch(double startLeft, double startTop, double? savedLeft, double? savedTop)
     {
         _isDocking = false;

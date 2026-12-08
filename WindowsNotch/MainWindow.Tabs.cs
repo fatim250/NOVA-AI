@@ -616,6 +616,25 @@ public partial class MainWindow
         ClapSensorBar.Visibility = cfg.ClapControlsEnabled ? Visibility.Visible : Visibility.Collapsed;
         ControlWifiBtn.Content = cfg.WifiEnabled ? "📶 Wi-Fi HUD" : "📶 Wi-Fi Off";
         ControlBtBtn.Content = cfg.BluetoothEnabled ? "ᛒ BT On" : "ᛒ BT Off";
+
+        var accentBtn = (Style)Application.Current.Resources["AccentButtonStyle"];
+        var emeraldBtn = (Style)Application.Current.Resources["EmeraldButtonStyle"];
+        var glassBtn = (Style)Application.Current.Resources["GlassButtonStyle"];
+        if (TileWeatherBackdrop is not null)
+        {
+            var snap = _weatherService.Latest;
+            TileWeatherBackdrop.Style = cfg.WeatherBackdropEnabled ? accentBtn : glassBtn;
+            TileWeatherBackdrop.Content = cfg.WeatherBackdropEnabled
+                ? $"🌦 {snap.TemperatureC}°C"
+                : "🌦 Weather Off";
+        }
+        if (TileChristmasScene is not null)
+        {
+            TileChristmasScene.Style = cfg.ChristmasSceneEnabled ? emeraldBtn : glassBtn;
+            TileChristmasScene.Content = cfg.ChristmasSceneEnabled
+                ? (WeatherService.IsDecember(DateTime.Now) ? "🎄 Christmas ON" : "🎄 Dec Scene")
+                : "🎄 Christmas Off";
+        }
         UpdateVoiceSetupUi();
     }
 
@@ -656,6 +675,29 @@ public partial class MainWindow
                 break;
             case "AutoUpdatesEnabled":
                 cfg.AutoUpdatesEnabled = !cfg.AutoUpdatesEnabled;
+                break;
+            case "WeatherBackdropEnabled":
+                cfg.WeatherBackdropEnabled = !cfg.WeatherBackdropEnabled;
+                if (cfg.WeatherBackdropEnabled)
+                {
+                    _ = System.Threading.Tasks.Task.Run(() => _weatherService.RefreshAsync());
+                }
+                ShowSpeechBubble(
+                    cfg.WeatherBackdropEnabled
+                        ? "Live weather backdrop turned on for Privacy, Standby & Break."
+                        : "Weather backdrop turned off.",
+                    JangoMood.Happy,
+                    speak: false);
+                break;
+            case "ChristmasSceneEnabled":
+                cfg.ChristmasSceneEnabled = !cfg.ChristmasSceneEnabled;
+                UpdateSeasonalDecorations();
+                ShowSpeechBubble(
+                    cfg.ChristmasSceneEnabled
+                        ? "December Christmas scene & Santa hat enabled!"
+                        : "Christmas scene turned off.",
+                    JangoMood.Happy,
+                    speak: false);
                 break;
         }
 
@@ -1792,8 +1834,8 @@ public partial class MainWindow
         CheckUpdateBtn.Content = "Checking...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         var summary = ok
-            ? $"Latest: {tag} · Current: v3.6.1"
-            : "v3.6.1 · Up to date";
+            ? $"Latest: {tag} · Current: v3.7.0"
+            : "v3.7.0 · Up to date";
         CheckUpdateBtn.Content = summary;
         PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "UPDATER");
     }

@@ -58,6 +58,10 @@ public sealed class AppSettings
     public string EncryptedInstagramToken { get; set; } = string.Empty;
     public string PairedPhoneName { get; set; } = string.Empty;
     public string EncryptedPhoneLinkKey { get; set; } = string.Empty;
+
+    // v3.7.0: Weather & December Christmas scenes on Privacy, Standby Clock & Break screens + Jango Santa hat
+    public bool WeatherBackdropEnabled { get; set; } = true;
+    public bool ChristmasSceneEnabled { get; set; } = true;
 }
 
 public sealed class ShelfEntryRecord

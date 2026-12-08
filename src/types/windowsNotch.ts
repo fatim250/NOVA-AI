@@ -191,6 +191,19 @@ export interface WindowsNotchSettings {
   phoneBatteryPercent: number;
   phonePairingCode: string;
   watchScreenActive: boolean;
+  weatherBackdropEnabled: boolean;
+  christmasSceneEnabled: boolean;
+  weatherPreviewOverride:
+    | "auto"
+    | "clear"
+    | "sunset"
+    | "night"
+    | "cloudy"
+    | "rain"
+    | "snow"
+    | "wind"
+    | "fog"
+    | "thunderstorm";
 }
 
 export interface PowerCountdownState {

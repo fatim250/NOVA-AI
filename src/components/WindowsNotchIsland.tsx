@@ -40,6 +40,10 @@ import {
   SearchTabView,
   TodoTabView,
 } from "./WindowsNotchTabsSecondary";
+import {
+  isDecemberMonth,
+  type LocalWeatherSnapshot,
+} from "../utils/weatherAndChristmas";
 import type {
   ChatConversation,
   DesktopWindowApp,
@@ -103,6 +107,7 @@ interface WindowsNotchIslandProps {
 
   // Control
   settings: WindowsNotchSettings;
+  localWeather: LocalWeatherSnapshot;
   userMemory: UserMemoryProfile;
   powerCountdown: PowerCountdownState | null;
   clapLevel: number;
@@ -355,6 +360,7 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                     isPlayingMusic={isPlaying}
                     isSpeaking={voiceStatus === "speaking"}
                     gpuAccelerated={settings.gpuAcceleratedJango}
+                    wearSantaHat={settings.christmasSceneEnabled && isDecemberMonth()}
                     onPoke={onPokeJango}
                     onDoubleClickLove={onDoubleClickJango}
                     onHoverChange={onHoverJango}
@@ -623,6 +629,7 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                     {activeTab === "control" && (
                       <ControlTabView
                         settings={settings}
+                        localWeather={props.localWeather}
                         userMemory={props.userMemory}
                         powerCountdown={powerCountdown}
                         clapLevel={props.clapLevel}

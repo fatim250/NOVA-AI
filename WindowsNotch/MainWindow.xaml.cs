@@ -52,6 +52,7 @@ public partial class MainWindow : Window
     private readonly PhoneLinkService _phoneLinkService = new();
     private readonly ScreenWatcherService _screenWatcher = new();
     private readonly OfflineWakeWordService _wakeWordService = new();
+    private readonly WeatherService _weatherService = new();
     private ContactsAndMessagingService _contactsService = null!;
     private ProfileAndMemoryService _profileMemoryService = null!;
     private DateTimeOffset _lastProactiveCheckUtc = DateTimeOffset.UtcNow.AddMinutes(-20);
@@ -145,7 +146,11 @@ public partial class MainWindow : Window
         UpdateVoiceSetupUi();
         UpdatePhoneLinkUi();
         UpdateWatchScreenUi();
+        UpdateSeasonalDecorations();
         SelectTab("Media");
+
+        _weatherService.WeatherUpdated += _ => Dispatcher.BeginInvoke(RefreshControlTilesUi);
+        _ = System.Threading.Tasks.Task.Run(() => _weatherService.RefreshAsync());
 
         _lyricsService.LyricsUpdated += () => Dispatcher.BeginInvoke(() => UpdateMediaUi(_mediaController.Latest));
         _voiceService.HypothesisReceived += OnVoiceHypothesis;
@@ -600,6 +605,7 @@ public partial class MainWindow : Window
         double startTop = Top + 8;
         _companionWindow.SetMood(_jangoMood);
         _companionWindow.SetMusicDancing(_mediaController.IsPlaying);
+        _companionWindow.SetSantaHat(_settingsStore.Current.ChristmasSceneEnabled && WeatherService.IsDecember(DateTime.Now));
         _companionWindow.RoamFromNotch(
             startLeft,
             startTop,
@@ -1084,6 +1090,13 @@ public partial class MainWindow : Window
             _tickCount++;
 
             UpdateCompactTelemetry(triggerPowerHudOnChange: true);
+
+            // Refresh local weather off-UI-thread every ~20 minutes without blocking
+            if (_tickCount % 1200 == 0)
+            {
+                _ = System.Threading.Tasks.Task.Run(() => _weatherService.RefreshAsync());
+                UpdateSeasonalDecorations();
+            }
 
             // Fullscreen detection
             bool fs = Win32Native.IsForegroundWindowFullscreen(_hwnd);

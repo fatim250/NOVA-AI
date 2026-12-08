@@ -49,6 +49,9 @@ export const DEFAULT_WINDOWS_NOTCH_SETTINGS: WindowsNotchSettings = {
   phoneBatteryPercent: 78,
   phonePairingCode: String(Math.floor(100000 + Math.random() * 900000)),
   watchScreenActive: false,
+  weatherBackdropEnabled: true,
+  christmasSceneEnabled: true,
+  weatherPreviewOverride: "auto",
 };
 
 export const INITIAL_MEDIA_TRACKS: MediaTrackItem[] = [

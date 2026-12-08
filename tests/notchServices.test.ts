@@ -16,6 +16,12 @@ import { appendMemoryInteraction, MEMORY_WINDOW_SIZE } from "../src/utils/memory
 import { buildQuickScheduleMs, parseNaturalLanguageTodo } from "../src/utils/todoParser";
 import { ClapSequenceClassifier } from "../src/utils/clapDetector";
 import { createAndDownloadSafeDocument } from "../src/utils/documentWriter";
+import {
+  computeMoonPhase,
+  computeSunPosition,
+  isDecemberMonth,
+  mapWmoWeatherCode,
+} from "../src/utils/weatherAndChristmas";
 
 test("settingsStore: defines all 4 required glass finishes with surface styles", () => {
   assert.deepEqual([...VALID_GLASS_FINISHES], [
@@ -290,27 +296,27 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.6.1 release metadata: WindowsNotch v3.6.1 workflow, modular services, Watch & Help, Phone Link, Messaging, Writer, Memory & release notes", () => {
+test("v3.7.0 release metadata: WindowsNotch v3.7.0 workflow, weather & Christmas services, anti-freeze guards & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.6.1");
+  assert.equal(pkg.version, "3.7.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.6.1</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.6.1.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.6.1.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.7.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.7.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.7.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.6.1.0"'));
+  assert.ok(manifest.includes('version="3.7.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.6.1-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.6.1"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.6.1.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.7.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.7.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.7.0.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest: true"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
@@ -489,9 +495,9 @@ test("v3.6.1 release metadata: WindowsNotch v3.6.1 workflow, modular services, W
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.6.1.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.7.0.md")),
     true,
-    "RELEASE_NOTES_v3.6.1.md must exist at repository root"
+    "RELEASE_NOTES_v3.7.0.md must exist at repository root"
   );
 
   // Anti-freeze / "Not Responding" regression guards
@@ -601,6 +607,8 @@ test("WindowsNotch v3.6.0: native WPF modular files, XAML StaticResources, every
     "Services/ContactsAndMessagingService.cs",
     "Services/DocumentWriterService.cs",
     "Services/ProfileAndMemoryService.cs",
+    "Services/WeatherService.cs",
+    "Services/AmbientSceneRenderer.cs",
   ];
   for (const rel of expectedFiles) {
     assert.equal(
@@ -710,6 +718,63 @@ test("documentWriter: generates safe .docx files with (2) non-overwrite numberin
   assert.equal(created.fileName, "Cover_Letter (2).docx");
   assert.ok(created.virtualPath.includes("Documents\\Letters\\Cover_Letter (2).docx"));
 });
+
+test("weatherAndChristmas v3.7.0: sun arc, sunrise/sunset orange glow, lunar phases, WMO codes, December Santa hat & WPF parity", () => {
+  // Sunrise / noon / sunset / night sun positions
+  const noon = computeSunPosition(new Date(2026, 11, 8, 12, 10, 0), "2026-12-08T06:30", "2026-12-08T17:50");
+  assert.equal(noon.isNight, false);
+  assert.ok(noon.altitude > 0.9, "Sun should be near zenith at solar noon");
+  assert.equal(noon.goldenFactor, 0, "Noon should not be golden orange");
+
+  const sunset = computeSunPosition(new Date(2026, 11, 8, 17, 25, 0), "2026-12-08T06:30", "2026-12-08T17:50");
+  assert.equal(sunset.isNight, false);
+  assert.ok(sunset.goldenFactor > 0.65, "Sunset should turn warm orange");
+
+  const night = computeSunPosition(new Date(2026, 11, 8, 22, 30, 0), "2026-12-08T06:30", "2026-12-08T17:50");
+  assert.equal(night.isNight, true);
+
+  // Known reference New Moon (2000-01-06 18:14 UTC) and Full Moon (~14.765 days later)
+  const newMoon = computeMoonPhase(new Date(Date.UTC(2000, 0, 6, 18, 14, 0)));
+  assert.equal(newMoon.name, "New Moon");
+  assert.ok(newMoon.illumination < 0.02);
+
+  const fullMoon = computeMoonPhase(new Date(Date.UTC(2000, 0, 21, 12, 36, 0)));
+  assert.equal(fullMoon.name, "Full Moon");
+  assert.ok(fullMoon.illumination > 0.98);
+
+  // WMO weather codes
+  assert.equal(mapWmoWeatherCode(0, 8).kind, "clear");
+  assert.equal(mapWmoWeatherCode(3, 12).kind, "cloudy");
+  assert.equal(mapWmoWeatherCode(45, 4).kind, "fog");
+  assert.equal(mapWmoWeatherCode(63, 18).kind, "rain");
+  assert.equal(mapWmoWeatherCode(73, 12).kind, "snow");
+  assert.equal(mapWmoWeatherCode(1, 35).kind, "wind");
+  assert.equal(mapWmoWeatherCode(95, 32).kind, "thunderstorm");
+
+  // December detection
+  assert.equal(isDecemberMonth(new Date(2026, 11, 8)), true);
+  assert.equal(isDecemberMonth(new Date(2026, 6, 8)), false);
+
+  // Native WPF parity checks
+  const wpfRoot = path.join(process.cwd(), "WindowsNotch");
+  const mainXaml = fs.readFileSync(path.join(wpfRoot, "MainWindow.xaml"), "utf8");
+  const compXaml = fs.readFileSync(path.join(wpfRoot, "CompanionWindow.xaml"), "utf8");
+  const voiceCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.VoiceAndActions.cs"), "utf8");
+  const rendererCs = fs.readFileSync(path.join(wpfRoot, "Services/AmbientSceneRenderer.cs"), "utf8");
+  const settingsCs = fs.readFileSync(path.join(wpfRoot, "Services/SettingsStore.cs"), "utf8");
+
+  assert.ok(mainXaml.includes('x:Name="TileWeatherBackdrop"'));
+  assert.ok(mainXaml.includes('x:Name="TileChristmasScene"'));
+  assert.ok(mainXaml.includes('x:Name="JangoSantaHat"'));
+  assert.ok(compXaml.includes('x:Name="BotSantaHat"'));
+  assert.ok(settingsCs.includes("WeatherBackdropEnabled"));
+  assert.ok(settingsCs.includes("ChristmasSceneEnabled"));
+  assert.ok(voiceCs.includes("new AmbientWeatherChristmasView("));
+  assert.ok(rendererCs.includes("DrawRealPhaseMoon"));
+  assert.ok(rendererCs.includes("DrawChristmasLightsTop"));
+  assert.ok(rendererCs.includes("DrawSnowbankAndTree"));
+});
+
 
 
 

@@ -37,6 +37,11 @@ import {
   Wifi,
   X,
 } from "lucide-react";
+import {
+  isDecemberMonth,
+  type LocalWeatherSnapshot,
+  type WeatherPreviewMode,
+} from "../utils/weatherAndChristmas";
 import type {
   DesktopWindowApp,
   MediaTrackItem,
@@ -553,6 +558,7 @@ export const ShelfTabView: React.FC<ShelfTabProps> = ({
 // ============================================================================
 interface ControlTabProps {
   settings: WindowsNotchSettings;
+  localWeather: LocalWeatherSnapshot;
   userMemory: UserMemoryProfile;
   powerCountdown: PowerCountdownState | null;
   clapLevel: number;
@@ -586,8 +592,22 @@ const GEMINI_LIVE_VOICES: Array<WindowsNotchSettings["geminiVoiceName"]> = [
   "Zephyr",
 ];
 
+const WEATHER_PREVIEW_MODES: Array<{ id: WeatherPreviewMode; label: string }> = [
+  { id: "auto", label: "Live" },
+  { id: "clear", label: "☀️ Sun" },
+  { id: "sunset", label: "🌅 Sunset" },
+  { id: "night", label: "🌙 Moon" },
+  { id: "cloudy", label: "☁️ Clouds" },
+  { id: "rain", label: "🌧️ Rain" },
+  { id: "snow", label: "🌨️ Snow" },
+  { id: "wind", label: "💨 Wind" },
+  { id: "fog", label: "🌫️ Fog" },
+  { id: "thunderstorm", label: "⛈️ Storm" },
+];
+
 export const ControlTabView: React.FC<ControlTabProps> = ({
   settings,
+  localWeather,
   userMemory,
   powerCountdown,
   clapLevel,
@@ -654,6 +674,8 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
     label: string;
     icon: React.ReactNode;
   }> = [
+    { key: "weatherBackdropEnabled", label: "🌦 Weather", icon: <span className="text-xs leading-none">🌦</span> },
+    { key: "christmasSceneEnabled", label: "🎄 Christmas", icon: <span className="text-xs leading-none">🎄</span> },
     { key: "watchScreenActive", label: "Watch Screen", icon: <Eye className="w-3.5 h-3.5" /> },
     { key: "phoneLinked", label: "Phone · Pair", icon: <Smartphone className="w-3.5 h-3.5" /> },
     { key: "voiceAssistantEnabled", label: "Voice Assistant", icon: <Sparkles className="w-3.5 h-3.5" /> },
@@ -796,6 +818,8 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
             : isPhoneChip
             ? phoneSetupOpen || Boolean(settings.phoneLinked)
             : Boolean(settings[item.key]);
+          const isWeatherChip = item.key === "weatherBackdropEnabled";
+          const isChristmasChip = item.key === "christmasSceneEnabled";
           const displayLabel = isVoiceChip
             ? `Voice · ${settings.geminiVoiceName || "Kore"}`
             : isPhoneChip
@@ -806,6 +830,16 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
             ? settings.watchScreenActive
               ? "Watching..."
               : "Watch Screen"
+            : isWeatherChip
+            ? settings.weatherBackdropEnabled
+              ? `Weather · ${localWeather.temperatureC}°C`
+              : "Weather Off"
+            : isChristmasChip
+            ? settings.christmasSceneEnabled
+              ? isDecemberMonth()
+                ? "Christmas ON"
+                : "Christmas (Dec)"
+              : "Christmas Off"
             : item.label;
           return (
             <button
@@ -827,6 +861,8 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
               className={`px-2.5 py-2 rounded-xl border text-left transition-colors flex items-center justify-between gap-1.5 ${
                 isWatchChip && settings.watchScreenActive
                   ? "bg-emerald-500/18 border-emerald-400/45 text-emerald-100"
+                  : isChristmasChip && active
+                  ? "bg-emerald-500/16 border-emerald-400/40 text-emerald-100"
                   : active
                   ? "bg-sky-500/14 border-sky-400/35 text-white"
                   : "bg-white/[0.03] border-white/8 text-slate-400 hover:text-slate-200"
@@ -840,6 +876,59 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
             </button>
           );
         })}
+      </div>
+
+      {/* Weather & December Christmas Scene Strip */}
+      <div className="rounded-xl bg-white/[0.035] border border-white/10 p-2.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[11px] text-slate-200">
+            <span className="font-semibold text-white">
+              🌦 Ambient Privacy, Standby &amp; Break Sky
+            </span>
+            <span className="text-slate-400">
+              {" "}
+              · {localWeather.locationName} ({localWeather.temperatureC}°C, {localWeather.conditionLabel})
+              {settings.christmasSceneEnabled && isDecemberMonth() ? " · 🎄 Santa Hat & Tree Active" : ""}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenPrivacyScreen}
+              className="px-2 py-0.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-[10px] font-medium text-sky-100"
+            >
+              Open Standby
+            </button>
+            <button
+              type="button"
+              onClick={onStartBreakNow}
+              className="px-2 py-0.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-[10px] font-medium text-emerald-100"
+            >
+              Open Break
+            </button>
+          </div>
+        </div>
+        {settings.weatherBackdropEnabled && (
+          <div className="flex flex-wrap items-center gap-1">
+            {WEATHER_PREVIEW_MODES.map((m) => {
+              const selected = (settings.weatherPreviewOverride || "auto") === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ weatherPreviewOverride: m.id })}
+                  className={`px-2 py-0.5 rounded-lg border text-[10px] transition-colors ${
+                    selected
+                      ? "bg-sky-500/25 border-sky-400/45 text-white font-medium"
+                      : "bg-white/[0.04] border-white/10 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Private Local Wi-Fi Phone Link Drawer (Notch Island for Android) */}

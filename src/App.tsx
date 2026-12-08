@@ -25,6 +25,11 @@ import { LocalMicrophoneClapMonitor } from "./utils/clapDetector";
 import { buildQuickScheduleMs, parseNaturalLanguageTodo } from "./utils/todoParser";
 import { createAndDownloadSafeDocument } from "./utils/documentWriter";
 import {
+  createFallbackWeather,
+  fetchLocalWeather,
+  type LocalWeatherSnapshot,
+} from "./utils/weatherAndChristmas";
+import {
   createInitialTodos,
   DEFAULT_WINDOWS_NOTCH_SETTINGS,
   INITIAL_ACTIVITY_JOBS,
@@ -71,7 +76,24 @@ export default function App() {
   const [fullscreenAppActive, setFullscreenAppActive] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [usbDeviceConnected, setUsbDeviceConnected] = useState(true);
-  const [updateStatus, setUpdateStatus] = useState("Release 3.6.1 · Up to date (SHA-256 verified)");
+  const [updateStatus, setUpdateStatus] = useState("Release 3.7.0 · Up to date (SHA-256 verified)");
+  const [localWeather, setLocalWeather] = useState<LocalWeatherSnapshot>(() =>
+    createFallbackWeather()
+  );
+
+  useEffect(() => {
+    let active = true;
+    const loadWeather = async () => {
+      const snap = await fetchLocalWeather();
+      if (active) setLocalWeather(snap);
+    };
+    void loadWeather();
+    const id = window.setInterval(() => void loadWeather(), 20 * 60 * 1000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, []);
 
   // Persisted local sections (mirroring %APPDATA%\WindowsNotch)
   const [settings, setSettings] = useState<WindowsNotchSettings>(() =>
@@ -1756,6 +1778,7 @@ export default function App() {
           }}
           onRemoveShelfItem={(id) => setShelfItems((prev) => prev.filter((x) => x.id !== id))}
           settings={settings}
+          localWeather={localWeather}
           userMemory={userMemory}
           powerCountdown={powerCountdown}
           clapLevel={clapLevel}
@@ -2260,6 +2283,10 @@ export default function App() {
               setBreakActive(false);
               sayAsJango("Break dismissed via emergency hold.", "neutral", 3200);
             }}
+            weather={localWeather}
+            weatherEnabled={settings.weatherBackdropEnabled ?? true}
+            christmasEnabled={settings.christmasSceneEnabled ?? true}
+            weatherPreviewOverride={settings.weatherPreviewOverride ?? "auto"}
           />
         )}
       </AnimatePresence>
@@ -2267,7 +2294,13 @@ export default function App() {
       {/* PRIVACY & STANDBY SCREEN OVERLAY */}
       <AnimatePresence>
         {privacyOpen && !desktopLocked && !fullscreenAppActive && (
-          <PrivacyStandbyOverlay onWake={() => setPrivacyOpen(false)} />
+          <PrivacyStandbyOverlay
+            onWake={() => setPrivacyOpen(false)}
+            weather={localWeather}
+            weatherEnabled={settings.weatherBackdropEnabled ?? true}
+            christmasEnabled={settings.christmasSceneEnabled ?? true}
+            weatherPreviewOverride={settings.weatherPreviewOverride ?? "auto"}
+          />
         )}
       </AnimatePresence>
 
