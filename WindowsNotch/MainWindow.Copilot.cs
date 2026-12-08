@@ -275,8 +275,7 @@ public partial class MainWindow
             if (_settingsStore.Current.TtsVoiceEnabled)
             {
                 _voiceService.Speak(
-                    $"Draft ready for {analysis.ContactName} on {analysis.Platform}. Click Send or say yes, send it to approve.",
-                    userInitiated: true);
+                    $"Draft ready for {analysis.ContactName} on {analysis.Platform}. Click Send or say yes, send it to approve.");
             }
         });
     }
