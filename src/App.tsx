@@ -89,7 +89,7 @@ export default function App() {
   const [fullscreenAppActive, setFullscreenAppActive] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [usbDeviceConnected, setUsbDeviceConnected] = useState(true);
-  const [updateStatus, setUpdateStatus] = useState("Release 3.8.0 · Up to date (SHA-256 verified)");
+  const [updateStatus, setUpdateStatus] = useState("Release 3.9.0 · Up to date (SHA-256 verified)");
   const [localWeather, setLocalWeather] = useState<LocalWeatherSnapshot>(() =>
     createFallbackWeather()
   );
@@ -2632,7 +2632,7 @@ export default function App() {
             <div className="p-6 md:p-8 flex-1 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
               <div className="md:col-span-7 space-y-3">
                 <div className="text-[11px] font-mono text-sky-300/90">
-                  Windows Notch · Release 3.8.0 · Writing Copilot · Browser Chat Copilot · Weather &amp; Christmas
+                  Windows Notch · Release 3.9.0 · App &amp; Chrome Profile Launcher · CDP/Vision DM Copilot · Weather &amp; Christmas
                 </div>
                 <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white leading-tight">
                   Hover or click the floating pill above to explore all 9 tabs.

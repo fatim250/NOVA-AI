@@ -31,7 +31,10 @@ import {
   findLatestUndoableEntry,
   getContextActionsForApp,
   markAuditEntryUndone,
+  parseChromeLocalStateProfiles,
   parseCopilotCommand,
+  parseMultiStepActionPlan,
+  resolveChromeProfileFromLocalState,
   sanitizeBrowserProfileName,
   validateSafeHttpsUrl,
 } from "../src/utils/writingAndCopilot";
@@ -309,27 +312,27 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.8.0 release metadata: WindowsNotch v3.8.0 workflow, Writing & Browser Copilot, Weather & Christmas, anti-freeze guards & release notes", () => {
+test("v3.9.0 release metadata: WindowsNotch v3.9.0 workflow, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.8.0");
+  assert.equal(pkg.version, "3.9.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.8.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.8.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.8.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>3.9.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>3.9.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>3.9.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.8.0.0"'));
+  assert.ok(manifest.includes('version="3.9.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.8.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.8.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.8.0.md"));
+  assert.ok(workflow.includes("WindowsNotch-v3.9.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v3.9.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v3.9.0.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest: true"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
@@ -508,9 +511,9 @@ test("v3.8.0 release metadata: WindowsNotch v3.8.0 workflow, Writing & Browser C
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.8.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.9.0.md")),
     true,
-    "RELEASE_NOTES_v3.8.0.md must exist at repository root"
+    "RELEASE_NOTES_v3.9.0.md must exist at repository root"
   );
 
   // Anti-freeze / "Not Responding" regression guards
@@ -624,6 +627,8 @@ test("WindowsNotch v3.8.0: native WPF modular files, XAML StaticResources, every
     "Services/WeatherService.cs",
     "Services/AmbientSceneRenderer.cs",
     "Services/WritingAssistantService.cs",
+    "Services/SafeAppManager.cs",
+    "Services/CommandParser.cs",
     "Services/BrowserChatCopilot.cs",
     "Services/AuditAndUndoService.cs",
   ];
@@ -949,11 +954,30 @@ test("WindowsNotch v3.8.0 native WPF & server parity: Ctrl+Shift+G, ArgumentList
   assert.ok(writingCs.includes("CleanDictationText"));
 
   // Safe non-shell profile launch & mandatory human-in-the-loop gate
-  assert.ok(browserCs.includes("SanitizeProfileDirectory"));
-  assert.ok(browserCs.includes("TryValidateHttpsUrl"));
-  assert.ok(browserCs.includes("UseShellExecute = false"));
-  assert.ok(browserCs.includes("psi.ArgumentList.Add"));
+  const safeAppCs = fs.readFileSync(path.join(wpfRoot, "Services/SafeAppManager.cs"), "utf8");
+  const cmdParserCs = fs.readFileSync(path.join(wpfRoot, "Services/CommandParser.cs"), "utf8");
+
+  assert.ok(safeAppCs.includes("SanitizeProfileDirectory"));
+  assert.ok(safeAppCs.includes("TryValidateHttpsUrl"));
+  assert.ok(safeAppCs.includes("UseShellExecute = false"));
+  assert.ok(safeAppCs.includes("psi.ArgumentList.Add"));
+  assert.ok(safeAppCs.includes("ParseLocalStateProfiles"));
+  assert.ok(safeAppCs.includes("info_cache"));
+  assert.ok(safeAppCs.includes("App Paths"));
+  assert.ok(safeAppCs.includes("shell:AppsFolder"));
+  assert.ok(safeAppCs.includes("--remote-debugging-port="));
+
   assert.ok(browserCs.includes("ChatSendGateStateMachine"));
+  assert.ok(browserCs.includes("ClientWebSocket"));
+  assert.ok(browserCs.includes("TryValidateLocalCdpWebSocketUrl"));
+  assert.ok(browserCs.includes("CaptureWindowJpegBytes"));
+  assert.ok(browserCs.includes("DeliverApprovedReplyAsync"));
+  assert.ok(coreCs.includes("SendEnter"));
+  assert.ok(coreCs.includes("CaptureWindowJpegBytes"));
+  assert.ok(cmdParserCs.includes("ActionStepKind.LaunchApp"));
+  assert.ok(cmdParserCs.includes("ActionStepKind.LaunchBrowserProfile"));
+  assert.ok(cmdParserCs.includes("ActionStepKind.OpenAndAnalyzeChat"));
+  assert.ok(cmdParserCs.includes("ActionStepKind.SendApprovedReply"));
 
   // JSONL audit trail & persisted local preferences
   assert.ok(auditCs.includes("audit.jsonl"));
@@ -962,7 +986,7 @@ test("WindowsNotch v3.8.0 native WPF & server parity: Ctrl+Shift+G, ArgumentList
   assert.ok(settingsCs.includes("DefaultChromeProfile"));
   assert.ok(settingsCs.includes("ChromeProfileAliases"));
 
-  // XAML cards & context action bar
+  // XAML cards & context action bar (including Send, Edit, Regenerate, Cancel)
   for (const xName of [
     "ContextActionBar",
     "ContextAppLabel",
@@ -971,21 +995,103 @@ test("WindowsNotch v3.8.0 native WPF & server parity: Ctrl+Shift+G, ArgumentList
     "PromptTypoFixBtn",
     "WritingFixCardBorder",
     "ChatCopilotCardBorder",
+    "ChatCopilotEditBtn",
+    "ChatCopilotSendBtn",
+    "ChatCopilotRegenerateBtn",
+    "ChatCopilotCancelBtn",
   ]) {
-    assert.ok(mainXaml.includes(`x:Name="${xName}"`), `Missing v3.8.0 x:Name="${xName}" in MainWindow.xaml`);
+    assert.ok(mainXaml.includes(`x:Name="${xName}"`), `Missing v3.9.0 x:Name="${xName}" in MainWindow.xaml`);
   }
 
   // Server endpoints
   assert.ok(serverTs.includes('app.post("/api/writing/fix"'));
   assert.ok(serverTs.includes('app.post("/api/chat-copilot/analyze"'));
   assert.ok(serverTs.includes('"WindowsNotch/MainWindow.Copilot.cs"'));
+  assert.ok(serverTs.includes('"WindowsNotch/Services/SafeAppManager.cs"'));
+  assert.ok(serverTs.includes('"WindowsNotch/Services/CommandParser.cs"'));
 
-  // Regression guards for C# WPF compilation (CS1061 / CS0246 / CS8132 / CS1739)
+  // Regression guards for C# WPF compilation (CS1061 / CS0246 / CS8132 / CS1739 / CS0029)
   const copilotCs = fs.readFileSync(path.join(wpfRoot, "MainWindow.Copilot.cs"), "utf8");
   assert.equal(copilotCs.includes("_chatService.Threads"), false, "Use _chatThreads, not _chatService.Threads");
   assert.equal(copilotCs.includes("ChatMessageRecord"), false, "Use ChatThreadVm tuple Messages, not ChatMessageRecord");
   assert.equal(/_voiceService\.Speak\([^)]*userInitiated/.test(copilotCs), false, "VoiceAssistantService.Speak only accepts (string text)");
   assert.ok(mainCs.includes("var (procName, winTitle, _) = Win32Native.GetForegroundAppSummary(_hwnd);"), "GetForegroundAppSummary returns a 3-tuple");
+  assert.ok(mainCs.includes("_browserCopilot = new BrowserChatCopilot(_appManager);"), "_browserCopilot must be initialized in MainWindow ctor");
+  assert.ok(browserCs.includes("new ArraySegment<byte>(buffer)"), "ClientWebSocket.ReceiveAsync must use ArraySegment<byte>");
+});
+
+test("v3.9.0 Chrome Local State resolution & multi-step CommandParser action plans", () => {
+  const sampleLocalState = JSON.stringify({
+    profile: {
+      info_cache: {
+        Default: { name: "Personal", user_name: "fatim.personal@gmail.com" },
+        "Profile 1": { name: "Work", user_name: "fatim@company.com" },
+        "Profile 2": { shortcut_name: "Creator Studio", gaia_name: "Creator" },
+        "../evil": { name: "Blocked" },
+      },
+    },
+  });
+
+  // 1. Chrome Local State profile name -> --profile-directory resolution
+  const parsedProfiles = parseChromeLocalStateProfiles(sampleLocalState, "chrome");
+  assert.equal(parsedProfiles.length, 3, "Unsafe '../evil' profile key must be filtered out");
+
+  assert.equal(resolveChromeProfileFromLocalState("Work", sampleLocalState).directoryName, "Profile 1");
+  assert.equal(resolveChromeProfileFromLocalState("Personal", sampleLocalState).directoryName, "Default");
+  assert.equal(resolveChromeProfileFromLocalState("Profile 1", sampleLocalState).directoryName, "Profile 1");
+  assert.equal(resolveChromeProfileFromLocalState("1", sampleLocalState).directoryName, "Profile 1");
+  assert.equal(resolveChromeProfileFromLocalState("Creator", sampleLocalState).directoryName, "Profile 2");
+
+  const missingProfile = resolveChromeProfileFromLocalState("NonExistent", sampleLocalState);
+  assert.equal(missingProfile.found, false);
+  assert.equal(missingProfile.directoryName, null);
+  assert.equal(missingProfile.available.length, 3, "Should return available profiles for actionable error pill");
+
+  // 2. Multi-step command parsing: "open chrome profile 1 then open instagram and check Person1"
+  const chained1 = parseMultiStepActionPlan("open chrome profile 1 then open instagram and check Person1");
+  assert.equal(chained1.hasActionSteps, true);
+  assert.equal(chained1.steps.length, 2);
+  assert.equal(chained1.steps[0].kind, "LaunchBrowserProfile");
+  assert.equal(chained1.steps[0].browser, "chrome");
+  assert.equal(chained1.steps[0].profileQuery, "Profile 1");
+  assert.equal(chained1.steps[0].targetUrl, "https://www.instagram.com/direct/inbox/");
+  assert.equal(chained1.steps[1].kind, "OpenAndAnalyzeChat");
+  assert.equal(chained1.steps[1].platform, "Instagram");
+  assert.equal(chained1.steps[1].contactName, "Person1");
+
+  const chained2 = parseMultiStepActionPlan(
+    "Open Chrome profile Work, open Instagram, check my messages with Person1, analyze our conversation, and help me reply / flirt naturally"
+  );
+  assert.equal(chained2.steps.length, 2);
+  assert.equal(chained2.steps[0].profileQuery, "Work");
+  assert.equal(chained2.steps[1].contactName, "Person1");
+  assert.equal(chained2.steps[1].goalTone, "flirt naturally");
+
+  // Desktop app launches vs Notch tabs
+  const launchSpotify = parseMultiStepActionPlan("open Spotify");
+  assert.equal(launchSpotify.steps.length, 1);
+  assert.equal(launchSpotify.steps[0].kind, "LaunchApp");
+  assert.equal(launchSpotify.steps[0].appName, "Spotify");
+
+  const launchChainedApps = parseMultiStepActionPlan("open VS Code and open Discord");
+  assert.equal(launchChainedApps.steps.length, 2);
+  assert.equal(launchChainedApps.steps[0].appName, "VS Code");
+  assert.equal(launchChainedApps.steps[1].appName, "Discord");
+
+  // Notch tab name stays delegated to tab router (not LaunchApp)
+  assert.equal(parseMultiStepActionPlan("open media").hasActionSteps, false);
+
+  // 3. SendApprovedReply command + safety gate enforcement
+  const sendCmd = parseMultiStepActionPlan("Yes, send it");
+  assert.equal(sendCmd.steps[0].kind, "SendApprovedReply");
+
+  const gate = new ChatSendGateMachine();
+  gate.stageDraft("Looking forward to catching up!");
+  assert.throws(() => gate.executeSend(() => {}), "SendApprovedReply must never execute without explicit approval");
+  gate.approveExplicitly();
+  let delivered = "";
+  gate.executeSend((txt) => { delivered = txt; });
+  assert.equal(delivered, "Looking forward to catching up!");
 });
 
 

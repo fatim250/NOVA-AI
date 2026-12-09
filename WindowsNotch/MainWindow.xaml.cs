@@ -54,7 +54,8 @@ public partial class MainWindow : Window
     private readonly OfflineWakeWordService _wakeWordService = new();
     private readonly WeatherService _weatherService = new();
     private readonly WritingAssistantService _writingService = new();
-    private readonly BrowserChatCopilot _browserCopilot = new();
+    private readonly SafeAppManager _appManager = new();
+    private readonly BrowserChatCopilot _browserCopilot;
     private AuditAndUndoService _auditService = null!;
     private ContactsAndMessagingService _contactsService = null!;
     private ProfileAndMemoryService _profileMemoryService = null!;
@@ -88,6 +89,7 @@ public partial class MainWindow : Window
     public MainWindow(string[]? startupArgs = null)
     {
         _startupArgs = startupArgs ?? Environment.GetCommandLineArgs();
+        _browserCopilot = new BrowserChatCopilot(_appManager);
         RenderOptions.ProcessRenderMode = RenderMode.Default;
 
         InitializeComponent();

@@ -765,7 +765,7 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
-      "RELEASE_NOTES_v3.8.0.md",
+      "RELEASE_NOTES_v3.9.0.md",
       "WindowsNotch/WindowsNotch.csproj",
       "WindowsNotch/app.manifest",
       "WindowsNotch/App.xaml",
@@ -792,6 +792,8 @@ async function startServer() {
       "WindowsNotch/Services/WeatherService.cs",
       "WindowsNotch/Services/AmbientSceneRenderer.cs",
       "WindowsNotch/Services/WritingAssistantService.cs",
+      "WindowsNotch/Services/SafeAppManager.cs",
+      "WindowsNotch/Services/CommandParser.cs",
       "WindowsNotch/Services/BrowserChatCopilot.cs",
       "WindowsNotch/Services/AuditAndUndoService.cs",
     ];
@@ -805,22 +807,22 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "3.8.0", files });
+    res.json({ version: "3.9.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "3.8.0",
-      latestVersion: "3.8.0",
+      currentVersion: "3.9.0",
+      latestVersion: "3.9.0",
       upToDate: true,
-      releaseName: "Release 3.8.0 — Writing Copilot, Profile-Aware Browser Chat Copilot & Smart Undo",
+      releaseName: "Release 3.9.0 — Universal App Launcher, Chrome Local State Profiles & CDP/Vision DM Copilot",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Real-Time Writing & Typo Copilot (Ctrl+Shift+G or 'Fix my text') with Natural, Professional & Witty/Casual tones, live prompt-bar auto-fix, and dictation cleanup",
-        "Profile-Aware Browser & Chat Copilot: launches Chrome/Edge profiles safely (--profile-directory), analyzes conversation tone, suggests 3 reply styles, and enforces explicit confirmation before sending",
-        "Universal Context-Aware Action Bar, JSONL Action Audit & one-click Undo, plus preserved v3.7.0 Weather & December Christmas scenes",
+        "Universal Windows App Launcher (SafeAppManager.cs): focuses already-running windows via Win32, resolves Registry App Paths, Start Menu .lnk shortcuts, and Store/UWP AppsFolder AUMIDs",
+        "Exact Chrome & Edge Local State profile discovery (maps folder names like 'Profile 1' and friendly names like 'Work' to --profile-directory) with safe ArgumentList launching & CDP port 9222",
+        "Multi-step CommandParser + Chrome CDP / UI Automation + Gemini Vision DM Copilot with mandatory human-in-the-loop Send / Edit / Regenerate / Cancel approval gate",
       ],
     });
   });

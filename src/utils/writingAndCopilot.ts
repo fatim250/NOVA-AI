@@ -690,3 +690,305 @@ export function findLatestUndoableEntry(entries: AuditLogEntry[]): AuditLogEntry
 export function markAuditEntryUndone(entries: AuditLogEntry[], entryId: string): AuditLogEntry[] {
   return entries.map((e) => (e.id === entryId ? { ...e, undone: true } : e));
 }
+
+// ============================================================================
+// v3.9.0: Chrome / Edge Local State Profile Resolution & Multi-Step Action Plan
+// ============================================================================
+export interface BrowserProfileRecord {
+  directoryName: string;
+  displayName: string;
+  userName: string;
+  browser: BrowserKind;
+}
+
+export interface ProfileResolutionResult {
+  found: boolean;
+  directoryName: string | null;
+  available: BrowserProfileRecord[];
+}
+
+export type MultiStepActionKind =
+  | "LaunchApp"
+  | "LaunchBrowserProfile"
+  | "OpenAndAnalyzeChat"
+  | "SendApprovedReply"
+  | "CancelSend"
+  | "WritingFix"
+  | "UndoLast";
+
+export interface MultiStepAction {
+  kind: MultiStepActionKind;
+  appName?: string;
+  browser?: BrowserKind;
+  profileQuery?: string;
+  targetUrl?: string;
+  platform?: "Instagram" | "WhatsApp" | "Telegram" | "Messenger";
+  contactName?: string;
+  goalTone?: string;
+  messageText?: string;
+  writingTone?: WritingTone;
+}
+
+export interface MultiStepActionPlan {
+  steps: MultiStepAction[];
+  hasActionSteps: boolean;
+}
+
+/**
+ * Parses Chrome/Edge Local State JSON (`profile.info_cache`) into sanitized profile entries.
+ */
+export function parseChromeLocalStateProfiles(
+  localStateJson: string,
+  browser: BrowserKind = "chrome"
+): BrowserProfileRecord[] {
+  if (!localStateJson || !localStateJson.trim()) return [];
+  try {
+    const parsed = JSON.parse(localStateJson) as {
+      profile?: { info_cache?: Record<string, Record<string, unknown>> };
+    };
+    const cache = parsed?.profile?.info_cache;
+    if (!cache || typeof cache !== "object") return [];
+
+    const profiles: BrowserProfileRecord[] = [];
+    for (const [dirKey, entry] of Object.entries(cache)) {
+      const safeDir = sanitizeBrowserProfileName(dirKey);
+      if (!safeDir || !entry || typeof entry !== "object") continue;
+
+      const displayName =
+        (typeof entry.name === "string" && entry.name.trim()) ||
+        (typeof entry.shortcut_name === "string" && entry.shortcut_name.trim()) ||
+        (typeof entry.gaia_name === "string" && entry.gaia_name.trim()) ||
+        safeDir;
+      const userName = typeof entry.user_name === "string" ? entry.user_name.trim() : "";
+
+      profiles.push({
+        directoryName: safeDir,
+        displayName,
+        userName,
+        browser,
+      });
+    }
+    return profiles;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resolves either a folder name ("Profile 1", "Default") or a friendly display name ("Work", "Personal")
+ * against parsed Local State profiles to the exact `--profile-directory` value.
+ */
+export function resolveChromeProfileFromLocalState(
+  profileQuery: string,
+  localStateJson: string,
+  browser: BrowserKind = "chrome"
+): ProfileResolutionResult {
+  const available = parseChromeLocalStateProfiles(localStateJson, browser);
+  let query = (profileQuery ?? "").trim();
+  if (!query) {
+    return {
+      found: true,
+      directoryName: available[0]?.directoryName ?? "Default",
+      available,
+    };
+  }
+  if (/^\d{1,2}$/.test(query)) {
+    query = `Profile ${query}`;
+  }
+  const qLower = query.toLowerCase();
+
+  if (available.length > 0) {
+    const byDir = available.find((p) => p.directoryName.toLowerCase() === qLower);
+    if (byDir) return { found: true, directoryName: byDir.directoryName, available };
+
+    const byName = available.find(
+      (p) =>
+        p.displayName.toLowerCase() === qLower ||
+        (p.userName && p.userName.toLowerCase() === qLower)
+    );
+    if (byName) return { found: true, directoryName: byName.directoryName, available };
+
+    const byPartial = available.find(
+      (p) =>
+        p.displayName.toLowerCase().includes(qLower) ||
+        (p.userName && p.userName.toLowerCase().startsWith(`${qLower}@`))
+    );
+    if (byPartial) return { found: true, directoryName: byPartial.directoryName, available };
+
+    return { found: false, directoryName: null, available };
+  }
+
+  const safeDir = sanitizeBrowserProfileName(query);
+  if (safeDir && (/^default$/i.test(safeDir) || /^profile\s+\d{1,2}$/i.test(safeDir))) {
+    return { found: true, directoryName: safeDir, available };
+  }
+  return { found: false, directoryName: null, available };
+}
+
+const NOTCH_TAB_NAMES = new Set([
+  "media",
+  "apps",
+  "shelf",
+  "control",
+  "controls",
+  "chats",
+  "chat",
+  "search",
+  "activity",
+  "alerts",
+  "notifications",
+  "todo",
+  "to-do",
+  "tasks",
+]);
+
+function resolveSocialPlatformUrl(platform: "Instagram" | "WhatsApp" | "Telegram" | "Messenger"): string {
+  switch (platform) {
+    case "WhatsApp":
+      return "https://web.whatsapp.com/";
+    case "Telegram":
+      return "https://web.telegram.org/";
+    case "Messenger":
+      return "https://www.messenger.com/";
+    default:
+      return "https://www.instagram.com/direct/inbox/";
+  }
+}
+
+/**
+ * Multi-step natural-language CommandParser (mirrors WindowsNotch/Services/CommandParser.cs).
+ */
+export function parseMultiStepActionPlan(
+  rawInput: string,
+  defaultChromeProfile = "Profile 1"
+): MultiStepActionPlan {
+  const steps: MultiStepAction[] = [];
+  const clean = (rawInput ?? "").trim();
+  if (!clean) return { steps, hasActionSteps: false };
+  const lower = clean.toLowerCase();
+
+  if (/^(yes,?\s*send(\s+it)?|confirm\s*&?\s*send|send\s+it(\s+now)?|go\s+ahead\s+and\s+send)$/i.test(clean)) {
+    steps.push({ kind: "SendApprovedReply" });
+    return { steps, hasActionSteps: true };
+  }
+  if (/^(cancel(\s+send|\s+draft)?|don'?t\s+send|never\s*mind|abort\s+send)$/i.test(clean)) {
+    steps.push({ kind: "CancelSend" });
+    return { steps, hasActionSteps: true };
+  }
+  if (/^(undo(\s+last)?|revert(\s+that|\s+last)?|undo\s+text|undo\s+rename)$/i.test(clean)) {
+    steps.push({ kind: "UndoLast" });
+    return { steps, hasActionSteps: true };
+  }
+
+  const singleIntent = parseCopilotCommand(clean, defaultChromeProfile);
+  if (singleIntent.kind === "writing_fix") {
+    steps.push({
+      kind: "WritingFix",
+      writingTone: singleIntent.tone ?? "Natural",
+      messageText: singleIntent.rawTextToFix,
+    });
+    return { steps, hasActionSteps: true };
+  }
+
+  const mentionsChrome = /\b(google\s+)?chrome\b/i.test(lower);
+  const mentionsEdge = /\b(microsoft\s+)?edge\b/i.test(lower);
+  const mentionsProfile = lower.includes("profile");
+
+  let detectedPlatform: "Instagram" | "WhatsApp" | "Telegram" | "Messenger" | undefined;
+  if (/\b(instagram|ig)\b/i.test(lower)) detectedPlatform = "Instagram";
+  else if (lower.includes("whatsapp")) detectedPlatform = "WhatsApp";
+  else if (lower.includes("telegram")) detectedPlatform = "Telegram";
+  else if (lower.includes("messenger")) detectedPlatform = "Messenger";
+
+  const withMatch = clean.match(
+    /\b(?:with|from)\s+([A-Za-z0-9_.-]+(?:\s+[A-Za-z0-9_.-]+)?)(?=\s*(?:,|then\b|and\b|analyze\b|help\b|reply\b|flirt\b|on\b|$))/i
+  );
+  const checkMatch = clean.match(
+    /\bcheck\s+(?:my\s+)?(?:messages?\s+(?:with|from)\s+|dms?\s+(?:with|from)\s+)?([A-Za-z0-9_.-]+)(?=\s*(?:,|then\b|and\b|analyze\b|help\b|reply\b|flirt\b|$))/i
+  );
+  const stopWords = /^(my|the|chrome|edge|instagram|ig|whatsapp|telegram|messenger|messages?|dms?|chat|conversation|profile)$/i;
+  let contactName: string | undefined;
+  if (withMatch?.[1] && !stopWords.test(withMatch[1].trim())) contactName = withMatch[1].trim();
+  else if (checkMatch?.[1] && !stopWords.test(checkMatch[1].trim())) contactName = checkMatch[1].trim();
+
+  const mentionsChatIntent =
+    /\b(check\s+(my\s+)?(messages?|dms?|chat)?|messages?\s+(with|from)|analyze\s+(our\s+)?(conversation|chat|thread)|help\s+me\s+(reply|flirt|respond)|read\s+(my\s+)?(dms?|messages?)|dm\s+with)\b/i.test(
+      lower
+    );
+  const hasDmWorkflow = mentionsChatIntent || (Boolean(detectedPlatform) && Boolean(contactName));
+
+  // Extract profile query (Profile 1, Default, Work, Personal)
+  let profileQuery: string | undefined;
+  const numMatch = clean.match(/\bprofile\s+(\d{1,2})\b/i);
+  const quotedMatch = clean.match(/\bprofile\s+["']([^"']{1,40})["']/i);
+  const afterWord = clean.match(
+    /\bprofile\s+([A-Za-z][A-Za-z0-9 _.-]{0,28}?)(?=\s*(?:,|then\b|and\b|open\b|to\b|check\b|with\b|$))/i
+  );
+  if (numMatch) profileQuery = `Profile ${numMatch[1]}`;
+  else if (/\bdefault\s+profile\b|\bprofile\s+default\b/i.test(lower)) profileQuery = "Default";
+  else if (quotedMatch) profileQuery = quotedMatch[1].trim();
+  else if (afterWord && !/^(and|then|open|check|with|to|for|in)$/i.test(afterWord[1].trim())) {
+    profileQuery = afterWord[1].trim();
+  }
+
+  const goalTone = lower.includes("flirt")
+    ? "flirt naturally"
+    : lower.includes("professional") || lower.includes("formal")
+    ? "reply professionally"
+    : "reply naturally";
+
+  if ((mentionsChrome || mentionsEdge) && (mentionsProfile || Boolean(detectedPlatform) || hasDmWorkflow)) {
+    const browser: BrowserKind = mentionsEdge && !mentionsChrome ? "edge" : "chrome";
+    const platform = detectedPlatform ?? (hasDmWorkflow ? "Instagram" : undefined);
+    steps.push({
+      kind: "LaunchBrowserProfile",
+      browser,
+      profileQuery: profileQuery ?? defaultChromeProfile,
+      targetUrl: platform ? resolveSocialPlatformUrl(platform) : undefined,
+      platform,
+    });
+    if (hasDmWorkflow) {
+      steps.push({
+        kind: "OpenAndAnalyzeChat",
+        platform: platform ?? "Instagram",
+        contactName: contactName ?? "Contact",
+        goalTone,
+      });
+    }
+    return { steps, hasActionSteps: true };
+  }
+
+  if (hasDmWorkflow) {
+    const platform = detectedPlatform ?? "Instagram";
+    steps.push({
+      kind: "LaunchBrowserProfile",
+      browser: "chrome",
+      profileQuery: profileQuery ?? defaultChromeProfile,
+      targetUrl: resolveSocialPlatformUrl(platform),
+      platform,
+    });
+    steps.push({
+      kind: "OpenAndAnalyzeChat",
+      platform,
+      contactName: contactName ?? "Contact",
+      goalTone,
+    });
+    return { steps, hasActionSteps: true };
+  }
+
+  const launchMatch = clean.match(/^(?:open|launch|start|run|switch\s+to|focus)\s+(.+)$/i);
+  if (launchMatch?.[1]) {
+    const rawTarget = launchMatch[1].trim().replace(/[.!?]+$/, "");
+    if (rawTarget && !NOTCH_TAB_NAMES.has(rawTarget.toLowerCase())) {
+      const segs = rawTarget.split(/\s+(?:and\s+then|then|and)\s+(?:open|launch|start)\s+/i);
+      for (const seg of segs) {
+        const app = seg.trim();
+        if (!app || NOTCH_TAB_NAMES.has(app.toLowerCase())) continue;
+        steps.push({ kind: "LaunchApp", appName: app });
+      }
+    }
+  }
+
+  return { steps, hasActionSteps: steps.length > 0 };
+}
+

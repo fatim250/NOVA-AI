@@ -177,26 +177,177 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // 3. PROFILE-AWARE BROWSER & CHAT COPILOT (Mandatory Human Approval Gate)
+    // 3. MULTI-STEP ACTION PLAN, APP LAUNCHER & DM CHAT COPILOT
     // ========================================================================
-    private async Task RunBrowserChatCopilotAsync(ParsedCopilotWorkflow workflow)
+    private async Task<bool> ExecuteActionPlanAsync(ParsedActionPlan plan)
+    {
+        if (!plan.HasActionSteps) return false;
+
+        IntPtr lastLaunchedHwnd = IntPtr.Zero;
+        string activeProfile = _settingsStore.Current.DefaultChromeProfile;
+        BrowserKind activeBrowser = BrowserKind.Chrome;
+        string activeUrl = CommandParser.ResolvePlatformUrl("Instagram");
+
+        foreach (var step in plan.Steps)
+        {
+            switch (step.Kind)
+            {
+                case ActionStepKind.SendApprovedReply:
+                    if (ChatCopilotCardBorder.Visibility == Visibility.Visible)
+                    {
+                        await ApproveAndSendCopilotDraftAsync();
+                        return true;
+                    }
+                    return false;
+
+                case ActionStepKind.CancelSend:
+                    if (ChatCopilotCardBorder.Visibility == Visibility.Visible)
+                    {
+                        _browserCopilot.SendGate.Cancel();
+                        ChatCopilotCardBorder.Visibility = Visibility.Collapsed;
+                        _activeChatCopilot = null;
+                        SyncWindowBounds();
+                        ShowSpeechBubble("Cancelled drafted reply. Nothing was sent.", JangoMood.Neutral, speak: false);
+                        return true;
+                    }
+                    return false;
+
+                case ActionStepKind.UndoLast:
+                {
+                    var (ok, msg, rec) = _auditService.TryUndoLatest();
+                    if (ok && rec is not null && rec.UndoKind == "text_replace" && !string.IsNullOrEmpty(rec.PreviousValue))
+                    {
+                        await _writingService.PasteAcceptedTextAsync(rec.PreviousValue, _lastCapturedSourceHwnd);
+                    }
+                    RefreshQuickUndoUi();
+                    ShowSpeechBubble(msg, ok ? JangoMood.Happy : JangoMood.Neutral, speak: false);
+                    return true;
+                }
+
+                case ActionStepKind.WritingFix:
+                    await TriggerWritingFixAsync(step.MessageText, step.WritingTone);
+                    return true;
+
+                case ActionStepKind.LaunchApp:
+                {
+                    var appName = step.AppName ?? string.Empty;
+                    var launchRes = await Task.Run(() => _appManager.LaunchOrFocusApp(appName));
+                    _auditService.Append(
+                        category: "app_action",
+                        summary: $"LaunchApp({appName}) → {(launchRes.Success ? "OK" : "Not found")}",
+                        undoable: false);
+                    if (launchRes.Success)
+                    {
+                        lastLaunchedHwnd = launchRes.WindowHandle;
+                        ShowSpeechBubble(launchRes.Message, JangoMood.Happy, speak: true, userInitiated: true);
+                    }
+                    else
+                    {
+                        PushDropletAlert("App Not Found", launchRes.Message, "LAUNCHER", null, AlertAppKind.System);
+                        ShowSpeechBubble(launchRes.Message, JangoMood.Sad, speak: true, userInitiated: true);
+                        return true;
+                    }
+                    break;
+                }
+
+                case ActionStepKind.LaunchBrowserProfile:
+                {
+                    activeBrowser = step.Browser;
+                    activeProfile = string.IsNullOrWhiteSpace(step.ProfileQuery)
+                        ? _settingsStore.Current.DefaultChromeProfile
+                        : step.ProfileQuery;
+                    activeUrl = string.IsNullOrWhiteSpace(step.TargetUrl)
+                        ? string.Empty
+                        : step.TargetUrl;
+
+                    var launchRes = await Task.Run(() =>
+                        _browserCopilot.LaunchBrowserProfileDetailed(activeBrowser, activeProfile, activeUrl));
+
+                    _auditService.Append(
+                        category: "browser_launch",
+                        summary: $"{activeBrowser} ({launchRes.ResolvedProfileDirectory ?? activeProfile}) → {(string.IsNullOrEmpty(activeUrl) ? "Home" : activeUrl)}",
+                        undoable: false);
+
+                    if (!launchRes.Success)
+                    {
+                        PushDropletAlert($"{activeBrowser} Profile Not Found", launchRes.Message, "BROWSER", null, AlertAppKind.System);
+                        ShowSpeechBubble(launchRes.Message, JangoMood.Angry, speak: true, userInitiated: true);
+                        return true;
+                    }
+
+                    lastLaunchedHwnd = launchRes.WindowHandle;
+                    if (!string.IsNullOrEmpty(launchRes.ResolvedProfileDirectory))
+                    {
+                        activeProfile = launchRes.ResolvedProfileDirectory;
+                    }
+
+                    // If there's no follow-up chat analysis step, celebrate launch cleanly
+                    if (!plan.Steps.Any(s => s.Kind == ActionStepKind.OpenAndAnalyzeChat))
+                    {
+                        ShowSpeechBubble(launchRes.Message, JangoMood.Happy, speak: true, userInitiated: true);
+                    }
+                    else
+                    {
+                        // Allow newly opened browser tab time to load before CDP / Vision inspection
+                        await Task.Delay(1100);
+                    }
+                    break;
+                }
+
+                case ActionStepKind.OpenAndAnalyzeChat:
+                {
+                    var workflow = new ParsedCopilotWorkflow
+                    {
+                        Kind = CopilotWorkflowKind.BrowserChatCopilot,
+                        Browser = activeBrowser,
+                        ProfileName = activeProfile,
+                        Platform = step.Platform ?? "Instagram",
+                        TargetUrl = string.IsNullOrWhiteSpace(activeUrl)
+                            ? CommandParser.ResolvePlatformUrl(step.Platform ?? "Instagram")
+                            : activeUrl,
+                        ContactName = step.ContactName ?? "Contact",
+                        Goal = step.GoalTone ?? "reply naturally",
+                    };
+                    await RunBrowserChatCopilotAsync(workflow, alreadyLaunched: lastLaunchedHwnd != IntPtr.Zero || plan.Steps.Any(s => s.Kind == ActionStepKind.LaunchBrowserProfile), targetWindowHandle: lastLaunchedHwnd);
+                    return true;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private async Task RunBrowserChatCopilotAsync(
+        ParsedCopilotWorkflow workflow,
+        bool alreadyLaunched = false,
+        IntPtr targetWindowHandle = default)
     {
         _lastCopilotWorkflow = workflow;
 
-        var (launched, launchMsg) = _browserCopilot.LaunchBrowserProfile(
-            workflow.Browser,
-            workflow.ProfileName,
-            workflow.TargetUrl);
-
-        _auditService.Append(
-            category: "browser_launch",
-            summary: $"{workflow.Browser} ({workflow.ProfileName}) → {workflow.Platform}",
-            undoable: false);
-
-        if (!launched)
+        if (!alreadyLaunched)
         {
-            ShowSpeechBubble(launchMsg, JangoMood.Angry, speak: true, userInitiated: true);
-            return;
+            var launchRes = await Task.Run(() => _browserCopilot.LaunchBrowserProfileDetailed(
+                workflow.Browser,
+                workflow.ProfileName,
+                workflow.TargetUrl));
+
+            _auditService.Append(
+                category: "browser_launch",
+                summary: $"{workflow.Browser} ({launchRes.ResolvedProfileDirectory ?? workflow.ProfileName}) → {workflow.Platform}",
+                undoable: false);
+
+            if (!launchRes.Success)
+            {
+                PushDropletAlert($"{workflow.Browser} Profile Not Found", launchRes.Message, "BROWSER", null, AlertAppKind.System);
+                ShowSpeechBubble(launchRes.Message, JangoMood.Angry, speak: true, userInitiated: true);
+                return;
+            }
+            targetWindowHandle = launchRes.WindowHandle;
+            if (!string.IsNullOrEmpty(launchRes.ResolvedProfileDirectory))
+            {
+                workflow.ProfileName = launchRes.ResolvedProfileDirectory;
+            }
+            await Task.Delay(1100);
         }
 
         Dispatcher.Invoke(() =>
@@ -204,7 +355,7 @@ public partial class MainWindow
             WritingFixCardBorder.Visibility = Visibility.Collapsed;
             ChatCopilotCardBorder.Visibility = Visibility.Visible;
             ChatCopilotHeaderText.Text = $"{workflow.Platform} · {workflow.ContactName} ({workflow.ProfileName})";
-            ChatCopilotMoodText.Text = $"Opened {workflow.Browser} ({workflow.ProfileName}). Reading visible thread & analyzing vibe...";
+            ChatCopilotMoodText.Text = $"Opened {workflow.Browser} ({workflow.ProfileName}). Reading visible thread via CDP / Vision & analyzing vibe...";
             ChatCopilotDraftBox.Text = string.Empty;
             ChatCopilotSuggestionsPanel.Children.Clear();
             SetJangoMood(JangoMood.Surprised);
@@ -225,18 +376,19 @@ public partial class MainWindow
             workflow.ProfileName,
             workflow.Goal,
             seedMsgs,
-            apiKey));
+            apiKey,
+            targetWindowHandle));
 
         _activeChatCopilot = analysis;
 
         _auditService.Append(
             category: "chat_draft",
-            summary: $"Drafted {analysis.Platform} reply for {analysis.ContactName} (awaiting approval)",
+            summary: $"Drafted {analysis.Platform} reply for {analysis.ContactName} via {analysis.ContextSource} (awaiting approval)",
             undoable: false);
 
         Dispatcher.Invoke(() =>
         {
-            ChatCopilotHeaderText.Text = $"{analysis.Platform} · {analysis.ContactName} · {analysis.VibeTag}";
+            ChatCopilotHeaderText.Text = $"{analysis.Platform} · {analysis.ContactName} · {analysis.VibeTag} ({analysis.ContextSource})";
             ChatCopilotMoodText.Text = analysis.MoodSummary;
             ChatCopilotSuggestionsPanel.Children.Clear();
 
@@ -280,17 +432,31 @@ public partial class MainWindow
         });
     }
 
-    private void ChatCopilotSend_Click(object sender, RoutedEventArgs e)
+    private async void ChatCopilotSend_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        ApproveAndSendCopilotDraft();
+        await ApproveAndSendCopilotDraftAsync();
     }
 
-    private void ApproveAndSendCopilotDraft()
+    private void ChatCopilotEdit_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var current = (ChatCopilotDraftBox.Text ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(current))
+        {
+            _browserCopilot.SendGate.StageDraft(current);
+        }
+        ChatCopilotDraftBox.Focus();
+        ChatCopilotDraftBox.SelectAll();
+        ShowSpeechBubble("Edit the reply below, then click Send when ready.", JangoMood.Neutral, speak: false);
+    }
+
+    private async Task ApproveAndSendCopilotDraftAsync()
     {
         var draft = (ChatCopilotDraftBox.Text ?? string.Empty).Trim();
         if (_activeChatCopilot is null || string.IsNullOrWhiteSpace(draft)) return;
 
+        var activeContext = _activeChatCopilot;
         try
         {
             if (_browserCopilot.SendGate.State != ChatSendGateState.AwaitingApproval ||
@@ -300,26 +466,23 @@ public partial class MainWindow
             }
 
             _browserCopilot.SendGate.ApproveExplicitly();
-            _browserCopilot.SendGate.ExecuteApprovedSend(approvedText =>
+            var (_, method) = await _browserCopilot.DeliverApprovedReplyAsync(activeContext);
+
+            var matchingThread = _chatThreads.FirstOrDefault(t =>
+                t.Contact.Contains(activeContext.ContactName, StringComparison.OrdinalIgnoreCase));
+            if (matchingThread is not null)
             {
-                // Copy approved reply cleanly & paste into active chat window (or record in Chats tab)
-                try { Clipboard.SetText(approvedText); } catch { }
-                var matchingThread = _chatThreads.FirstOrDefault(t =>
-                    t.Contact.Contains(_activeChatCopilot.ContactName, StringComparison.OrdinalIgnoreCase));
-                if (matchingThread is not null)
-                {
-                    matchingThread.Messages.Add(("You", approvedText, DateTime.Now.ToString("HH:mm"), true));
-                    if (_activeTab == "Chats") RenderChats();
-                }
-            });
+                matchingThread.Messages.Add(("You", draft, DateTime.Now.ToString("HH:mm"), true));
+                if (_activeTab == "Chats") RenderChats();
+            }
 
             _auditService.Append(
                 category: "chat_sent",
-                summary: $"Sent approved {_activeChatCopilot.Platform} reply to {_activeChatCopilot.ContactName}",
+                summary: $"Sent approved {activeContext.Platform} reply to {activeContext.ContactName} ({method})",
                 undoable: false);
 
             ChatCopilotCardBorder.Visibility = Visibility.Collapsed;
-            ShowSpeechBubble($"Approved & sent reply to {_activeChatCopilot.ContactName}.", JangoMood.Happy, speak: false);
+            ShowSpeechBubble($"Approved & sent reply to {activeContext.ContactName} via {method}.", JangoMood.Happy, speak: false);
             _activeChatCopilot = null;
             SyncWindowBounds();
         }
@@ -334,7 +497,7 @@ public partial class MainWindow
         e.Handled = true;
         if (_lastCopilotWorkflow is not null)
         {
-            await RunBrowserChatCopilotAsync(_lastCopilotWorkflow);
+            await RunBrowserChatCopilotAsync(_lastCopilotWorkflow, alreadyLaunched: true, targetWindowHandle: _activeChatCopilot?.TargetWindowHandle ?? IntPtr.Zero);
         }
     }
 

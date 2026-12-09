@@ -12,10 +12,10 @@
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>WindowsNotch</AssemblyName>
     <RootNamespace>WindowsNotch</RootNamespace>
-    <Version>3.8.0</Version>
-    <AssemblyVersion>3.8.0.0</AssemblyVersion>
-    <FileVersion>3.8.0.0</FileVersion>
-    <InformationalVersion>3.8.0-copilot</InformationalVersion>
+    <Version>3.9.0</Version>
+    <AssemblyVersion>3.9.0.0</AssemblyVersion>
+    <FileVersion>3.9.0.0</FileVersion>
+    <InformationalVersion>3.9.0-launcher-cdp</InformationalVersion>
     <Product>Windows Notch</Product>
     <Company>Windows Notch Contributors</Company>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

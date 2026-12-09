@@ -129,6 +129,13 @@ public static class Win32Native
         keybd_event(vkControl, 0, KeyEventFKeyUp, UIntPtr.Zero);
     }
 
+    public static void SendEnter()
+    {
+        const byte vkReturn = 0x0D;
+        keybd_event(vkReturn, 0, 0, UIntPtr.Zero);
+        keybd_event(vkReturn, 0, KeyEventFKeyUp, UIntPtr.Zero);
+    }
+
     public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
 
     public static void FocusWindowHandle(IntPtr hwnd)
@@ -140,6 +147,73 @@ public static class Win32Native
             SetForegroundWindow(hwnd);
         }
         catch { }
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
+    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr hdcDest, int xDest, int yDest, int width, int height, IntPtr hdcSrc, int xSrc, int ySrc, int rop);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
+
+    /// <summary>
+    /// Captures a targeted JPEG screenshot of a specific top-level window (pure Win32 GDI + WPF Imaging)
+    /// for Gemini Vision fallback when CDP is unavailable.
+    /// </summary>
+    public static byte[]? CaptureWindowJpegBytes(IntPtr hwnd, int jpegQuality = 68)
+    {
+        if (hwnd == IntPtr.Zero) return null;
+        if (!GetWindowRect(hwnd, out var rect)) return null;
+        int width = rect.Right - rect.Left;
+        int height = rect.Bottom - rect.Top;
+        if (width < 80 || height < 80 || width > 4096 || height > 4096) return null;
+
+        IntPtr screenDc = IntPtr.Zero;
+        IntPtr memDc = IntPtr.Zero;
+        IntPtr hBitmap = IntPtr.Zero;
+        IntPtr oldObj = IntPtr.Zero;
+        try
+        {
+            screenDc = GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return null;
+            memDc = CreateCompatibleDC(screenDc);
+            hBitmap = CreateCompatibleBitmap(screenDc, width, height);
+            if (hBitmap == IntPtr.Zero) return null;
+
+            oldObj = SelectObject(memDc, hBitmap);
+            const int srccopy = 0x00CC0020;
+            if (!BitBlt(memDc, 0, 0, width, height, screenDc, rect.Left, rect.Top, srccopy))
+                return null;
+
+            var bmpSource = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
+                hBitmap,
+                IntPtr.Zero,
+                System.Windows.Int32Rect.Empty,
+                System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+            bmpSource.Freeze();
+
+            var encoder = new System.Windows.Media.Imaging.JpegBitmapEncoder
+            {
+                QualityLevel = Math.Clamp(jpegQuality, 35, 90),
+            };
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmpSource));
+            using var ms = new System.IO.MemoryStream();
+            encoder.Save(ms);
+            return ms.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (oldObj != IntPtr.Zero && memDc != IntPtr.Zero) SelectObject(memDc, oldObj);
+            if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+            if (memDc != IntPtr.Zero) DeleteDC(memDc);
+            if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
+        }
     }
 
     public static (string ProcessName, string WindowTitle, IntPtr Handle) GetForegroundAppSummary(IntPtr selfHwnd)

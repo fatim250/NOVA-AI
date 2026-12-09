@@ -1754,21 +1754,28 @@ public partial class MainWindow
                 case "open_app":
                 {
                     var appName = (call.Args["name"]?.GetValue<string>() ?? string.Empty).Trim();
-                    var lower = appName.ToLowerInvariant();
-                    string exe = lower switch
+                    var profile = call.Args["profile"]?.GetValue<string>()?.Trim();
+                    var url = call.Args["url"]?.GetValue<string>()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(profile) ||
+                        ((appName.Contains("chrome", StringComparison.OrdinalIgnoreCase) || appName.Contains("edge", StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrWhiteSpace(url)))
                     {
-                        "notepad" => "notepad.exe",
-                        "calc" or "calculator" => "calc.exe",
-                        "explorer" or "files" => "explorer.exe",
-                        "vscode" or "vs code" or "code" => "code",
-                        "terminal" or "cmd" => "wt.exe",
-                        "chrome" => "chrome.exe",
-                        "edge" => "msedge.exe",
-                        "spotify" => "spotify:",
-                        _ => appName,
-                    };
-                    TryShellOpen(exe);
-                    return $"Opened {appName}.";
+                        var browser = appName.Contains("edge", StringComparison.OrdinalIgnoreCase) ? BrowserKind.Edge : BrowserKind.Chrome;
+                        var res = await Task.Run(() => _appManager.LaunchBrowserWithProfile(browser, profile ?? _settingsStore.Current.DefaultChromeProfile, url));
+                        return res.Message;
+                    }
+                    var appRes = await Task.Run(() => _appManager.LaunchOrFocusApp(appName));
+                    return appRes.Message;
+                }
+                case "browser_chat_copilot":
+                {
+                    var instruction = (call.Args["instruction"]?.GetValue<string>() ?? string.Empty).Trim();
+                    var plan = CommandParser.ParseActionPlan(instruction, _settingsStore.Current.DefaultChromeProfile);
+                    if (!plan.HasActionSteps)
+                    {
+                        return "Tell me which browser profile, platform, and contact to check.";
+                    }
+                    _ = ExecuteActionPlanAsync(plan);
+                    return $"Running workflow: {plan.Summary}. Any drafted reply will wait for your approval before sending.";
                 }
                 case "switch_tab":
                 {
@@ -1834,8 +1841,8 @@ public partial class MainWindow
         CheckUpdateBtn.Content = "Checking...";
         var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
         var summary = ok
-            ? $"Latest: {tag} · Current: v3.8.0"
-            : "v3.8.0 · Up to date";
+            ? $"Latest: {tag} · Current: v3.9.0"
+            : "v3.9.0 · Up to date";
         CheckUpdateBtn.Content = summary;
         PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "UPDATER");
     }
@@ -2428,42 +2435,12 @@ public partial class MainWindow
         CommandInputBox.Clear();
         var lower = text.ToLowerInvariant();
 
-        // v3.8.0: Route Writing Fix, Profile-Aware Browser & Chat Copilot, Send Confirmation, and Undo
-        var workflow = _browserCopilot.ParseWorkflowCommand(text, _settingsStore.Current.DefaultChromeProfile);
-        if (workflow.Kind == CopilotWorkflowKind.ConfirmSend && ChatCopilotCardBorder.Visibility == Visibility.Visible)
+        // v3.9.0: Multi-step chained action plan routing (LaunchApp, LaunchBrowserProfile, OpenAndAnalyzeChat, SendApprovedReply, WritingFix, UndoLast)
+        var actionPlan = CommandParser.ParseActionPlan(text, _settingsStore.Current.DefaultChromeProfile);
+        if (actionPlan.HasActionSteps)
         {
-            ApproveAndSendCopilotDraft();
-            return;
-        }
-        if (workflow.Kind == CopilotWorkflowKind.CancelSend && ChatCopilotCardBorder.Visibility == Visibility.Visible)
-        {
-            _browserCopilot.SendGate.Cancel();
-            ChatCopilotCardBorder.Visibility = Visibility.Collapsed;
-            _activeChatCopilot = null;
-            SyncWindowBounds();
-            ShowSpeechBubble("Cancelled drafted reply. Nothing was sent.", JangoMood.Neutral, speak: false);
-            return;
-        }
-        if (workflow.Kind == CopilotWorkflowKind.UndoLast)
-        {
-            var (ok, msg, rec) = _auditService.TryUndoLatest();
-            if (ok && rec is not null && rec.UndoKind == "text_replace" && !string.IsNullOrEmpty(rec.PreviousValue))
-            {
-                await _writingService.PasteAcceptedTextAsync(rec.PreviousValue, _lastCapturedSourceHwnd);
-            }
-            RefreshQuickUndoUi();
-            ShowSpeechBubble(msg, ok ? JangoMood.Happy : JangoMood.Neutral, speak: false);
-            return;
-        }
-        if (workflow.Kind == CopilotWorkflowKind.WritingFix)
-        {
-            await TriggerWritingFixAsync(workflow.ExplicitText, workflow.Tone);
-            return;
-        }
-        if (workflow.Kind == CopilotWorkflowKind.BrowserChatCopilot)
-        {
-            await RunBrowserChatCopilotAsync(workflow);
-            return;
+            bool handled = await ExecuteActionPlanAsync(actionPlan);
+            if (handled) return;
         }
 
         if (lower.Contains("stop listening"))
@@ -2550,7 +2527,12 @@ public partial class MainWindow
             }
             else
             {
-                ShowSpeechBubble($"Try opening Media, Apps, Shelf, Control, Chats, Search, Activity, Alerts, or To-do.", JangoMood.Neutral, speak: true, userInitiated: true);
+                var launchRes = await Task.Run(() => _appManager.LaunchOrFocusApp(target));
+                if (!launchRes.Success)
+                {
+                    PushDropletAlert("App Not Found", launchRes.Message, "LAUNCHER", null, AlertAppKind.System);
+                }
+                ShowSpeechBubble(launchRes.Message, launchRes.Success ? JangoMood.Happy : JangoMood.Sad, speak: true, userInitiated: true);
             }
         }
         else if (lower is "hello" or "hi" or "hey" || lower.StartsWith("hello ") || lower.StartsWith("hi ") || lower.StartsWith("hey jango") || lower.StartsWith("hey notch") || lower.Contains("good morning") || lower.Contains("good evening"))

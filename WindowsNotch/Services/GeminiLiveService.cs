@@ -518,11 +518,18 @@ public sealed class GeminiLiveService : IDisposable
                 {
                     ["title"] = new JsonObject { ["type"] = "STRING", ["description"] = "Task text with optional due time like 'call mom at 5pm'." }
                 }, "title"),
-            Decl("open_app", "Launch or focus an app on Windows (e.g. notepad, calc, chrome, vscode, explorer, spotify).",
+            Decl("open_app", "Launch or focus any Windows app (chrome, edge, vscode, spotify, whatsapp, discord, telegram, word, explorer, etc.), optionally with a Chrome/Edge profile name and HTTPS URL.",
                 new JsonObject
                 {
-                    ["name"] = new JsonObject { ["type"] = "STRING", ["description"] = "Application name." }
+                    ["name"] = new JsonObject { ["type"] = "STRING", ["description"] = "Application name." },
+                    ["profile"] = new JsonObject { ["type"] = "STRING", ["description"] = "Optional Chrome or Edge profile folder or display name (e.g. 'Profile 1', 'Work', 'Default')." },
+                    ["url"] = new JsonObject { ["type"] = "STRING", ["description"] = "Optional HTTPS URL to open in that browser profile." }
                 }, "name"),
+            Decl("browser_chat_copilot", "Run a multi-step browser profile and DM chat analysis workflow (e.g. open Chrome Profile 1, open Instagram, check messages with Person1, and draft reply options for human approval).",
+                new JsonObject
+                {
+                    ["instruction"] = new JsonObject { ["type"] = "STRING", ["description"] = "Natural-language multi-step instruction." }
+                }, "instruction"),
             Decl("switch_tab", "Open a specific Windows Notch tab (Media, Apps, Shelf, Control, Chats, Search, Activity, Alerts, Todo).",
                 new JsonObject
                 {

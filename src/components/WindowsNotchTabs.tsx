@@ -1231,7 +1231,7 @@ export const ControlTabView: React.FC<ControlTabProps> = ({
           onClick={onCheckUpdates}
           className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/12 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap shrink-0"
         >
-          {updateStatus || "v3.8.0 · Check Updates"}
+          {updateStatus || "v3.9.0 · Check Updates"}
         </button>
       </div>
 
