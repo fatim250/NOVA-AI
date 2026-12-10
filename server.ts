@@ -12,13 +12,30 @@ import {
   ThinkingLevel,
   Type,
 } from "@google/genai";
+import {
+  GITHUB_ALL_RELEASES_URL,
+  GITHUB_LATEST_RELEASE_URL,
+  GITHUB_REPO_NAME,
+  GITHUB_REPO_OWNER,
+  PRODUCT_EXECUTABLE_MAP,
+  type NovaProductId,
+  type ReleaseManifest,
+  type ReleaseProductArtifact,
+  type UpdateChannel,
+  compareSemVer,
+  isPrereleaseVersion,
+  isTrustedReleaseDownloadUrl,
+  parseSemVer,
+  sanitizeReleaseNotes,
+  validateReleaseManifestForProduct,
+} from "./src/utils/novaUpdateEngine";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const PRIMARY_MODEL = "gemini-4-hydrogen";
-const FALLBACK_MODEL = "gemini-3.1-flash-lite";
+const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const LIVE_MODEL = "gemini-3.8-live";
 
 interface MemoryEntryInput {
@@ -765,7 +782,7 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
-      "RELEASE_NOTES_v3.9.0.md",
+      "RELEASE_NOTES_v4.1.0.md",
       "WindowsNotch/WindowsNotch.csproj",
       "WindowsNotch/app.manifest",
       "WindowsNotch/App.xaml",
@@ -796,6 +813,12 @@ async function startServer() {
       "WindowsNotch/Services/CommandParser.cs",
       "WindowsNotch/Services/BrowserChatCopilot.cs",
       "WindowsNotch/Services/AuditAndUndoService.cs",
+      "WindowsNotch/Services/NovaAutonomyEngine.cs",
+      "WindowsNotch/Services/NovaPhase3IntelligenceService.cs",
+      "WindowsNotchPro/WindowsNotchPro.csproj",
+      "WindowsNotchPro/Services/AiBrainService.cs",
+      "WindowsNotchPro/Services/NovaAutonomyEngine.cs",
+      "WindowsNotchPro/Services/NovaContextIntelligenceService.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
     for (const relPath of allowlistedFiles) {
@@ -807,24 +830,1079 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "3.9.0", files });
+    res.json({ version: "4.1.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "3.9.0",
-      latestVersion: "3.9.0",
+      currentVersion: "4.1.0",
+      latestVersion: "4.1.0",
       upToDate: true,
-      releaseName: "Release 3.9.0 — Universal App Launcher, Chrome Local State Profiles & CDP/Vision DM Copilot",
+      releaseName: "NOVA-AI 4.1.0 — Context Intelligence, Privacy Modes, 6-Category Memory & Multi-Provider AI",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Universal Windows App Launcher (SafeAppManager.cs): focuses already-running windows via Win32, resolves Registry App Paths, Start Menu .lnk shortcuts, and Store/UWP AppsFolder AUMIDs",
-        "Exact Chrome & Edge Local State profile discovery (maps folder names like 'Profile 1' and friendly names like 'Work' to --profile-directory) with safe ArgumentList launching & CDP port 9222",
-        "Multi-step CommandParser + Chrome CDP / UI Automation + Gemini Vision DM Copilot with mandatory human-in-the-loop Send / Edit / Regenerate / Cancel approval gate",
+        "Privacy-Controlled Context Intelligence: explicit Private, Context, and Assistant modes with window/screen selection, active capture indicator, instant stop, and zero default screenshot retention",
+        "6-Category Structured Long-Term Memory (preferences, workflows, projects, completed tasks, reference, temporary context) with user inspection, editing, expiration, and autonomy integration",
+        "Multi-Model AI Provider Manager (Google Gemini, OpenAI, Anthropic Claude, DeepSeek, OpenRouter, optional local Ollama) with fallback routing, connection testing, and latency tracking",
+        "Authorized Message Intelligence, rate-limited Proactive Suggestions, Scheduled Tasks integrated with NovaAutonomyEngine, Document & Image understanding, and optional Floating Assistant",
       ],
     });
+  });
+
+  // ============================================================================
+  // NOVA-AI 4.1.0 PHASE 3: MULTI-PROVIDER AI & CONTEXT INTELLIGENCE ROUTES
+  // ============================================================================
+  type ServerProviderId = "gemini" | "openai" | "anthropic" | "deepseek" | "openrouter" | "ollama";
+  type ProviderErrorCode =
+    | "missing_key"
+    | "invalid_api_key"
+    | "model_unavailable"
+    | "quota_exceeded"
+    | "network_error"
+    | "provider_error";
+
+  const DEFAULT_GEMINI_MODELS = [PRIMARY_MODEL, FALLBACK_MODEL];
+  const DEPRECATED_GEMINI_MODELS = new Set([
+    "gemini-1.5-flash",
+    "gemini-1.5-pro",
+    "gemini-pro",
+    "gemini-2.0-flash",
+    "gemini-2.0-pro",
+    "gemini-2.0-flash-thinking",
+  ]);
+  const GEMINI_4_MODELS = new Set([
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-4-argon",
+    "gemini-4-carbon",
+  ]);
+
+  function isDeprecatedGeminiModel(model: string): boolean {
+    const m = model.trim().toLowerCase().replace(/^models\//, "");
+    if (!m) return false;
+    if (DEPRECATED_GEMINI_MODELS.has(m)) return true;
+    return (
+      m.startsWith("gemini-1.0") ||
+      m.startsWith("gemini-1.5-") ||
+      m.startsWith("gemini-2.0-") ||
+      m === "gemini-pro" ||
+      m.startsWith("gemini-pro-")
+    );
+  }
+
+  function scrubServerSecret(input: string): string {
+    return input
+      .replace(/AIza[0-9A-Za-z\-_]{12,}/g, "[REDACTED]")
+      .replace(/sk-[A-Za-z0-9\-_]{12,}/g, "[REDACTED]")
+      .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, "Bearer [REDACTED]");
+  }
+
+  function classifyProviderError(
+    provider: ServerProviderId,
+    err: unknown,
+    model = ""
+  ): { httpStatus: number; errorCode: ProviderErrorCode; message: string; retryable: boolean } {
+    const providerLabel =
+      provider === "gemini"
+        ? "Google Gemini"
+        : provider === "openai"
+        ? "OpenAI"
+        : provider === "anthropic"
+        ? "Anthropic Claude"
+        : provider === "deepseek"
+        ? "DeepSeek"
+        : provider === "openrouter"
+        ? "OpenRouter"
+        : "Ollama";
+
+    const details = extractErrorDetails(err);
+    const raw = scrubServerSecret(
+      err instanceof Error ? err.message : typeof err === "string" ? err : details.message
+    );
+    const lower = `${raw} ${details.message}`.toLowerCase();
+
+    if (lower.includes("not configured") || lower.includes("missing") && lower.includes("key")) {
+      return {
+        httpStatus: 503,
+        errorCode: "missing_key",
+        message:
+          provider === "gemini"
+            ? "Google Gemini API key is not configured. Check Settings > Secrets for GEMINI_API_KEY (web) or DPAPI Provider Settings (Windows)."
+            : `${providerLabel} is not configured on the server.`,
+        retryable: false,
+      };
+    }
+
+    if (
+      details.status === 401 ||
+      details.status === 403 ||
+      lower.includes("api_key_invalid") ||
+      lower.includes("api key not valid") ||
+      lower.includes("invalid api key") ||
+      lower.includes("permission_denied") ||
+      lower.includes("unauthorized") ||
+      lower.includes("http 401") ||
+      lower.includes("http 403")
+    ) {
+      return {
+        httpStatus: 401,
+        errorCode: "invalid_api_key",
+        message: `Invalid or unauthorized ${providerLabel} API key. Check your key in Settings > Secrets (web) or DPAPI Provider Settings (Windows).`,
+        retryable: false,
+      };
+    }
+
+    if (
+      details.status === 404 ||
+      lower.includes("not_found") ||
+      lower.includes("model_not_found") ||
+      lower.includes("deprecated") ||
+      lower.includes("is not found for api version") ||
+      lower.includes("unsupported model") ||
+      lower.includes("http 404")
+    ) {
+      const hint =
+        provider === "gemini"
+          ? ` Choose an active model such as ${PRIMARY_MODEL} or ${FALLBACK_MODEL}.`
+          : "";
+      return {
+        httpStatus: 404,
+        errorCode: "model_unavailable",
+        message: `${providerLabel} model${model ? ` '${model}'` : ""} is unavailable or unsupported.${hint}`,
+        retryable: false,
+      };
+    }
+
+    if (
+      details.status === 429 ||
+      lower.includes("resource_exhausted") ||
+      lower.includes("quota") ||
+      lower.includes("rate limit") ||
+      lower.includes("http 429")
+    ) {
+      const hint =
+        provider === "gemini"
+          ? " Wait a moment, try gemini-3.5-flash-lite, or select a billing-enabled key in Settings > Secrets."
+          : " Wait a moment or check your provider billing quota.";
+      return {
+        httpStatus: 429,
+        errorCode: "quota_exceeded",
+        message: `${providerLabel} quota or rate limit exceeded.${hint}`,
+        retryable: true,
+      };
+    }
+
+    if (
+      lower.includes("abort") ||
+      lower.includes("timeout") ||
+      lower.includes("econnrefused") ||
+      lower.includes("enotfound") ||
+      lower.includes("econnreset") ||
+      lower.includes("fetch failed") ||
+      lower.includes("network")
+    ) {
+      return {
+        httpStatus: 503,
+        errorCode: "network_error",
+        message: `Network error or timeout reaching ${providerLabel}. Check your internet connection or endpoint availability.`,
+        retryable: true,
+      };
+    }
+
+    return {
+      httpStatus: details.status >= 400 && details.status < 600 ? details.status : 503,
+      errorCode: "provider_error",
+      message: scrubServerSecret(details.message || `${providerLabel} request failed.`),
+      retryable: details.transient,
+    };
+  }
+
+  let cachedGeminiModels: { models: string[]; source: "live" | "default"; fetchedAtMs: number } | null = null;
+  const GEMINI_MODELS_CACHE_TTL_MS = 5 * 60_000;
+
+  async function fetchDynamicGeminiModels(forceRefresh = false): Promise<{
+    models: string[];
+    source: "live" | "default";
+    error?: string;
+    errorCode?: ProviderErrorCode;
+  }> {
+    if (
+      !forceRefresh &&
+      cachedGeminiModels &&
+      Date.now() - cachedGeminiModels.fetchedAtMs < GEMINI_MODELS_CACHE_TTL_MS
+    ) {
+      return { models: [...cachedGeminiModels.models], source: cachedGeminiModels.source };
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      return {
+        models: [...DEFAULT_GEMINI_MODELS],
+        source: "default",
+        error: "GEMINI_API_KEY is not configured on the server.",
+        errorCode: "missing_key",
+      };
+    }
+
+    try {
+      const pager = await ai.models.list({ config: { pageSize: 50 } });
+      const discovered: string[] = [];
+      for await (const m of pager) {
+        const rawName = (m.name ?? "").replace(/^models\//, "").trim();
+        if (!rawName || !rawName.toLowerCase().startsWith("gemini-")) continue;
+        if (isDeprecatedGeminiModel(rawName)) continue;
+        const lower = rawName.toLowerCase();
+        if (
+          lower.includes("embedding") ||
+          lower.includes("image") ||
+          lower.includes("tts") ||
+          lower.includes("transcribe") ||
+          lower.includes("live") ||
+          lower.includes("omni") ||
+          lower.includes("vision") ||
+          lower.includes("nano-banana") ||
+          lower.includes("aqa")
+        ) {
+          continue;
+        }
+        const actions = Array.isArray(m.supportedActions) ? m.supportedActions : [];
+        if (actions.length > 0 && !actions.includes("generateContent")) continue;
+        if (!discovered.includes(rawName)) {
+          discovered.push(rawName);
+        }
+        if (discovered.length >= 16) break;
+      }
+
+      const merged: string[] = [...DEFAULT_GEMINI_MODELS];
+      for (const id of discovered) {
+        if (!merged.includes(id)) merged.push(id);
+      }
+      cachedGeminiModels = { models: merged, source: discovered.length > 0 ? "live" : "default", fetchedAtMs: Date.now() };
+      return { models: [...merged], source: cachedGeminiModels.source };
+    } catch (err) {
+      const classified = classifyProviderError("gemini", err);
+      return {
+        models: [...DEFAULT_GEMINI_MODELS],
+        source: "default",
+        error: classified.message,
+        errorCode: classified.errorCode,
+      };
+    }
+  }
+
+  function resolveSafeOllamaBaseUrl(): string | null {
+    const raw = (process.env.OLLAMA_BASE_URL || "").trim();
+    if (!raw) return null;
+    try {
+      const parsed = new URL(raw);
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
+      ) {
+        return `${parsed.protocol}//${parsed.host}`;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function getServerProviderCatalog(geminiModels?: string[], geminiModelsSource: "live" | "default" = "default") {
+    const hasKey = (envVal: string | undefined, placeholder = "") =>
+      Boolean(envVal && envVal.trim().length > 6 && envVal.trim() !== placeholder);
+
+    const geminiConfigured = hasKey(process.env.GEMINI_API_KEY, "MY_GEMINI_API_KEY");
+    const openaiConfigured = hasKey(process.env.OPENAI_API_KEY);
+    const anthropicConfigured = hasKey(process.env.ANTHROPIC_API_KEY);
+    const deepseekConfigured = hasKey(process.env.DEEPSEEK_API_KEY);
+    const openrouterConfigured = hasKey(process.env.OPENROUTER_API_KEY);
+    const ollamaUrl = resolveSafeOllamaBaseUrl();
+
+    return [
+      {
+        id: "gemini" as ServerProviderId,
+        label: "Google Gemini",
+        models: geminiModels && geminiModels.length > 0 ? geminiModels : [...DEFAULT_GEMINI_MODELS],
+        defaultModel: PRIMARY_MODEL,
+        modelsSource: geminiModelsSource,
+        isLocal: false,
+        envVarName: "GEMINI_API_KEY",
+        configured: geminiConfigured,
+        status: geminiConfigured ? "configured" : "not_configured",
+      },
+      {
+        id: "openai" as ServerProviderId,
+        label: "OpenAI",
+        models: ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1"],
+        defaultModel: "gpt-4o-mini",
+        modelsSource: "default" as const,
+        isLocal: false,
+        envVarName: "OPENAI_API_KEY",
+        configured: openaiConfigured,
+        status: openaiConfigured ? "configured" : "not_configured",
+      },
+      {
+        id: "anthropic" as ServerProviderId,
+        label: "Anthropic Claude",
+        models: ["claude-3-5-haiku-latest", "claude-3-7-sonnet-latest"],
+        defaultModel: "claude-3-5-haiku-latest",
+        modelsSource: "default" as const,
+        isLocal: false,
+        envVarName: "ANTHROPIC_API_KEY",
+        configured: anthropicConfigured,
+        status: anthropicConfigured ? "configured" : "not_configured",
+      },
+      {
+        id: "deepseek" as ServerProviderId,
+        label: "DeepSeek",
+        models: ["deepseek-chat", "deepseek-reasoner"],
+        defaultModel: "deepseek-chat",
+        modelsSource: "default" as const,
+        isLocal: false,
+        envVarName: "DEEPSEEK_API_KEY",
+        configured: deepseekConfigured,
+        status: deepseekConfigured ? "configured" : "not_configured",
+      },
+      {
+        id: "openrouter" as ServerProviderId,
+        label: "OpenRouter",
+        models: ["google/gemini-2.5-flash", "anthropic/claude-3.5-haiku", "openai/gpt-4o-mini"],
+        defaultModel: "google/gemini-2.5-flash",
+        modelsSource: "default" as const,
+        isLocal: false,
+        envVarName: "OPENROUTER_API_KEY",
+        configured: openrouterConfigured,
+        status: openrouterConfigured ? "configured" : "not_configured",
+      },
+      {
+        id: "ollama" as ServerProviderId,
+        label: "Ollama (Optional Local)",
+        models: ["llama3.2:3b", "qwen2.5:3b", "phi3:mini"],
+        defaultModel: "llama3.2:3b",
+        modelsSource: "default" as const,
+        isLocal: true,
+        envVarName: "OLLAMA_BASE_URL",
+        configured: Boolean(ollamaUrl),
+        status: ollamaUrl ? "configured" : "not_configured",
+      },
+    ];
+  }
+
+  async function invokeServerProviderText(
+    provider: ServerProviderId,
+    model: string,
+    systemInstruction: string,
+    userPrompt: string
+  ): Promise<{ text: string; modelUsed: string; latencyMs: number }> {
+    const startMs = Date.now();
+    const safeModel = (model || "").trim().replace(/^models\//, "").slice(0, 80);
+
+    if (provider === "gemini") {
+      const ai = getGeminiClient();
+      if (!ai) throw new Error("GEMINI_API_KEY is not configured on the server.");
+      if (safeModel && isDeprecatedGeminiModel(safeModel)) {
+        throw new Error(`Model '${safeModel}' is deprecated or unsupported. Use ${PRIMARY_MODEL} or ${FALLBACK_MODEL}.`);
+      }
+      const targetModel = safeModel || PRIMARY_MODEL;
+      const isG4 = GEMINI_4_MODELS.has(targetModel.toLowerCase());
+      const response = await ai.models.generateContent({
+        model: targetModel,
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          ...(isG4 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : { maxOutputTokens: 700 }),
+        },
+      });
+      return {
+        text: (response.text ?? "").trim(),
+        modelUsed: targetModel,
+        latencyMs: Math.max(1, Date.now() - startMs),
+      };
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 14_000);
+    try {
+      if (provider === "openai" || provider === "deepseek" || provider === "openrouter") {
+        const endpointMap: Record<"openai" | "deepseek" | "openrouter", { url: string; key: string | undefined; defaultModel: string }> = {
+          openai: { url: "https://api.openai.com/v1/chat/completions", key: process.env.OPENAI_API_KEY, defaultModel: "gpt-4o-mini" },
+          deepseek: { url: "https://api.deepseek.com/v1/chat/completions", key: process.env.DEEPSEEK_API_KEY, defaultModel: "deepseek-chat" },
+          openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", key: process.env.OPENROUTER_API_KEY, defaultModel: "google/gemini-2.5-flash" },
+        };
+        const cfg = endpointMap[provider];
+        if (!cfg.key || cfg.key.trim().length <= 6) {
+          throw new Error(`${provider.toUpperCase()} API key is not configured on the server.`);
+        }
+        const chosenModel = safeModel || cfg.defaultModel;
+        const resp = await fetch(cfg.url, {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${cfg.key.trim()}`,
+          },
+          body: JSON.stringify({
+            model: chosenModel,
+            messages: [
+              { role: "system", content: systemInstruction },
+              { role: "user", content: userPrompt },
+            ],
+            temperature: 0.35,
+            max_tokens: 700,
+          }),
+        });
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => "");
+          throw new Error(`${provider} returned HTTP ${resp.status}: ${scrubServerSecret(errText.slice(0, 180))}`);
+        }
+        const json = (await resp.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        return {
+          text: (json.choices?.[0]?.message?.content ?? "").trim(),
+          modelUsed: chosenModel,
+          latencyMs: Math.max(1, Date.now() - startMs),
+        };
+      }
+
+      if (provider === "anthropic") {
+        const key = process.env.ANTHROPIC_API_KEY;
+        if (!key || key.trim().length <= 6) {
+          throw new Error("ANTHROPIC_API_KEY is not configured on the server.");
+        }
+        const chosenModel = safeModel || "claude-3-5-haiku-latest";
+        const resp = await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": key.trim(),
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify({
+            model: chosenModel,
+            max_tokens: 700,
+            system: systemInstruction,
+            messages: [{ role: "user", content: userPrompt }],
+          }),
+        });
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => "");
+          throw new Error(`Anthropic returned HTTP ${resp.status}: ${scrubServerSecret(errText.slice(0, 180))}`);
+        }
+        const json = (await resp.json()) as {
+          content?: Array<{ text?: string }>;
+        };
+        return {
+          text: (json.content?.[0]?.text ?? "").trim(),
+          modelUsed: chosenModel,
+          latencyMs: Math.max(1, Date.now() - startMs),
+        };
+      }
+
+      if (provider === "ollama") {
+        const baseUrl = resolveSafeOllamaBaseUrl();
+        if (!baseUrl) {
+          throw new Error("Local Ollama endpoint is not configured (OLLAMA_BASE_URL must point to localhost/127.0.0.1).");
+        }
+        const chosenModel = safeModel || "llama3.2:3b";
+        const resp = await fetch(`${baseUrl}/api/generate`, {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: chosenModel,
+            system: systemInstruction,
+            prompt: userPrompt,
+            stream: false,
+          }),
+        });
+        if (!resp.ok) {
+          throw new Error(`Ollama returned HTTP ${resp.status}.`);
+        }
+        const json = (await resp.json()) as { response?: string };
+        return {
+          text: (json.response ?? "").trim(),
+          modelUsed: chosenModel,
+          latencyMs: Math.max(1, Date.now() - startMs),
+        };
+      }
+
+      throw new Error(`Unsupported provider '${provider}'.`);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  const ALLOWED_SERVER_PROVIDERS = new Set<ServerProviderId>([
+    "gemini",
+    "openai",
+    "anthropic",
+    "deepseek",
+    "openrouter",
+    "ollama",
+  ]);
+
+  app.get("/api/providers/status", async (_req, res) => {
+    const geminiDiscovery = await fetchDynamicGeminiModels(false);
+    res.json({
+      version: "4.1.0",
+      providers: getServerProviderCatalog(geminiDiscovery.models, geminiDiscovery.source),
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get("/api/providers/gemini/models", async (req, res) => {
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const discovery = await fetchDynamicGeminiModels(forceRefresh);
+    res.json({
+      ok: !discovery.error || discovery.models.length > 0,
+      provider: "gemini",
+      models: discovery.models,
+      defaultModel: PRIMARY_MODEL,
+      source: discovery.source,
+      error: discovery.error ?? null,
+      errorCode: discovery.errorCode ?? null,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  app.post("/api/providers/test", async (req, res) => {
+    const body = (req.body ?? {}) as { provider?: unknown; model?: unknown };
+    const provider =
+      typeof body.provider === "string" && ALLOWED_SERVER_PROVIDERS.has(body.provider as ServerProviderId)
+        ? (body.provider as ServerProviderId)
+        : "gemini";
+    const model = typeof body.model === "string" ? body.model.trim().slice(0, 80) : "";
+
+    try {
+      const result = await invokeServerProviderText(
+        provider,
+        model,
+        "Reply with exactly: OK",
+        "Connection test ping."
+      );
+      res.json({
+        ok: true,
+        provider,
+        model: result.modelUsed,
+        latencyMs: result.latencyMs,
+        replyPreview: result.text.slice(0, 60),
+      });
+    } catch (err) {
+      const classified = classifyProviderError(provider, err, model);
+      res.status(classified.httpStatus).json({
+        ok: false,
+        provider,
+        model: model || (provider === "gemini" ? PRIMARY_MODEL : ""),
+        errorCode: classified.errorCode,
+        error: classified.message,
+        retryable: classified.retryable,
+      });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // v4.1.0 Built-In Intelligent Update System — GitHub Releases API Integration
+  // ---------------------------------------------------------------------------
+  interface GitHubReleaseAsset {
+    name?: string;
+    size?: number;
+    browser_download_url?: string;
+  }
+  interface GitHubReleasePayload {
+    tag_name?: string;
+    name?: string;
+    body?: string;
+    draft?: boolean;
+    prerelease?: boolean;
+    published_at?: string;
+    assets?: GitHubReleaseAsset[];
+  }
+
+  const updateCache = new Map<
+    UpdateChannel,
+    {
+      manifest: ReleaseManifest;
+      fetchedAtMs: number;
+      rateLimitRemaining: number | null;
+      rateLimitResetIso: string | null;
+    }
+  >();
+  const UPDATE_CACHE_TTL_MS = 5 * 60_000;
+
+  async function fetchTrustedGitHubJson<T>(url: string): Promise<{
+    ok: boolean;
+    status: number;
+    data?: T;
+    text?: string;
+    rateLimitRemaining: number | null;
+    rateLimitResetIso: string | null;
+    error?: string;
+  }> {
+    if (!isTrustedReleaseDownloadUrl(url)) {
+      return {
+        ok: false,
+        status: 400,
+        rateLimitRemaining: null,
+        rateLimitResetIso: null,
+        error: "Blocked untrusted GitHub release URL.",
+      };
+    }
+
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "NOVA-AI-Updater/4.1.0",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+    const ghToken = process.env.GITHUB_TOKEN?.trim();
+    if (ghToken) {
+      headers.Authorization = `Bearer ${ghToken}`;
+    }
+
+    try {
+      const resp = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(12_000),
+      });
+      const remHeader = resp.headers.get("x-ratelimit-remaining");
+      const resetHeader = resp.headers.get("x-ratelimit-reset");
+      const rateLimitRemaining = remHeader !== null && /^\d+$/.test(remHeader) ? Number(remHeader) : null;
+      const rateLimitResetIso =
+        resetHeader !== null && /^\d+$/.test(resetHeader)
+          ? new Date(Number(resetHeader) * 1000).toISOString()
+          : null;
+
+      if (resp.status === 403 || resp.status === 429) {
+        return {
+          ok: false,
+          status: resp.status,
+          rateLimitRemaining,
+          rateLimitResetIso,
+          error: rateLimitResetIso
+            ? `GitHub API rate limit reached. Try again after ${rateLimitResetIso}.`
+            : "GitHub API rate limit reached. Try again in a few minutes.",
+        };
+      }
+      if (resp.status === 404) {
+        return {
+          ok: false,
+          status: 404,
+          rateLimitRemaining,
+          rateLimitResetIso,
+          error: "No published GitHub release was found yet for fatim250/NOVA-AI.",
+        };
+      }
+      if (!resp.ok) {
+        return {
+          ok: false,
+          status: resp.status,
+          rateLimitRemaining,
+          rateLimitResetIso,
+          error: `GitHub Releases API returned HTTP ${resp.status}.`,
+        };
+      }
+      const text = await resp.text();
+      try {
+        const parsed = JSON.parse(text) as T;
+        return { ok: true, status: resp.status, data: parsed, text, rateLimitRemaining, rateLimitResetIso };
+      } catch {
+        return { ok: true, status: resp.status, text, rateLimitRemaining, rateLimitResetIso };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Network error reaching GitHub Releases API.";
+      return {
+        ok: false,
+        status: 503,
+        rateLimitRemaining: null,
+        rateLimitResetIso: null,
+        error: `Network error reaching GitHub Releases API: ${msg}`,
+      };
+    }
+  }
+
+  async function buildManifestFromGitHubRelease(release: GitHubReleasePayload): Promise<ReleaseManifest | null> {
+    const tag = (release.tag_name ?? "").trim();
+    const version = tag.replace(/^v/i, "");
+    if (!parseSemVer(version)) return null;
+
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    const channel: UpdateChannel =
+      release.prerelease || isPrereleaseVersion(version) ? "prerelease" : "stable";
+
+    // 1. Prefer the separate trusted release-manifest.json asset when published
+    const manifestAsset = assets.find((a) => (a.name ?? "").toLowerCase() === "release-manifest.json");
+    if (manifestAsset?.browser_download_url && isTrustedReleaseDownloadUrl(manifestAsset.browser_download_url)) {
+      const mResp = await fetchTrustedGitHubJson<ReleaseManifest>(manifestAsset.browser_download_url);
+      if (mResp.ok && mResp.data && typeof mResp.data === "object") {
+        return {
+          ...mResp.data,
+          releaseNotes: sanitizeReleaseNotes(mResp.data.releaseNotes || release.body || ""),
+        };
+      }
+    }
+
+    // 2. Fallback for releases published with .zip + .sha256 sidecar assets
+    const buildProductArtifact = async (product: NovaProductId): Promise<ReleaseProductArtifact | null> => {
+      const zipAsset = assets.find((a) => {
+        const lower = (a.name ?? "").toLowerCase();
+        if (!lower.endsWith(".zip")) return false;
+        if (product === "WindowsNotch") {
+          return lower.includes("windowsnotch-") && !lower.includes("windowsnotchpro");
+        }
+        return lower.includes("windowsnotchpro");
+      });
+      if (!zipAsset?.browser_download_url || !isTrustedReleaseDownloadUrl(zipAsset.browser_download_url)) {
+        return null;
+      }
+
+      const shaAsset = assets.find(
+        (a) => (a.name ?? "").toLowerCase() === `${(zipAsset.name ?? "").toLowerCase()}.sha256`
+      );
+      let sha256 = "";
+      if (shaAsset?.browser_download_url && isTrustedReleaseDownloadUrl(shaAsset.browser_download_url)) {
+        const shaResp = await fetchTrustedGitHubJson<string>(shaAsset.browser_download_url);
+        const match = /[a-f0-9]{64}/i.exec(shaResp.text ?? "");
+        if (match) sha256 = match[0].toLowerCase();
+      }
+      if (!sha256) return null;
+
+      return {
+        product,
+        version,
+        channel,
+        architecture: "win-x64",
+        assetName: zipAsset.name ?? `NOVA-${product}-v${version}-win-x64.zip`,
+        executableName: PRODUCT_EXECUTABLE_MAP[product],
+        downloadUrl: zipAsset.browser_download_url,
+        fileSize: typeof zipAsset.size === "number" && zipAsset.size > 0 ? zipAsset.size : 1,
+        sha256,
+        minSupportedVersion: "4.1.0",
+        authenticodeSigned: false,
+        updaterIncluded: true,
+      };
+    };
+
+    const [wnArtifact, proArtifact] = await Promise.all([
+      buildProductArtifact("WindowsNotch"),
+      buildProductArtifact("WindowsNotchPro"),
+    ]);
+
+    const products = {} as Record<NovaProductId, ReleaseProductArtifact>;
+    if (wnArtifact) products.WindowsNotch = wnArtifact;
+    if (proArtifact) products.WindowsNotchPro = proArtifact;
+    if (!wnArtifact && !proArtifact) return null;
+
+    return {
+      schemaVersion: 1,
+      repository: `${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`,
+      tagName: tag || `v${version}`,
+      version,
+      channel,
+      publishedAt: release.published_at || new Date().toISOString(),
+      releaseNotes: sanitizeReleaseNotes(release.body || ""),
+      products,
+    };
+  }
+
+  app.get("/api/updates/check", async (req, res) => {
+    const productRaw = typeof req.query.product === "string" ? req.query.product.trim() : "WindowsNotch";
+    const product: NovaProductId = productRaw === "WindowsNotchPro" ? "WindowsNotchPro" : "WindowsNotch";
+    const channelRaw = typeof req.query.channel === "string" ? req.query.channel.trim().toLowerCase() : "stable";
+    const channel: UpdateChannel = channelRaw === "prerelease" ? "prerelease" : "stable";
+    const installedVersion =
+      typeof req.query.installedVersion === "string" && parseSemVer(req.query.installedVersion)
+        ? req.query.installedVersion.trim().replace(/^v/i, "")
+        : "4.1.0";
+    const force = req.query.force === "1" || req.query.force === "true";
+
+    const cachedEntry = updateCache.get(channel);
+    if (!force && cachedEntry && Date.now() - cachedEntry.fetchedAtMs < UPDATE_CACHE_TTL_MS) {
+      const validation = validateReleaseManifestForProduct(cachedEntry.manifest, product, installedVersion);
+      if (!validation.valid) {
+        return res.status(422).json({
+          ok: false,
+          product,
+          channel,
+          installedVersion,
+          cached: true,
+          error: validation.error,
+          rateLimitRemaining: cachedEntry.rateLimitRemaining,
+          rateLimitResetIso: cachedEntry.rateLimitResetIso,
+        });
+      }
+      const cmp = compareSemVer(validation.artifact.version, installedVersion);
+      return res.json({
+        ok: true,
+        product,
+        channel,
+        installedVersion,
+        updateAvailable: cmp > 0,
+        latestVersion: validation.artifact.version,
+        cached: true,
+        checkedAt: new Date().toISOString(),
+        rateLimitRemaining: cachedEntry.rateLimitRemaining,
+        rateLimitResetIso: cachedEntry.rateLimitResetIso,
+        manifest: validation.manifest,
+        artifact: validation.artifact,
+      });
+    }
+
+    const endpoint = channel === "prerelease" ? GITHUB_ALL_RELEASES_URL : GITHUB_LATEST_RELEASE_URL;
+    const ghResp = await fetchTrustedGitHubJson<GitHubReleasePayload | GitHubReleasePayload[]>(endpoint);
+    if (!ghResp.ok || !ghResp.data) {
+      return res.status(ghResp.status === 404 ? 200 : ghResp.status).json({
+        ok: false,
+        product,
+        channel,
+        installedVersion,
+        updateAvailable: false,
+        latestVersion: installedVersion,
+        cached: false,
+        checkedAt: new Date().toISOString(),
+        rateLimitRemaining: ghResp.rateLimitRemaining,
+        rateLimitResetIso: ghResp.rateLimitResetIso,
+        error: ghResp.error || "Unable to reach GitHub Releases API.",
+      });
+    }
+
+    let selectedRelease: GitHubReleasePayload | undefined;
+    if (Array.isArray(ghResp.data)) {
+      selectedRelease = ghResp.data.find((r) => !r.draft && (channel === "prerelease" || !r.prerelease));
+    } else if (!ghResp.data.draft) {
+      selectedRelease = ghResp.data;
+    }
+
+    if (!selectedRelease) {
+      return res.json({
+        ok: true,
+        product,
+        channel,
+        installedVersion,
+        updateAvailable: false,
+        latestVersion: installedVersion,
+        cached: false,
+        checkedAt: new Date().toISOString(),
+        rateLimitRemaining: ghResp.rateLimitRemaining,
+        rateLimitResetIso: ghResp.rateLimitResetIso,
+        manifest: null,
+        artifact: null,
+      });
+    }
+
+    const manifest = await buildManifestFromGitHubRelease(selectedRelease);
+    if (!manifest) {
+      return res.status(200).json({
+        ok: false,
+        product,
+        channel,
+        installedVersion,
+        updateAvailable: false,
+        latestVersion: installedVersion,
+        cached: false,
+        checkedAt: new Date().toISOString(),
+        rateLimitRemaining: ghResp.rateLimitRemaining,
+        rateLimitResetIso: ghResp.rateLimitResetIso,
+        error: `Latest GitHub release (${selectedRelease.tag_name ?? "unknown"}) does not include verified manifest/SHA-256 metadata for ${product}.`,
+      });
+    }
+
+    updateCache.set(channel, {
+      manifest,
+      fetchedAtMs: Date.now(),
+      rateLimitRemaining: ghResp.rateLimitRemaining,
+      rateLimitResetIso: ghResp.rateLimitResetIso,
+    });
+
+    const validation = validateReleaseManifestForProduct(manifest, product, installedVersion);
+    if (!validation.valid) {
+      return res.status(422).json({
+        ok: false,
+        product,
+        channel,
+        installedVersion,
+        updateAvailable: false,
+        cached: false,
+        checkedAt: new Date().toISOString(),
+        rateLimitRemaining: ghResp.rateLimitRemaining,
+        rateLimitResetIso: ghResp.rateLimitResetIso,
+        error: validation.error,
+      });
+    }
+
+    const cmp = compareSemVer(validation.artifact.version, installedVersion);
+    return res.json({
+      ok: true,
+      product,
+      channel,
+      installedVersion,
+      updateAvailable: cmp > 0,
+      latestVersion: validation.artifact.version,
+      cached: false,
+      checkedAt: new Date().toISOString(),
+      rateLimitRemaining: ghResp.rateLimitRemaining,
+      rateLimitResetIso: ghResp.rateLimitResetIso,
+      manifest: validation.manifest,
+      artifact: validation.artifact,
+    });
+  });
+
+  app.post("/api/phase3/context-assist", async (req, res) => {
+    const body = (req.body ?? {}) as {
+      action?: unknown;
+      text?: unknown;
+      targetLanguage?: unknown;
+      contextBlock?: unknown;
+      provider?: unknown;
+      model?: unknown;
+      fallbackProvider?: unknown;
+      fallbackModel?: unknown;
+    };
+
+    const rawText = typeof body.text === "string" ? body.text.trim() : "";
+    if (!rawText || rawText.length > 5000) {
+      res.status(400).json({ error: "Provide between 1 and 5000 characters of text." });
+      return;
+    }
+
+    const action = typeof body.action === "string" ? body.action.trim().slice(0, 40) : "summarize";
+    const targetLanguage =
+      typeof body.targetLanguage === "string" && body.targetLanguage.trim()
+        ? body.targetLanguage.trim().slice(0, 40)
+        : "French";
+    const contextBlock =
+      typeof body.contextBlock === "string" ? body.contextBlock.trim().slice(0, 1200) : "";
+
+    const primaryProvider =
+      typeof body.provider === "string" && ALLOWED_SERVER_PROVIDERS.has(body.provider as ServerProviderId)
+        ? (body.provider as ServerProviderId)
+        : "gemini";
+    const primaryModel = typeof body.model === "string" ? body.model.trim().slice(0, 80) : "";
+    const fbProvider =
+      typeof body.fallbackProvider === "string" && ALLOWED_SERVER_PROVIDERS.has(body.fallbackProvider as ServerProviderId)
+        ? (body.fallbackProvider as ServerProviderId)
+        : "gemini";
+    const fbModel = typeof body.fallbackModel === "string" ? body.fallbackModel.trim().slice(0, 80) : "";
+
+    const systemInstruction =
+      "You are NOVA-AI 4.1.0, a privacy-respecting Windows context assistant. Never invent private messages or files you were not explicitly given. Keep answers concise, clear, and practical.";
+    const prompt = [
+      contextBlock ? `Authorized Context:\n${contextBlock}\n` : "",
+      `Requested Action: ${action}${action === "translate" ? ` (Target language: ${targetLanguage})` : ""}`,
+      `User Content:\n${rawText}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    try {
+      const out = await invokeServerProviderText(primaryProvider, primaryModel, systemInstruction, prompt);
+      res.json({
+        ok: true,
+        provider: primaryProvider,
+        model: out.modelUsed,
+        usedFallback: false,
+        latencyMs: out.latencyMs,
+        output: out.text,
+      });
+    } catch (primaryErr) {
+      if (fbProvider && fbProvider !== primaryProvider) {
+        try {
+          const fbOut = await invokeServerProviderText(fbProvider, fbModel, systemInstruction, prompt);
+          res.json({
+            ok: true,
+            provider: fbProvider,
+            model: fbOut.modelUsed,
+            usedFallback: true,
+            fallbackReason: scrubServerSecret(primaryErr instanceof Error ? primaryErr.message : String(primaryErr)),
+            latencyMs: fbOut.latencyMs,
+            output: fbOut.text,
+          });
+          return;
+        } catch {
+          // Fall through to clean error response
+        }
+      }
+      res.status(503).json({
+        ok: false,
+        error: scrubServerSecret(primaryErr instanceof Error ? primaryErr.message : String(primaryErr)),
+      });
+    }
+  });
+
+  app.post("/api/phase3/document-analyze", async (req, res) => {
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      kind?: unknown;
+      textContent?: unknown;
+      imageBase64?: unknown;
+      mimeType?: unknown;
+      question?: unknown;
+    };
+
+    const docName = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "Selected Document";
+    const kind = typeof body.kind === "string" ? body.kind.trim().slice(0, 32) : "text";
+    const textContent = typeof body.textContent === "string" ? body.textContent.trim().slice(0, 12_000) : "";
+    const imageBase64 = typeof body.imageBase64 === "string" ? body.imageBase64.trim() : "";
+    const mimeType = typeof body.mimeType === "string" ? body.mimeType.trim() : "image/png";
+    const question =
+      typeof body.question === "string" && body.question.trim()
+        ? body.question.trim().slice(0, 400)
+        : "Summarize key takeaways, important numbers/dates, and suggested next actions.";
+
+    const ALLOWED_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);
+    if (!textContent && !imageBase64) {
+      res.status(400).json({ error: "Provide text content or a user-selected image to analyze." });
+      return;
+    }
+    if (imageBase64 && (!ALLOWED_IMAGE_MIME.has(mimeType) || imageBase64.length > 4_000_000)) {
+      res.status(400).json({ error: "Unsupported image format or file exceeds 3 MB limit." });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: "Gemini API key is not configured on the server." });
+      return;
+    }
+
+    const startMs = Date.now();
+    try {
+      const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [
+        {
+          text: `Analyze this user-selected ${kind} ("${docName}") ephemerally (zero permanent storage).\nRequest: ${question}${textContent ? `\n\nDocument text:\n${textContent}` : ""}`,
+        },
+      ];
+      if (imageBase64) {
+        parts.push({ inlineData: { data: imageBase64, mimeType } });
+      }
+
+      const { response, modelUsed } = await callGenerateWithResilience(ai, (model) => ({
+        model,
+        contents: [{ role: "user", parts }],
+        config: {
+          systemInstruction:
+            "You are NOVA-AI 4.1.0 Document & Image Understanding. Be factual, concise, and never invent data not present in the provided text or image. Return clear bullet points.",
+          temperature: 0.25,
+          maxOutputTokens: 700,
+        },
+      }));
+
+      res.json({
+        ok: true,
+        storedPermanently: false,
+        documentName: docName,
+        model: modelUsed,
+        latencyMs: Math.max(1, Date.now() - startMs),
+        analysis: (response.text ?? "").trim(),
+      });
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        error: scrubServerSecret(err instanceof Error ? err.message : String(err)),
+      });
+    }
   });
 
   // Real-Time Writing & Typo Correction Copilot (Ctrl+Shift+G / "Fix my text")
@@ -1221,6 +2299,10 @@ Write ONE brief, warm, conversational check-in opener (max 24 words) about eithe
       prompt?: unknown;
       memory?: unknown;
       context?: unknown;
+      provider?: unknown;
+      model?: unknown;
+      fallbackProvider?: unknown;
+      fallbackModel?: unknown;
     };
     const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
     if (!prompt) {
@@ -1228,14 +2310,16 @@ Write ONE brief, warm, conversational check-in opener (max 24 words) about eithe
       return;
     }
 
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        error: "Gemini API key is not configured on the server.",
-        retryable: false,
-      });
-      return;
-    }
+    const selectedProvider: ServerProviderId =
+      typeof body?.provider === "string" && ALLOWED_SERVER_PROVIDERS.has(body.provider as ServerProviderId)
+        ? (body.provider as ServerProviderId)
+        : "gemini";
+    const selectedModel = typeof body?.model === "string" ? body.model.trim().replace(/^models\//, "").slice(0, 80) : "";
+    const fbProvider: ServerProviderId | null =
+      typeof body?.fallbackProvider === "string" && ALLOWED_SERVER_PROVIDERS.has(body.fallbackProvider as ServerProviderId)
+        ? (body.fallbackProvider as ServerProviderId)
+        : null;
+    const fbModel = typeof body?.fallbackModel === "string" ? body.fallbackModel.trim().slice(0, 80) : "";
 
     const contextSummary =
       body?.context && typeof body.context === "object"
@@ -1246,7 +2330,7 @@ Write ONE brief, warm, conversational check-in opener (max 24 words) about eithe
         ? JSON.stringify(body.memory).slice(0, 2200)
         : "{}";
 
-    const systemInstruction = `You are Jango, the calm, friendly desktop assistant living inside Windows Notch (Release 1.20.1).
+    const systemInstruction = `You are Jango, the calm, friendly desktop assistant living inside NOVA-AI Windows Notch (v4.1.0).
 Respond naturally in 1 to 2 concise sentences suitable for speech bubbles and spoken voice.
 Always return valid JSON matching the schema.
 
@@ -1275,8 +2359,95 @@ Also choose an expressive mood for Jango: "neutral" | "happy" | "sad" | "sleepy"
 User local memory: ${memorySummary}
 Live desktop state: ${contextSummary}`;
 
+    // Non-Gemini primary provider path (with optional fallback to Gemini or another provider)
+    if (selectedProvider !== "gemini") {
+      try {
+        const out = await invokeServerProviderText(
+          selectedProvider,
+          selectedModel,
+          `${systemInstruction}\nReturn ONLY raw JSON: {"action":"chat","mood":"happy","spokenReply":"..."}`,
+          prompt.slice(0, 1200)
+        );
+        let parsed: {
+          action: string;
+          target?: string;
+          value?: number;
+          contactName?: string;
+          draftText?: string;
+          mood: string;
+          spokenReply: string;
+        } = { action: "chat", mood: "happy", spokenReply: out.text || "Done." };
+        try {
+          const jsonStart = out.text.indexOf("{");
+          const jsonEnd = out.text.lastIndexOf("}");
+          if (jsonStart >= 0 && jsonEnd > jsonStart) {
+            const obj = JSON.parse(out.text.slice(jsonStart, jsonEnd + 1));
+            if (typeof obj?.spokenReply === "string") {
+              parsed = {
+                action: typeof obj.action === "string" ? obj.action : "chat",
+                target: typeof obj.target === "string" ? obj.target : undefined,
+                value: typeof obj.value === "number" ? obj.value : undefined,
+                contactName: typeof obj.contactName === "string" ? obj.contactName : undefined,
+                draftText: typeof obj.draftText === "string" ? obj.draftText : undefined,
+                mood: typeof obj.mood === "string" ? obj.mood : "happy",
+                spokenReply: obj.spokenReply,
+              };
+            }
+          }
+        } catch {
+          // Keep plain conversational text
+        }
+        res.json({
+          ...parsed,
+          searchedTrack: null,
+          providerUsed: selectedProvider,
+          modelUsed: out.modelUsed,
+          usedFallback: false,
+        });
+        return;
+      } catch (nonGeminiErr) {
+        if (fbProvider !== "gemini") {
+          const classified = classifyProviderError(selectedProvider, nonGeminiErr, selectedModel);
+          res.status(classified.httpStatus).json({
+            error: classified.message,
+            errorCode: classified.errorCode,
+            retryable: classified.retryable,
+          });
+          return;
+        }
+        // Fall through cleanly to Gemini fallback below
+      }
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      const classified = classifyProviderError("gemini", new Error("GEMINI_API_KEY is not configured."));
+      res.status(classified.httpStatus).json({
+        error: classified.message,
+        errorCode: classified.errorCode,
+        retryable: false,
+      });
+      return;
+    }
+
+    const requestedGeminiModel =
+      selectedProvider === "gemini" && selectedModel
+        ? selectedModel
+        : fbProvider === "gemini" && fbModel
+        ? fbModel
+        : PRIMARY_MODEL;
+    if (isDeprecatedGeminiModel(requestedGeminiModel)) {
+      const classified = classifyProviderError("gemini", new Error("deprecated model"), requestedGeminiModel);
+      res.status(classified.httpStatus).json({
+        error: classified.message,
+        errorCode: classified.errorCode,
+        retryable: false,
+      });
+      return;
+    }
+
     try {
-      const { response, modelUsed } = await callGenerateWithResilience(ai, (model) => ({
+      const buildGeminiParams = (model: string) => ({
         model,
         contents: prompt.slice(0, 1200),
         config: {
@@ -1326,11 +2497,21 @@ Live desktop state: ${contextSummary}`;
             },
             required: ["action", "mood", "spokenReply"],
           },
-          ...(model === PRIMARY_MODEL
+          ...(GEMINI_4_MODELS.has(model.toLowerCase())
             ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
             : {}),
         },
-      }));
+      });
+
+      let response;
+      let modelUsed = requestedGeminiModel;
+      if (requestedGeminiModel === PRIMARY_MODEL) {
+        const resObj = await callGenerateWithResilience(ai, buildGeminiParams);
+        response = resObj.response;
+        modelUsed = resObj.modelUsed;
+      } else {
+        response = await ai.models.generateContent(buildGeminiParams(requestedGeminiModel));
+      }
 
       const rawText = response.text ?? "{}";
       const parsed = JSON.parse(rawText) as {
@@ -1372,16 +2553,16 @@ Live desktop state: ${contextSummary}`;
       res.json({
         ...parsed,
         searchedTrack,
+        providerUsed: "gemini",
         modelUsed,
+        usedFallback: selectedProvider !== "gemini",
       });
     } catch (err: unknown) {
-      const details = extractErrorDetails(err);
-      res.status(details.status).json({
-        error:
-          details.status === 503
-            ? "Assistant is temporarily busy. Try again in a moment."
-            : details.message,
-        retryable: details.transient,
+      const classified = classifyProviderError("gemini", err, requestedGeminiModel);
+      res.status(classified.httpStatus).json({
+        error: classified.message,
+        errorCode: classified.errorCode,
+        retryable: classified.retryable,
       });
     }
   });

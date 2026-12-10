@@ -210,6 +210,8 @@ public sealed class AutonomyTaskRecord
     public string? ErrorMessage { get; set; }
     public string? FailureReason { get; set; }
     public bool Resumable { get; set; }
+    public string? ContextSummary { get; set; }
+    public List<string> MemoryHints { get; set; } = new();
     [JsonIgnore]
     public AutonomyApprovalRequest? PendingApproval { get; set; }
 }
@@ -909,6 +911,16 @@ public sealed class NovaAutonomyEngine
                 _history.Add(rec);
             }
         }
+    }
+
+    public static void AttachPhase3Context(AutonomyTaskRecord plan, Phase3ContextSnapshot snapshot)
+    {
+        if (plan is null || snapshot is null) return;
+        plan.ContextSummary = NovaAuditRedactor.Redact(snapshot.PromptContextBlock);
+        plan.MemoryHints = snapshot.MemoryHints
+            .Take(6)
+            .Select(NovaAuditRedactor.Redact)
+            .ToList();
     }
 
     public static bool CanPlanWorkflow(string? rawGoal)

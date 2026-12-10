@@ -630,7 +630,7 @@
                   <!-- Row 4: Weather (🌦), Christmas (🎄), Phone Link, Watch Screen, Camera, Break, Privacy, Wi-Fi, BT & Check Updates -->
                   <Border BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,2,0,6">
                     <DockPanel>
-                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v3.9.0 · Check Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0"/>
+                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v4.1.0 · Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0" ToolTip="Open Update Center and check GitHub Releases for verified WindowsNotch updates"/>
                       <WrapPanel VerticalAlignment="Center">
                         <Button x:Name="TileWeatherBackdrop" Tag="WeatherBackdropEnabled" Content="🌦 Weather: ON" Click="ControlTile_Click" Style="{StaticResource AccentButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,3" ToolTip="Toggle live local weather backdrop on Privacy, Standby Clock, and Break screens"/>
                         <Button x:Name="TileChristmasScene" Tag="ChristmasSceneEnabled" Content="🎄 Christmas: ON" Click="ControlTile_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,3" ToolTip="Toggle December Christmas lights, tree, snowbank, and Jango's Santa hat"/>
@@ -696,12 +696,30 @@
                         <Button x:Name="VoiceZephyrBtn" Content="Zephyr" Tag="Zephyr" Click="GeminiVoiceSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,3" FontSize="10.5"/>
                       </StackPanel>
 
-                      <!-- Local DPAPI-encrypted Gemini API Key Setup -->
+                      <!-- Unified AI Provider Manager (Google Gemini first-class + OpenAI, Anthropic, DeepSeek, OpenRouter, Ollama) -->
+                      <StackPanel Margin="0,0,0,7">
+                        <DockPanel Margin="0,0,0,5">
+                          <Button x:Name="TestAiConnectionBtn" DockPanel.Dock="Right" Content="Test Connection" Click="TestAiConnection_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="8,3" FontSize="10.2" Margin="5,0,0,0"/>
+                          <Button x:Name="RefreshAiModelsBtn" DockPanel.Dock="Right" Content="↻ Models" Click="RefreshAiModels_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,3" FontSize="10.2" Margin="5,0,0,0" ToolTip="Fetch available Gemini models dynamically"/>
+                          <ComboBox x:Name="AiProviderCombo" Width="134" Height="26" Margin="0,0,5,0" SelectionChanged="AiProviderCombo_SelectionChanged" FontSize="10.5">
+                            <ComboBoxItem Content="Google Gemini" Tag="Gemini" IsSelected="True"/>
+                            <ComboBoxItem Content="OpenAI" Tag="OpenAI"/>
+                            <ComboBoxItem Content="Anthropic Claude" Tag="Anthropic"/>
+                            <ComboBoxItem Content="DeepSeek" Tag="DeepSeek"/>
+                            <ComboBoxItem Content="OpenRouter" Tag="OpenRouter"/>
+                            <ComboBoxItem Content="Ollama (Local)" Tag="Ollama"/>
+                          </ComboBox>
+                          <ComboBox x:Name="AiModelCombo" Height="26" IsEditable="True" SelectionChanged="AiModelCombo_SelectionChanged" FontSize="10.5"/>
+                        </DockPanel>
+                        <TextBlock x:Name="AiProviderStatusText" Text="Provider: Google Gemini · Default model: gemini-4-hydrogen" Foreground="{StaticResource MutedInkBrush}" FontSize="9.8" TextWrapping="Wrap"/>
+                      </StackPanel>
+
+                      <!-- Local DPAPI-encrypted Provider / Gemini API Key Setup -->
                       <DockPanel Margin="0,0,0,7">
                         <Button x:Name="GetGeminiKeyBtn" DockPanel.Dock="Right" Content="Get Key ↗" Click="OpenAiStudioKey_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,4" FontSize="10.5" Margin="5,0,0,0" ToolTip="Open aistudio.google.com to create a Gemini API key"/>
                         <Button x:Name="ClearGeminiKeyBtn" DockPanel.Dock="Right" Content="Clear" Click="ClearGeminiKey_Click" Style="{StaticResource DangerButtonStyle}" Padding="8,4" FontSize="10.5" Margin="5,0,0,0"/>
                         <Button x:Name="SaveGeminiKeyBtn" DockPanel.Dock="Right" Content="Save Encrypted" Click="SaveGeminiKey_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="9,4" FontSize="10.5" Margin="6,0,0,0"/>
-                        <PasswordBox x:Name="GeminiApiKeyInput" Height="28" Padding="8,4" Background="#14FFFFFF" BorderBrush="#2AFFFFFF" Foreground="#F8FAFC" CaretBrush="#38BDF8" FontSize="11" ToolTip="Stored encrypted on this PC only via Windows DPAPI"/>
+                        <PasswordBox x:Name="GeminiApiKeyInput" Height="28" Padding="8,4" Background="#14FFFFFF" BorderBrush="#2AFFFFFF" Foreground="#F8FAFC" CaretBrush="#38BDF8" FontSize="11" ToolTip="Stored encrypted on this PC only via Windows DPAPI for the selected AI provider"/>
                       </DockPanel>
 
                       <!-- Personalization, Wake Word, Proactive Chats & Due To-Do Talk Toggles -->
@@ -721,6 +739,79 @@
                       </DockPanel>
 
                       <TextBlock x:Name="ProfileMemorySummaryText" Text="Stored locally on this PC only (%APPDATA%\WindowsNotch). Restart &amp; shut down stay strictly on buttons/gestures." Foreground="#8894A3B8" FontSize="9.6"/>
+                    </StackPanel>
+                  </Border>
+
+                  <!-- Row 4C: Built-In Intelligent Update Center (WindowsNotch · GitHub Releases + SHA-256 + Authenticode + NovaUpdater) -->
+                  <Border x:Name="UpdateCenterPanel" Visibility="Collapsed" Background="#121826" BorderBrush="#3338BDF8" BorderThickness="1" CornerRadius="12" Padding="11,9" Margin="0,0,0,6">
+                    <StackPanel>
+                      <DockPanel Margin="0,0,0,6">
+                        <Button x:Name="UpdateCenterCloseBtn" DockPanel.Dock="Right" Content="Done" Click="UpdateCenterToggle_Click" Style="{StaticResource GlassButtonStyle}" Padding="8,2" FontSize="10.2"/>
+                        <Border DockPanel.Dock="Right" Background="#1E38BDF8" BorderBrush="#4438BDF8" BorderThickness="1" CornerRadius="6" Padding="7,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                          <TextBlock x:Name="UpdateStateBadgeText" Text="UpToDate" Foreground="#38BDF8" FontSize="10" FontWeight="SemiBold"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                          <TextBlock Text="🔄 NOVA Update Center · WindowsNotch" Foreground="{StaticResource PrimaryInkBrush}" FontSize="11.5" FontWeight="SemiBold"/>
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="UpdateInstalledVersionText" Text="Installed: v4.1.0" Foreground="{StaticResource SecondaryInkBrush}" FontSize="10" Margin="0,0,10,0"/>
+                            <TextBlock x:Name="UpdateLatestVersionText" Text="Latest: —" Foreground="{StaticResource MutedInkBrush}" FontSize="10" Margin="0,0,10,0"/>
+                            <TextBlock x:Name="UpdateLastCheckedText" Text="Last check: Never" Foreground="{StaticResource MutedInkBrush}" FontSize="10"/>
+                          </StackPanel>
+                        </StackPanel>
+                      </DockPanel>
+
+                      <!-- Primary Actions: Check, Download & Verify, Install & Restart -->
+                      <WrapPanel Margin="0,0,0,6">
+                        <Button x:Name="UpdateCheckNowBtn" Content="Check for Updates" Click="UpdateCheckNow_Click" Style="{StaticResource AccentButtonStyle}" Padding="9,4" FontSize="10.5" Margin="0,0,5,3"/>
+                        <Button x:Name="UpdateDownloadBtn" Content="Download &amp; Verify" Click="UpdateDownload_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="10.5" Margin="0,0,5,3" IsEnabled="False"/>
+                        <Button x:Name="UpdateInstallRestartBtn" Content="Install &amp; Restart" Click="UpdateInstallRestart_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="9,4" FontSize="10.5" Margin="0,0,5,3" Visibility="Collapsed"/>
+                        <ComboBox x:Name="UpdateChannelCombo" Width="116" Height="25" FontSize="10.2" SelectionChanged="UpdateChannelCombo_SelectionChanged" Margin="0,0,5,3">
+                          <ComboBoxItem Content="Stable" Tag="stable" IsSelected="True"/>
+                          <ComboBoxItem Content="Prerelease" Tag="prerelease"/>
+                        </ComboBox>
+                      </WrapPanel>
+
+                      <!-- Progress Bars: Download, Verification, Installation -->
+                      <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="6"/>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="6"/>
+                          <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                          <TextBlock x:Name="UpdateDownloadPctText" Text="Download: 0%" Foreground="{StaticResource MutedInkBrush}" FontSize="9.5" Margin="0,0,0,2"/>
+                          <ProgressBar x:Name="UpdateDownloadProgressBar" Height="4" Minimum="0" Maximum="100" Value="0" Foreground="#38BDF8" Background="#1FFFFFFF" BorderThickness="0"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                          <TextBlock x:Name="UpdateVerifyPctText" Text="Verify (SHA-256): 0%" Foreground="{StaticResource MutedInkBrush}" FontSize="9.5" Margin="0,0,0,2"/>
+                          <ProgressBar x:Name="UpdateVerifyProgressBar" Height="4" Minimum="0" Maximum="100" Value="0" Foreground="#34D399" Background="#1FFFFFFF" BorderThickness="0"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="4">
+                          <TextBlock x:Name="UpdateInstallPctText" Text="Install: 0%" Foreground="{StaticResource MutedInkBrush}" FontSize="9.5" Margin="0,0,0,2"/>
+                          <ProgressBar x:Name="UpdateInstallProgressBar" Height="4" Minimum="0" Maximum="100" Value="0" Foreground="#A78BFA" Background="#1FFFFFFF" BorderThickness="0"/>
+                        </StackPanel>
+                      </Grid>
+
+                      <!-- Status / Error Message -->
+                      <TextBlock x:Name="UpdateStatusMessageText" Text="Ready to check official GitHub Releases (fatim250/NOVA-AI)." Foreground="{StaticResource SecondaryInkBrush}" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,5"/>
+
+                      <!-- Release Notes (Strictly plain text, never executed) -->
+                      <Border Background="#0EFFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1" CornerRadius="8" Padding="8,5" Margin="0,0,0,6" MaxHeight="72">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                          <TextBlock x:Name="UpdateReleaseNotesText" Text="Click Check for Updates to view release notes." Foreground="{StaticResource MutedInkBrush}" FontSize="9.8" TextWrapping="Wrap"/>
+                        </ScrollViewer>
+                      </Border>
+
+                      <!-- Configurable Update Policies -->
+                      <WrapPanel>
+                        <Button x:Name="PolicyAutoCheckBtn" Tag="AutoUpdatesEnabled" Content="Auto-Check: ON" Click="UpdatePolicyToggle_Click" Style="{StaticResource AccentButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,3"/>
+                        <Button x:Name="PolicyNotifyBtn" Tag="NotifyOnUpdateAvailable" Content="Notify: ON" Click="UpdatePolicyToggle_Click" Style="{StaticResource AccentButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,3"/>
+                        <Button x:Name="PolicyAskDownloadBtn" Tag="AskBeforeDownloadUpdate" Content="Ask Download: ON" Click="UpdatePolicyToggle_Click" Style="{StaticResource AccentButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,3"/>
+                        <Button x:Name="PolicyAskInstallBtn" Tag="AskBeforeInstallUpdate" Content="Ask Install: ON" Click="UpdatePolicyToggle_Click" Style="{StaticResource AccentButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,3"/>
+                        <Button x:Name="PolicyRequireSignedBtn" Tag="RequireSignedUpdates" Content="Require Signed: OFF" Click="UpdatePolicyToggle_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,0,3"/>
+                      </WrapPanel>
                     </StackPanel>
                   </Border>
 

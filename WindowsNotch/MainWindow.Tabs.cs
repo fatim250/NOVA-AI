@@ -1001,6 +1001,7 @@ public partial class MainWindow
             ProfileMemorySummaryText.Text =
                 $"{who} · Bot: {p.AssistantName} · {_profileMemoryService.Exchanges.Count}/300 chats · {_profileMemoryService.LongTermNotes.Count} notes · {_contactsService?.Contacts.Count ?? 0} contacts (local PC only)";
         }
+        SyncAiProviderManagerUi();
     }
 
     private void VoiceSetupChip_Click(object sender, RoutedEventArgs e)
@@ -1032,28 +1033,198 @@ public partial class MainWindow
         }
     }
 
+    private bool _syncingAiProviderUi;
+
+    private string GetSelectedAiProviderTag()
+    {
+        if (AiProviderCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tag && !string.IsNullOrWhiteSpace(tag))
+        {
+            return tag;
+        }
+        return string.IsNullOrWhiteSpace(_settingsStore.Current.AiProvider) ? "Gemini" : _settingsStore.Current.AiProvider;
+    }
+
+    private void SyncAiProviderManagerUi()
+    {
+        if (AiProviderCombo is null || AiModelCombo is null) return;
+        _syncingAiProviderUi = true;
+        try
+        {
+            var provider = string.IsNullOrWhiteSpace(_settingsStore.Current.AiProvider) ? "Gemini" : _settingsStore.Current.AiProvider;
+            foreach (var obj in AiProviderCombo.Items)
+            {
+                if (obj is ComboBoxItem ci && string.Equals(ci.Tag?.ToString(), provider, StringComparison.OrdinalIgnoreCase))
+                {
+                    AiProviderCombo.SelectedItem = ci;
+                    break;
+                }
+            }
+
+            var defaults = NovaPhase3IntelligenceService.GetDefaultModelsForProvider(provider);
+            var currentModel = string.IsNullOrWhiteSpace(_settingsStore.Current.AiModel) ? defaults[0] : _settingsStore.Current.AiModel;
+            AiModelCombo.Items.Clear();
+            foreach (var m in defaults) AiModelCombo.Items.Add(m);
+            if (!defaults.Any(d => d.Equals(currentModel, StringComparison.OrdinalIgnoreCase)))
+            {
+                AiModelCombo.Items.Add(currentModel);
+            }
+            AiModelCombo.Text = currentModel;
+
+            if (AiProviderStatusText is not null)
+            {
+                bool hasProviderKey = provider.Equals("Ollama", StringComparison.OrdinalIgnoreCase)
+                    || !string.IsNullOrWhiteSpace(_settingsStore.GetDecryptedProviderKey(provider));
+                AiProviderStatusText.Text = hasProviderKey
+                    ? $"Provider: {provider} · Model: {currentModel} · Encrypted key ready"
+                    : $"Provider: {provider} · Model: {currentModel} · Enter API key below & click Save Encrypted";
+                AiProviderStatusText.Foreground = (Brush)Application.Current.Resources[hasProviderKey ? "AccentEmeraldBrush" : "MutedInkBrush"];
+            }
+        }
+        finally
+        {
+            _syncingAiProviderUi = false;
+        }
+    }
+
+    private void AiProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingAiProviderUi || _settingsStore is null) return;
+        var provider = GetSelectedAiProviderTag();
+        var defaults = NovaPhase3IntelligenceService.GetDefaultModelsForProvider(provider);
+        _settingsStore.Current.AiProvider = provider;
+        _settingsStore.Current.AiModel = defaults[0];
+        _settingsStore.Save();
+        SyncAiProviderManagerUi();
+    }
+
+    private void AiModelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingAiProviderUi || _settingsStore is null) return;
+        var model = AiModelCombo?.SelectedItem?.ToString()?.Trim();
+        if (string.IsNullOrWhiteSpace(model)) return;
+        _settingsStore.Current.AiModel = model;
+        _settingsStore.Save();
+        SyncAiProviderManagerUi();
+    }
+
+    private async void RefreshAiModels_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var provider = GetSelectedAiProviderTag();
+        if (!provider.Equals("Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            SyncAiProviderManagerUi();
+            if (AiProviderStatusText is not null)
+            {
+                AiProviderStatusText.Text = $"Loaded default models for {provider}. Dynamic discovery is supported for Google Gemini.";
+            }
+            return;
+        }
+
+        if (RefreshAiModelsBtn is not null) RefreshAiModelsBtn.IsEnabled = false;
+        if (AiProviderStatusText is not null) AiProviderStatusText.Text = "Querying available Google Gemini models...";
+        try
+        {
+            var (ok, models, msg) = await _phase3Service.ListGeminiModelsAsync();
+            _syncingAiProviderUi = true;
+            try
+            {
+                if (AiModelCombo is not null)
+                {
+                    var prev = AiModelCombo.Text?.Trim();
+                    AiModelCombo.Items.Clear();
+                    foreach (var m in models) AiModelCombo.Items.Add(m);
+                    AiModelCombo.Text = !string.IsNullOrWhiteSpace(prev) && models.Contains(prev, StringComparer.OrdinalIgnoreCase)
+                        ? prev
+                        : models[0];
+                    _settingsStore.Current.AiModel = AiModelCombo.Text;
+                    _settingsStore.Save();
+                }
+            }
+            finally
+            {
+                _syncingAiProviderUi = false;
+            }
+            if (AiProviderStatusText is not null)
+            {
+                AiProviderStatusText.Text = msg;
+                AiProviderStatusText.Foreground = (Brush)Application.Current.Resources[ok ? "AccentEmeraldBrush" : "MutedInkBrush"];
+            }
+        }
+        finally
+        {
+            if (RefreshAiModelsBtn is not null) RefreshAiModelsBtn.IsEnabled = true;
+        }
+    }
+
+    private async void TestAiConnection_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var provider = GetSelectedAiProviderTag();
+        var model = AiModelCombo?.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            model = NovaPhase3IntelligenceService.GetDefaultModelsForProvider(provider)[0];
+        }
+        _settingsStore.Current.AiProvider = provider;
+        _settingsStore.Current.AiModel = model;
+        _settingsStore.Save();
+
+        if (TestAiConnectionBtn is not null) TestAiConnectionBtn.IsEnabled = false;
+        if (AiProviderStatusText is not null) AiProviderStatusText.Text = $"Testing {provider} ({model})...";
+        try
+        {
+            var outcome = await _phase3Service.TestProviderConnectionAsync(provider, model);
+            if (AiProviderStatusText is not null)
+            {
+                AiProviderStatusText.Text = outcome.Ok
+                    ? $"✓ {provider} ({outcome.Model}): {outcome.Message}"
+                    : $"✗ {provider} ({model}): {outcome.Message}";
+                AiProviderStatusText.Foreground = (Brush)Application.Current.Resources[outcome.Ok ? "AccentEmeraldBrush" : "AccentRoseBrush"];
+            }
+            ShowSpeechBubble(
+                outcome.Ok ? $"{provider} connected ({outcome.LatencyMs} ms)." : outcome.Message,
+                outcome.Ok ? JangoMood.Happy : JangoMood.Sad,
+                speak: false);
+        }
+        finally
+        {
+            if (TestAiConnectionBtn is not null) TestAiConnectionBtn.IsEnabled = true;
+        }
+    }
+
     private void SaveGeminiKey_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        var provider = GetSelectedAiProviderTag();
         var key = GeminiApiKeyInput.Password?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(key))
         {
-            ShowSpeechBubble("Paste your Gemini API key from aistudio.google.com first.", JangoMood.Sad, speak: false);
+            ShowSpeechBubble($"Paste your {provider} API key first.", JangoMood.Sad, speak: false);
             return;
         }
-        _settingsStore.SetGeminiApiKey(key);
+        _settingsStore.SetProviderKey(provider, key);
+        _settingsStore.Current.AiProvider = provider;
+        if (AiModelCombo is not null && !string.IsNullOrWhiteSpace(AiModelCombo.Text))
+        {
+            _settingsStore.Current.AiModel = AiModelCombo.Text.Trim();
+        }
+        _settingsStore.Save();
         GeminiApiKeyInput.Clear();
         UpdateVoiceSetupUi();
-        ShowSpeechBubble("Gemini API key encrypted on this PC! Click 🎙 or press Ctrl+Alt+T to talk.", JangoMood.Happy, speak: true, userInitiated: true);
+        SyncAiProviderManagerUi();
+        ShowSpeechBubble($"{provider} API key encrypted on this PC via DPAPI! Click Test Connection to verify.", JangoMood.Happy, speak: true, userInitiated: true);
     }
 
     private void ClearGeminiKey_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        _settingsStore.SetGeminiApiKey(string.Empty);
+        var provider = GetSelectedAiProviderTag();
+        _settingsStore.SetProviderKey(provider, string.Empty);
         GeminiApiKeyInput.Clear();
         UpdateVoiceSetupUi();
-        ShowSpeechBubble("Removed saved Gemini API key from this PC.", JangoMood.Neutral, speak: false);
+        SyncAiProviderManagerUi();
+        ShowSpeechBubble($"Removed saved {provider} API key from this PC.", JangoMood.Neutral, speak: false);
     }
 
     private void OpenAiStudioKey_Click(object sender, RoutedEventArgs e)
@@ -1835,16 +2006,227 @@ public partial class MainWindow
         return await (await op.Task);
     }
 
+    private bool _syncingUpdateUi;
+
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        CheckUpdateBtn.Content = "Checking...";
-        var (ok, tag) = await _updateService.CheckLatestReleaseAsync();
-        var summary = ok
-            ? $"Latest: {tag} · Current: v3.9.0"
-            : "v3.9.0 · Up to date";
-        CheckUpdateBtn.Content = summary;
-        PushDropletAlert("Update Check Complete", $"{summary} (SHA-256 verified)", "UPDATER");
+        if (UpdateCenterPanel is not null)
+        {
+            UpdateCenterPanel.Visibility = Visibility.Visible;
+        }
+        await RunUpdateCheckAsync(forceRefresh: true);
+    }
+
+    private void UpdateCenterToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (UpdateCenterPanel is null) return;
+        UpdateCenterPanel.Visibility = UpdateCenterPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        if (UpdateCenterPanel.Visibility == Visibility.Visible && _novaUpdateService is not null)
+        {
+            RenderUpdateCenterUi(_novaUpdateService.Current);
+        }
+    }
+
+    private async void UpdateCheckNow_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        await RunUpdateCheckAsync(forceRefresh: true);
+    }
+
+    private async System.Threading.Tasks.Task RunUpdateCheckAsync(bool forceRefresh)
+    {
+        if (_novaUpdateService is null) return;
+        if (UpdateCheckNowBtn is not null) UpdateCheckNowBtn.IsEnabled = false;
+        try
+        {
+            var snap = await _novaUpdateService.CheckForUpdatesAsync(forceRefresh);
+            RenderUpdateCenterUi(snap);
+            if (snap.State == NovaUpdateState.UpdateAvailable)
+            {
+                PushDropletAlert("Update Available", $"WindowsNotch v{snap.AvailableVersion} verified on GitHub Releases.", "UPDATER");
+            }
+            else if (snap.State == NovaUpdateState.UpToDate)
+            {
+                PushDropletAlert("Up to Date", $"WindowsNotch v{snap.InstalledVersion} is the latest release.", "UPDATER");
+            }
+        }
+        finally
+        {
+            if (UpdateCheckNowBtn is not null) UpdateCheckNowBtn.IsEnabled = true;
+        }
+    }
+
+    private async void UpdateDownload_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_novaUpdateService is null) return;
+        if (UpdateDownloadBtn is not null) UpdateDownloadBtn.IsEnabled = false;
+        try
+        {
+            var snap = await _novaUpdateService.DownloadAndStageAsync();
+            RenderUpdateCenterUi(snap);
+            if (snap.State == NovaUpdateState.AwaitingInstallation)
+            {
+                PushDropletAlert("Update Verified", $"v{snap.AvailableVersion} passed SHA-256 & safety checks. Click Install & Restart when ready.", "UPDATER");
+            }
+        }
+        finally
+        {
+            if (UpdateDownloadBtn is not null && _novaUpdateService.Current.State == NovaUpdateState.UpdateAvailable)
+            {
+                UpdateDownloadBtn.IsEnabled = true;
+            }
+        }
+    }
+
+    private void UpdateInstallRestart_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_novaUpdateService is null) return;
+
+        var targetVer = _novaUpdateService.Current.AvailableVersion ?? "latest";
+        if (_settingsStore.Current.AskBeforeInstallUpdate)
+        {
+            var confirm = MessageBox.Show(
+                $"Install verified WindowsNotch v{targetVer} and restart now?\n\n" +
+                "Your settings, DPAPI API credentials, approved memory, to-dos, and task history will be preserved, " +
+                "and a rollback backup of your current version will be created automatically.",
+                "Confirm NOVA-AI Update",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes)
+            {
+                return;
+            }
+        }
+
+        _novaUpdateService.LaunchInstallerAndRestart(
+            userConfirmed: true,
+            saveStateAndShutdown: () =>
+            {
+                _settingsStore.Save();
+                _settingsStore.SaveTodos();
+                _settingsStore.SaveShelf();
+                Application.Current.Shutdown();
+            });
+    }
+
+    private void UpdateChannelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingUpdateUi || _settingsStore is null) return;
+        if (UpdateChannelCombo?.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+        {
+            _settingsStore.Current.UpdateChannel = NovaUpdateService.NormalizeChannel(tag);
+            _settingsStore.Save();
+            if (_novaUpdateService is not null) RenderUpdateCenterUi(_novaUpdateService.Current);
+        }
+    }
+
+    private void UpdatePolicyToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button btn || btn.Tag is not string key) return;
+        switch (key)
+        {
+            case "AutoUpdatesEnabled":
+                _settingsStore.Current.AutoUpdatesEnabled = !_settingsStore.Current.AutoUpdatesEnabled;
+                _settingsStore.Current.ManualUpdatesOnly = !_settingsStore.Current.AutoUpdatesEnabled;
+                break;
+            case "NotifyOnUpdateAvailable":
+                _settingsStore.Current.NotifyOnUpdateAvailable = !_settingsStore.Current.NotifyOnUpdateAvailable;
+                break;
+            case "AskBeforeDownloadUpdate":
+                _settingsStore.Current.AskBeforeDownloadUpdate = !_settingsStore.Current.AskBeforeDownloadUpdate;
+                break;
+            case "AskBeforeInstallUpdate":
+                _settingsStore.Current.AskBeforeInstallUpdate = !_settingsStore.Current.AskBeforeInstallUpdate;
+                break;
+            case "RequireSignedUpdates":
+                _settingsStore.Current.RequireSignedUpdates = !_settingsStore.Current.RequireSignedUpdates;
+                break;
+        }
+        _settingsStore.Save();
+        if (_novaUpdateService is not null) RenderUpdateCenterUi(_novaUpdateService.Current);
+    }
+
+    private void RenderUpdateCenterUi(NovaUpdateSnapshot snap)
+    {
+        if (UpdateStateBadgeText is null) return;
+        _syncingUpdateUi = true;
+        try
+        {
+            UpdateStateBadgeText.Text = snap.State.ToString();
+            UpdateInstalledVersionText.Text = $"Installed: v{snap.InstalledVersion}";
+            UpdateLatestVersionText.Text = string.IsNullOrWhiteSpace(snap.AvailableVersion)
+                ? "Latest: —"
+                : $"Latest: v{snap.AvailableVersion} ({snap.AvailableChannel})";
+            UpdateLastCheckedText.Text = snap.LastCheckedUtc.HasValue
+                ? $"Last check: {snap.LastCheckedUtc.Value.ToLocalTime():HH:mm}"
+                : "Last check: Never";
+
+            if (CheckUpdateBtn is not null)
+            {
+                CheckUpdateBtn.Content = snap.State == NovaUpdateState.UpdateAvailable
+                    ? $"⬇ Update v{snap.AvailableVersion}"
+                    : $"v{snap.InstalledVersion} · Updates";
+            }
+
+            UpdateDownloadProgressBar.Value = snap.DownloadProgress;
+            UpdateVerifyProgressBar.Value = snap.VerificationProgress;
+            UpdateInstallProgressBar.Value = snap.InstallProgress;
+            UpdateDownloadPctText.Text = $"Download: {snap.DownloadProgress}%";
+            UpdateVerifyPctText.Text = snap.Sha256Verified ? "Verify (SHA-256 ✓): 100%" : $"Verify (SHA-256): {snap.VerificationProgress}%";
+            UpdateInstallPctText.Text = $"Install: {snap.InstallProgress}%";
+
+            UpdateStatusMessageText.Text = !string.IsNullOrWhiteSpace(snap.ErrorMessage)
+                ? snap.ErrorMessage
+                : snap.StatusMessage;
+            UpdateStatusMessageText.Foreground = (Brush)Application.Current.Resources[
+                !string.IsNullOrWhiteSpace(snap.ErrorMessage) ? "AccentRoseBrush" :
+                snap.State is NovaUpdateState.Completed or NovaUpdateState.AwaitingInstallation ? "AccentEmeraldBrush" :
+                "SecondaryInkBrush"];
+
+            if (!string.IsNullOrWhiteSpace(snap.ReleaseNotes))
+            {
+                UpdateReleaseNotesText.Text = snap.ReleaseNotes;
+            }
+
+            UpdateDownloadBtn.IsEnabled = snap.State == NovaUpdateState.UpdateAvailable;
+            UpdateInstallRestartBtn.Visibility = snap.State == NovaUpdateState.AwaitingInstallation
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+            var activeChannel = NovaUpdateService.NormalizeChannel(_settingsStore.Current.UpdateChannel);
+            foreach (var obj in UpdateChannelCombo.Items)
+            {
+                if (obj is ComboBoxItem ci && string.Equals(ci.Tag?.ToString(), activeChannel, StringComparison.OrdinalIgnoreCase))
+                {
+                    UpdateChannelCombo.SelectedItem = ci;
+                    break;
+                }
+            }
+
+            var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+            var glassStyle = (Style)Application.Current.Resources["GlassButtonStyle"];
+            PolicyAutoCheckBtn.Content = $"Auto-Check: {(_settingsStore.Current.AutoUpdatesEnabled ? "ON" : "OFF")}";
+            PolicyAutoCheckBtn.Style = _settingsStore.Current.AutoUpdatesEnabled ? accentStyle : glassStyle;
+            PolicyNotifyBtn.Content = $"Notify: {(_settingsStore.Current.NotifyOnUpdateAvailable ? "ON" : "OFF")}";
+            PolicyNotifyBtn.Style = _settingsStore.Current.NotifyOnUpdateAvailable ? accentStyle : glassStyle;
+            PolicyAskDownloadBtn.Content = $"Ask Download: {(_settingsStore.Current.AskBeforeDownloadUpdate ? "ON" : "OFF")}";
+            PolicyAskDownloadBtn.Style = _settingsStore.Current.AskBeforeDownloadUpdate ? accentStyle : glassStyle;
+            PolicyAskInstallBtn.Content = $"Ask Install: {(_settingsStore.Current.AskBeforeInstallUpdate ? "ON" : "OFF")}";
+            PolicyAskInstallBtn.Style = _settingsStore.Current.AskBeforeInstallUpdate ? accentStyle : glassStyle;
+            PolicyRequireSignedBtn.Content = $"Require Signed: {(_settingsStore.Current.RequireSignedUpdates ? "ON" : "OFF")}";
+            PolicyRequireSignedBtn.Style = _settingsStore.Current.RequireSignedUpdates ? accentStyle : glassStyle;
+        }
+        finally
+        {
+            _syncingUpdateUi = false;
+        }
     }
 
     // ========================================================================
@@ -2621,7 +3003,28 @@ public partial class MainWindow
         }
         else
         {
-            ShowSpeechBubble($"Got it: \"{text}\". Try 'status briefing', 'roam', 'play', 'volume up', 'wifi', or 'add call mom at 5pm'.", JangoMood.Happy, speak: true, userInitiated: true);
+            var activeProvider = string.IsNullOrWhiteSpace(_settingsStore.Current.AiProvider)
+                ? "Gemini"
+                : _settingsStore.Current.AiProvider;
+            bool providerReady = activeProvider.Equals("Ollama", StringComparison.OrdinalIgnoreCase) ||
+                                 !string.IsNullOrWhiteSpace(_settingsStore.GetDecryptedProviderKey(activeProvider));
+            if (providerReady)
+            {
+                var aiOutcome = await _phase3Service.AskMultiProviderAsync(
+                    "You are NOVA, a concise, helpful Windows Dynamic Island assistant. Answer clearly in 1-3 short sentences.",
+                    text);
+                if (aiOutcome.Ok && !string.IsNullOrWhiteSpace(aiOutcome.Output))
+                {
+                    ShowSpeechBubble(aiOutcome.Output, JangoMood.Happy, speak: true, userInitiated: true);
+                    return;
+                }
+                if (!aiOutcome.Ok && !string.IsNullOrWhiteSpace(aiOutcome.Output))
+                {
+                    ShowSpeechBubble(aiOutcome.Output, JangoMood.Sad, speak: false);
+                    return;
+                }
+            }
+            ShowSpeechBubble($"Got it: \"{text}\". Configure Google Gemini (or another provider) in Voice -> Setup for AI replies, or try 'status briefing', 'play', 'volume up', or 'open chrome'.", JangoMood.Happy, speak: true, userInitiated: true);
         }
     }
 

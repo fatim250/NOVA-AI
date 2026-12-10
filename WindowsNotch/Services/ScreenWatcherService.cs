@@ -13,6 +13,13 @@ using System.Windows.Media.Imaging;
 
 namespace WindowsNotch.Services;
 
+public enum PrivacyOperatingMode
+{
+    Private,
+    Context,
+    Assistant,
+}
+
 public sealed record WatchFinding(string Category, string Message, string Fingerprint);
 
 /// <summary>
@@ -77,9 +84,27 @@ public sealed class ScreenWatcherService : IDisposable
     public bool IsWatching { get; private set; }
     public string WatchGoal => _watchGoal;
     public DateTimeOffset ExpiresAtUtc => _expiresAtUtc;
+    public PrivacyOperatingMode CurrentPrivacyMode { get; private set; } = PrivacyOperatingMode.Context;
+    public string? SelectedWindowTitle { get; private set; }
+    public bool StoreScreenshotsPermanently => false; // Hard privacy invariant: never persist screenshots to disk
 
     public event Action<WatchFinding>? IssueDetected;
     public event Action<string>? StatusChanged;
+    public event Action<bool, string>? ActiveCaptureIndicatorChanged;
+
+    public void SetPrivacyMode(PrivacyOperatingMode mode)
+    {
+        CurrentPrivacyMode = mode;
+        if (mode == PrivacyOperatingMode.Private && IsWatching)
+        {
+            Stop(notify: true, reason: "Stopped screen observation immediately (switched to Private Mode).");
+        }
+    }
+
+    public void AuthorizeWindowTarget(string? windowTitle)
+    {
+        SelectedWindowTitle = string.IsNullOrWhiteSpace(windowTitle) ? null : windowTitle.Trim();
+    }
 
     public (bool Started, string Message) Start(
         string goal,
@@ -87,6 +112,11 @@ public sealed class ScreenWatcherService : IDisposable
         Func<string> apiKeyProvider,
         Func<bool> isLockedProvider)
     {
+        if (CurrentPrivacyMode == PrivacyOperatingMode.Private)
+        {
+            return (false, "Screen understanding is disabled in Private Mode. Switch to Context or Assistant Mode first.");
+        }
+
         var key = apiKeyProvider();
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -105,9 +135,11 @@ public sealed class ScreenWatcherService : IDisposable
         _cts = new CancellationTokenSource();
         IsWatching = true;
 
+        var targetLabel = string.IsNullOrWhiteSpace(SelectedWindowTitle) ? "Active Display" : SelectedWindowTitle;
+        ActiveCaptureIndicatorChanged?.Invoke(true, $"Capturing {targetLabel}");
         StatusChanged?.Invoke($"Watching ({_watchGoal}) · {clampedMin}m");
         _ = Task.Run(() => WatchLoopAsync(_cts.Token));
-        return (true, $"Watching your screen for {_watchGoal} for up to {clampedMin} minutes. Screenshots are sent only when the screen changes.");
+        return (true, $"Watching {targetLabel} for {_watchGoal} for up to {clampedMin} minutes. Screenshots stay in memory only and are never written to disk.");
     }
 
     public void Stop(bool notify = true, string reason = "Stopped watching your screen.")
@@ -118,6 +150,7 @@ public sealed class ScreenWatcherService : IDisposable
         try { _cts?.Dispose(); } catch { }
         _cts = null;
         _lastSignature = null;
+        ActiveCaptureIndicatorChanged?.Invoke(false, "Capture inactive");
 
         if (wasWatching && notify)
         {

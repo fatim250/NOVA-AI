@@ -1,4 +1,4 @@
-name: Build Windows Notch Release (x64)
+name: Build NOVA-AI v4.1.0 Windows Release (x64)
 
 on:
   push:
@@ -13,13 +13,35 @@ jobs:
   build-win-x64:
     runs-on: windows-latest
     env:
-      RELEASE_VERSION: 3.9.0
-      RELEASE_TAG: v3.9.0
-      RELEASE_NAME: WindowsNotch-v3.9.0-win-x64
+      RELEASE_VERSION: 4.1.0
+      RELEASE_TAG: v4.1.0
+      RELEASE_NAME: NOVA-WindowsNotch-v4.1.0-win-x64
+      PRO_RELEASE_NAME: NOVA-WindowsNotchPro-v4.1.0-win-x64
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve Release Version, Channel & Asset Names
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF -like "refs/tags/v*") { $env:GITHUB_REF_NAME } else { $env:RELEASE_TAG }
+          $ver = $tag.TrimStart("v")
+          $isPre = $ver.Contains("-")
+          $channel = if ($isPre) { "prerelease" } else { "stable" }
+          $wnName = "NOVA-WindowsNotch-v$ver-win-x64"
+          $proName = "NOVA-WindowsNotchPro-v$ver-win-x64"
+          $notesFile = if (Test-Path "RELEASE_NOTES_v$ver.md") { "RELEASE_NOTES_v$ver.md" } else { "RELEASE_NOTES_v4.1.0.md" }
+
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "channel=$channel" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "is_prerelease=$($isPre.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "wn_name=$wnName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "pro_name=$proName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "notes_file=$notesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved release: tag=$tag version=$ver channel=$channel assets=($wnName, $proName)"
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -39,14 +61,37 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Build WindowsNotchPro (Release, win-x64)
+      - name: Build & Publish NovaUpdater.exe (Out-of-Process Bootstrapper, win-x64)
         shell: pwsh
         run: |
-          dotnet build WindowsNotchPro\WindowsNotchPro.csproj `
+          dotnet publish NovaUpdater\NovaUpdater.csproj `
             -c Release `
-            -r win-x64
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -p:Version=${{ steps.meta.outputs.version }} `
+            -o publish_nova_updater
 
-      - name: Publish Single-File Self-Contained WindowsNotch.exe (v3.9.0)
+      - name: Build & Publish WindowsNotchPro / NOVA.exe (Release, win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish WindowsNotchPro\WindowsNotchPro.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -p:Version=${{ steps.meta.outputs.version }} `
+            -o publish_windows_notch_pro
+
+      - name: Publish Single-File Self-Contained WindowsNotch.exe (Release, win-x64)
         shell: pwsh
         run: |
           dotnet publish WindowsNotch\WindowsNotch.csproj `
@@ -58,16 +103,51 @@ jobs:
             -p:EnableCompressionInSingleFile=true `
             -p:DebugType=None `
             -p:DebugSymbols=false `
+            -p:Version=${{ steps.meta.outputs.version }} `
             -o publish_windows_notch
 
-      - name: Assemble Clean WindowsNotch-v3.9.0-win-x64 Package & SHA-256
+      - name: Optional Authenticode Code Signing
+        id: sign
+        shell: pwsh
+        env:
+          SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:SIGNING_CERT_PASSWORD)) {
+            Write-Host "No Authenticode signing certificate configured; publishing unsigned builds with SHA-256 manifest verification."
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "nova-signing-cert.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw "signtool.exe not found on Windows runner" }
+            foreach ($exe in @("publish_nova_updater\NovaUpdater.exe", "publish_windows_notch\WindowsNotch.exe", "publish_windows_notch_pro\NOVA.exe")) {
+              & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:SIGNING_CERT_PASSWORD $exe
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $exe" }
+            }
+            "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } finally {
+            if (Test-Path $pfxPath) { Remove-Item $pfxPath -Force }
+          }
+
+      - name: Assemble Clean Release Packages, SHA-256 Sidecars & release-manifest.json
         shell: pwsh
         run: |
-          $root = "$env:RELEASE_NAME"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $channel = "${{ steps.meta.outputs.channel }}"
+          $notesFile = "${{ steps.meta.outputs.notes_file }}"
+          $signedBool = ("${{ steps.sign.outputs.signed }}" -eq "true")
+          $root = "${{ steps.meta.outputs.wn_name }}"
+          $proRoot = "${{ steps.meta.outputs.pro_name }}"
+
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
           New-Item -ItemType Directory -Force -Path "$root\web" | Out-Null
 
           Copy-Item "publish_windows_notch\WindowsNotch.exe" "$root\WindowsNotch.exe" -Force
+          Copy-Item "publish_nova_updater\NovaUpdater.exe" "$root\NovaUpdater.exe" -Force
           if (Test-Path "WindowsNotch\icon.ico") {
             Copy-Item "WindowsNotch\icon.ico" "$root\icon.ico" -Force
           }
@@ -77,45 +157,130 @@ jobs:
           if (Test-Path "WINDOWS_NOTCH_GUIDE.md") {
             Copy-Item "WINDOWS_NOTCH_GUIDE.md" "$root\WINDOWS_NOTCH_GUIDE.md" -Force
           }
+          if (Test-Path "UPDATES_AND_RELEASE_GUIDE.md") {
+            Copy-Item "UPDATES_AND_RELEASE_GUIDE.md" "$root\UPDATES_AND_RELEASE_GUIDE.md" -Force
+          }
+          if (Test-Path $notesFile) {
+            Copy-Item $notesFile "$root\$notesFile" -Force
+          }
           Copy-Item "dist\*" "$root\web\" -Recurse -Force
 
-          # Strip any stray debug clutter
-          Get-ChildItem -Path $root -Recurse -Include *.pdb,*.obj | Remove-Item -Force -ErrorAction SilentlyContinue
-          if (Test-Path "$root\obj") { Remove-Item "$root\obj" -Recurse -Force }
+          # Package WindowsNotchPro (NOVA.exe) + NovaUpdater.exe
+          if (Test-Path $proRoot) { Remove-Item $proRoot -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path "$proRoot" | Out-Null
+          Copy-Item "publish_windows_notch_pro\NOVA.exe" "$proRoot\NOVA.exe" -Force
+          Copy-Item "publish_nova_updater\NovaUpdater.exe" "$proRoot\NovaUpdater.exe" -Force
+          if (Test-Path "WindowsNotchPro\icon.ico") {
+            Copy-Item "WindowsNotchPro\icon.ico" "$proRoot\icon.ico" -Force
+          }
+          if (Test-Path "LICENSE") {
+            Copy-Item "LICENSE" "$proRoot\LICENSE" -Force
+          }
+          if (Test-Path "UPDATES_AND_RELEASE_GUIDE.md") {
+            Copy-Item "UPDATES_AND_RELEASE_GUIDE.md" "$proRoot\UPDATES_AND_RELEASE_GUIDE.md" -Force
+          }
+          if (Test-Path $notesFile) {
+            Copy-Item $notesFile "$proRoot\$notesFile" -Force
+          }
 
-          foreach ($req in @("$root\WindowsNotch.exe", "$root\icon.ico")) {
+          # Strip any stray debug clutter
+          foreach ($dir in @($root, $proRoot)) {
+            Get-ChildItem -Path $dir -Recurse -Include *.pdb,*.obj | Remove-Item -Force -ErrorAction SilentlyContinue
+            if (Test-Path "$dir\obj") { Remove-Item "$dir\obj" -Recurse -Force }
+            $clutter = Get-ChildItem -Path $dir -Recurse -Include *.pdb
+            if ($clutter.Count -gt 0) { throw "Debug .pdb files found in release output: $dir" }
+          }
+
+          foreach ($req in @("$root\WindowsNotch.exe", "$root\NovaUpdater.exe", "$root\icon.ico", "$proRoot\NOVA.exe", "$proRoot\NovaUpdater.exe")) {
             if (-not (Test-Path $req)) { throw "Missing required release artifact: $req" }
           }
-          $clutter = Get-ChildItem -Path $root -Recurse -Include *.pdb
-          if ($clutter.Count -gt 0) { throw "Debug .pdb files found in release output!" }
 
-          Write-Host "Release folder contents:"
-          Get-ChildItem "$root"
           Compress-Archive -Path "$root" -DestinationPath "$root.zip" -Force
+          $wnHash = (Get-FileHash "$root.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $wnSize = (Get-Item "$root.zip").Length
+          "$wnHash  $root.zip" | Out-File -FilePath "$root.zip.sha256" -Encoding ascii
+          Write-Host "SHA-256 ($root.zip): $wnHash ($wnSize bytes)"
 
-          $hash = (Get-FileHash "$root.zip" -Algorithm SHA256).Hash
-          "$hash  $root.zip" | Out-File -FilePath "$root.zip.sha256" -Encoding ascii
-          Write-Host "SHA-256 ($root.zip): $hash"
+          Compress-Archive -Path "$proRoot" -DestinationPath "$proRoot.zip" -Force
+          $proHash = (Get-FileHash "$proRoot.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $proSize = (Get-Item "$proRoot.zip").Length
+          "$proHash  $proRoot.zip" | Out-File -FilePath "$proRoot.zip.sha256" -Encoding ascii
+          Write-Host "SHA-256 ($proRoot.zip): $proHash ($proSize bytes)"
 
-      - name: Upload WindowsNotch-v3.9.0-win-x64 Artifact
+          $notesText = if (Test-Path $notesFile) { Get-Content $notesFile -Raw } else { "NOVA-AI $tag Windows Release." }
+          if ($notesText.Length -gt 6000) { $notesText = $notesText.Substring(0, 6000) }
+          $repoSlug = "fatim250/NOVA-AI"
+          $baseUrl = "https://github.com/$repoSlug/releases/download/$tag"
+
+          $manifest = [ordered]@{
+            schemaVersion = 1
+            repository = $repoSlug
+            version = $ver
+            tag = $tag
+            channel = $channel
+            publishedAt = (Get-Date).ToUniversalTime().ToString("o")
+            releaseNotes = $notesText
+            products = [ordered]@{
+              WindowsNotch = [ordered]@{
+                product = "WindowsNotch"
+                version = $ver
+                channel = $channel
+                architecture = "win-x64"
+                assetName = "$root.zip"
+                downloadUrl = "$baseUrl/$root.zip"
+                fileSize = $wnSize
+                sha256 = $wnHash
+                minSupportedVersion = "3.8.0"
+                executableName = "WindowsNotch.exe"
+                authenticodeSigned = $signedBool
+                updaterIncluded = $true
+              }
+              WindowsNotchPro = [ordered]@{
+                product = "WindowsNotchPro"
+                version = $ver
+                channel = $channel
+                architecture = "win-x64"
+                assetName = "$proRoot.zip"
+                downloadUrl = "$baseUrl/$proRoot.zip"
+                fileSize = $proSize
+                sha256 = $proHash
+                minSupportedVersion = "3.8.0"
+                executableName = "NOVA.exe"
+                authenticodeSigned = $signedBool
+                updaterIncluded = $true
+              }
+            }
+          }
+
+          $manifest | ConvertTo-Json -Depth 6 | Out-File -FilePath "release-manifest.json" -Encoding utf8
+          Write-Host "Generated release-manifest.json for $tag ($channel)"
+
+      - name: Upload NOVA-AI Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: WindowsNotch-v3.9.0-win-x64
+          name: NOVA-AI-${{ steps.meta.outputs.tag }}-win-x64
           path: |
-            WindowsNotch-v3.9.0-win-x64.zip
-            WindowsNotch-v3.9.0-win-x64.zip.sha256
+            ${{ steps.meta.outputs.wn_name }}.zip
+            ${{ steps.meta.outputs.wn_name }}.zip.sha256
+            ${{ steps.meta.outputs.pro_name }}.zip
+            ${{ steps.meta.outputs.pro_name }}.zip.sha256
+            release-manifest.json
 
-      - name: Publish GitHub Release (v3.9.0)
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || env.RELEASE_TAG }}
+          tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Windows Notch v3.9.0 (Windows x64)
-          body_path: RELEASE_NOTES_v3.9.0.md
-          make_latest: true
+          name: NOVA-AI ${{ steps.meta.outputs.tag }} (Windows x64)
+          body_path: ${{ steps.meta.outputs.notes_file }}
+          prerelease: ${{ steps.meta.outputs.is_prerelease }}
+          make_latest: ${{ steps.meta.outputs.is_prerelease == 'true' && 'false' || 'true' }}
           fail_on_unmatched_files: true
           files: |
-            WindowsNotch-v3.9.0-win-x64.zip
-            WindowsNotch-v3.9.0-win-x64.zip.sha256
+            ${{ steps.meta.outputs.wn_name }}.zip
+            ${{ steps.meta.outputs.wn_name }}.zip.sha256
+            ${{ steps.meta.outputs.pro_name }}.zip
+            ${{ steps.meta.outputs.pro_name }}.zip.sha256
+            release-manifest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

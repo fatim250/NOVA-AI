@@ -210,6 +210,8 @@ public sealed class AutonomyTaskRecord
     public string? ErrorMessage { get; set; }
     public string? FailureReason { get; set; }
     public bool Resumable { get; set; }
+    public string? ContextSummary { get; set; }
+    public List<string> MemoryHints { get; set; } = new();
     [JsonIgnore]
     public AutonomyApprovalRequest? PendingApproval { get; set; }
 }

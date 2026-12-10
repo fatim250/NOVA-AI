@@ -72,6 +72,30 @@ public sealed class AppSettings
         ["work"] = "Profile 2",
         ["default"] = "Default",
     };
+
+    // v4.1.0 Phase 3: Privacy modes, multi-provider AI routing, structured memory & proactive controls
+    public string PrivacyMode { get; set; } = "Private"; // Private | Context | Assistant
+    public bool ScreenUnderstandingAuthorized { get; set; } = false;
+    public bool NotificationPreviewsAuthorized { get; set; } = false;
+    public bool AuthorizedMessagesEnabled { get; set; } = false;
+    public string AiProvider { get; set; } = "Gemini"; // Gemini | OpenAI | Anthropic | DeepSeek | OpenRouter | Ollama
+    public string AiModel { get; set; } = "gemini-4-hydrogen";
+    public string FallbackAiProvider { get; set; } = "OpenAI";
+    public string FallbackAiModel { get; set; } = "gpt-4o-mini";
+    public string OllamaEndpoint { get; set; } = "http://127.0.0.1:11434";
+    public int MemoryRetentionDays { get; set; } = 90;
+    public int ProactiveMaxPerDay { get; set; } = 6;
+    public bool FloatingAssistantEnabled { get; set; } = false;
+    public Dictionary<string, string> EncryptedProviderKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // v4.1.0 Built-in Intelligent Update System policies
+    public string UpdateChannel { get; set; } = "stable"; // stable | prerelease
+    public bool ManualUpdatesOnly { get; set; } = false;
+    public bool NotifyOnUpdateAvailable { get; set; } = true;
+    public bool AskBeforeDownloadUpdate { get; set; } = true;
+    public bool AskBeforeInstallUpdate { get; set; } = true;
+    public bool RequireSignedUpdates { get; set; } = false;
+    public string LastUpdateCheckUtc { get; set; } = string.Empty;
 }
 
 public sealed class ShelfEntryRecord
@@ -157,6 +181,15 @@ public sealed class SettingsStore
             ["work"] = "Profile 2",
             ["default"] = "Default",
         };
+        if (cfg.PrivacyMode is not ("Private" or "Context" or "Assistant"))
+        {
+            cfg.PrivacyMode = "Private";
+        }
+        if (string.IsNullOrWhiteSpace(cfg.AiProvider)) cfg.AiProvider = "Gemini";
+        if (string.IsNullOrWhiteSpace(cfg.AiModel)) cfg.AiModel = "gemini-4-hydrogen";
+        cfg.MemoryRetentionDays = Math.Clamp(cfg.MemoryRetentionDays, 1, 365);
+        cfg.ProactiveMaxPerDay = Math.Clamp(cfg.ProactiveMaxPerDay, 0, 20);
+        cfg.EncryptedProviderKeys ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         return cfg;
     }
 
@@ -232,6 +265,47 @@ public sealed class SettingsStore
         Current.EncryptedPhoneLinkKey = string.IsNullOrEmpty(clean)
             ? string.Empty
             : LocalDpapiSecretStore.ProtectString(clean);
+        Save();
+    }
+
+    private readonly Dictionary<string, string> _cachedProviderKeys = new(StringComparer.OrdinalIgnoreCase);
+
+    public string GetDecryptedProviderKey(string provider)
+    {
+        if (string.IsNullOrWhiteSpace(provider)) return string.Empty;
+        if (provider.Equals("Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            return GetDecryptedGeminiApiKey();
+        }
+        if (_cachedProviderKeys.TryGetValue(provider, out var cached)) return cached;
+        if (Current.EncryptedProviderKeys.TryGetValue(provider, out var enc) && !string.IsNullOrWhiteSpace(enc))
+        {
+            var plain = LocalDpapiSecretStore.UnprotectString(enc);
+            _cachedProviderKeys[provider] = plain;
+            return plain;
+        }
+        _cachedProviderKeys[provider] = string.Empty;
+        return string.Empty;
+    }
+
+    public void SetProviderKey(string provider, string plainKey)
+    {
+        if (string.IsNullOrWhiteSpace(provider)) return;
+        if (provider.Equals("Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            SetGeminiApiKey(plainKey);
+            return;
+        }
+        var clean = string.IsNullOrWhiteSpace(plainKey) ? string.Empty : plainKey.Trim();
+        _cachedProviderKeys[provider] = clean;
+        if (string.IsNullOrEmpty(clean))
+        {
+            Current.EncryptedProviderKeys.Remove(provider);
+        }
+        else
+        {
+            Current.EncryptedProviderKeys[provider] = LocalDpapiSecretStore.ProtectString(clean);
+        }
         Save();
     }
 

@@ -36,6 +36,29 @@ public sealed class TalkLongTermNote
     public string CreatedAt { get; set; } = DateTimeOffset.Now.ToString("yyyy-MM-dd");
 }
 
+public enum StructuredMemoryCategory
+{
+    Preferences,
+    Workflows,
+    Projects,
+    CompletedTasks,
+    Reference,
+    TempContext,
+}
+
+public sealed class StructuredMemoryEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public StructuredMemoryCategory Category { get; set; } = StructuredMemoryCategory.Preferences;
+    public string Title { get; set; } = string.Empty;
+    public string Content { get; set; } = string.Empty;
+    public string Source { get; set; } = "user_explicit"; // user_explicit | autonomy_completed_task | screen_capture | private_dm | conversation_temp
+    public bool ApprovedByUser { get; set; } = true;
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? ExpiresAtUtc { get; set; }
+}
+
 /// <summary>
 /// Local-only personal profile (%APPDATA%\WindowsNotch\profile.json), 300-exchange talk memory
 /// (%APPDATA%\WindowsNotch\talk-memory.json), and long-term follow-up notes (%APPDATA%\WindowsNotch\talk-notes.json),
@@ -51,10 +74,13 @@ public sealed class ProfileAndMemoryService
     private readonly string _profilePath;
     private readonly string _memoryPath;
     private readonly string _notesPath;
+    private readonly string _structuredPath;
+    public const int MaxStructuredEntries = 120;
 
     public UserProfileRecord Profile { get; private set; }
     public List<TalkExchangeRecord> Exchanges { get; private set; }
     public List<TalkLongTermNote> LongTermNotes { get; private set; }
+    public List<StructuredMemoryEntry> StructuredMemories { get; private set; }
 
     public ProfileAndMemoryService(string dataDirectory)
     {
@@ -62,12 +88,15 @@ public sealed class ProfileAndMemoryService
         _profilePath = Path.Combine(dataDirectory, "profile.json");
         _memoryPath = Path.Combine(dataDirectory, "talk-memory.json");
         _notesPath = Path.Combine(dataDirectory, "talk-notes.json");
+        _structuredPath = Path.Combine(dataDirectory, "structured-memory.json");
 
         Profile = LoadJson(_profilePath, new UserProfileRecord());
         if (string.IsNullOrWhiteSpace(Profile.AssistantName)) Profile.AssistantName = "Notch";
         Profile.Hobbies ??= new List<string>();
         Exchanges = LoadJson(_memoryPath, new List<TalkExchangeRecord>());
         LongTermNotes = LoadJson(_notesPath, new List<TalkLongTermNote>());
+        StructuredMemories = LoadJson(_structuredPath, new List<StructuredMemoryEntry>());
+        PruneExpiredStructuredMemories();
     }
 
     public void UpdateProfile(string? userName, string? assistantName, IEnumerable<string>? addHobbies)
@@ -224,8 +253,129 @@ public sealed class ProfileAndMemoryService
     {
         Exchanges.Clear();
         LongTermNotes.Clear();
+        StructuredMemories.Clear();
         SaveJson(_memoryPath, Exchanges);
         SaveJson(_notesPath, LongTermNotes);
+        SaveJson(_structuredPath, StructuredMemories);
+    }
+
+    public (bool Saved, string Reason, StructuredMemoryEntry? Entry) AddStructuredMemory(
+        StructuredMemoryCategory category,
+        string title,
+        string content,
+        string source = "user_explicit",
+        bool approvedByUser = true,
+        int retentionDays = 90,
+        int tempTtlMinutes = 30)
+    {
+        bool sensitiveOrigin =
+            source.Equals("screen_capture", StringComparison.OrdinalIgnoreCase) ||
+            source.Equals("private_dm", StringComparison.OrdinalIgnoreCase);
+
+        if (sensitiveOrigin && !approvedByUser)
+        {
+            return (false, "Private screen captures and DMs are never auto-saved without explicit user approval.", null);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var entry = new StructuredMemoryEntry
+        {
+            Category = category,
+            Title = NovaAuditRedactor.Redact((title ?? string.Empty).Trim()),
+            Content = NovaAuditRedactor.Redact((content ?? string.Empty).Trim()),
+            Source = source,
+            ApprovedByUser = approvedByUser,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+            ExpiresAtUtc = category == StructuredMemoryCategory.TempContext
+                ? now.AddMinutes(Math.Clamp(tempTtlMinutes, 1, 240))
+                : now.AddDays(Math.Clamp(retentionDays, 1, 365)),
+        };
+
+        lock (_memoryLock)
+        {
+            StructuredMemories.Insert(0, entry);
+            if (StructuredMemories.Count > MaxStructuredEntries)
+            {
+                StructuredMemories.RemoveRange(MaxStructuredEntries, StructuredMemories.Count - MaxStructuredEntries);
+            }
+            SaveJson(_structuredPath, StructuredMemories);
+        }
+        return (true, "Saved to structured memory.", entry);
+    }
+
+    public bool UpdateStructuredMemory(string id, string? newTitle, string? newContent)
+    {
+        lock (_memoryLock)
+        {
+            var found = StructuredMemories.FirstOrDefault(e => e.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (found is null) return false;
+            if (!string.IsNullOrWhiteSpace(newTitle)) found.Title = NovaAuditRedactor.Redact(newTitle.Trim());
+            if (!string.IsNullOrWhiteSpace(newContent)) found.Content = NovaAuditRedactor.Redact(newContent.Trim());
+            found.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            found.ApprovedByUser = true;
+            SaveJson(_structuredPath, StructuredMemories);
+            return true;
+        }
+    }
+
+    public bool DeleteStructuredMemory(string id)
+    {
+        lock (_memoryLock)
+        {
+            var removed = StructuredMemories.RemoveAll(e => e.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) > 0;
+            if (removed) SaveJson(_structuredPath, StructuredMemories);
+            return removed;
+        }
+    }
+
+    public int PruneExpiredStructuredMemories()
+    {
+        lock (_memoryLock)
+        {
+            var now = DateTimeOffset.UtcNow;
+            int removed = StructuredMemories.RemoveAll(e => e.ExpiresAtUtc.HasValue && e.ExpiresAtUtc.Value <= now);
+            if (removed > 0) SaveJson(_structuredPath, StructuredMemories);
+            return removed;
+        }
+    }
+
+    public List<StructuredMemoryEntry> RetrieveAuthorizedMemories(string query, int limit = 5)
+    {
+        PruneExpiredStructuredMemories();
+        var terms = (query ?? string.Empty)
+            .ToLowerInvariant()
+            .Split(new[] { ' ', ',', '.', '/', '\\', '-', '_' }, StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t.Length >= 2)
+            .ToArray();
+
+        lock (_memoryLock)
+        {
+            var eligible = StructuredMemories
+                .Where(e => e.ApprovedByUser || e.Category == StructuredMemoryCategory.CompletedTasks)
+                .ToList();
+
+            if (terms.Length == 0) return eligible.Take(limit).ToList();
+
+            var scored = eligible
+                .Select(e => (Entry: e, Score: terms.Count(t =>
+                    e.Title.Contains(t, StringComparison.OrdinalIgnoreCase) ||
+                    e.Content.Contains(t, StringComparison.OrdinalIgnoreCase))))
+                .Where(x => x.Score > 0)
+                .OrderByDescending(x => x.Score)
+                .Take(limit)
+                .Select(x => x.Entry)
+                .ToList();
+
+            return scored.Count > 0 ? scored : eligible.Take(Math.Min(2, limit)).ToList();
+        }
+    }
+
+    public List<string> BuildAuthorizedMemoryHints(string query, int limit = 5)
+    {
+        return RetrieveAuthorizedMemories(query, limit)
+            .Select(m => $"[{m.Category}] {m.Title}: {m.Content}")
+            .ToList();
     }
 
     public string BuildPersonalizationContextBlock()

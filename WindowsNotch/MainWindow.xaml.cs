@@ -60,6 +60,8 @@ public partial class MainWindow : Window
     private ContactsAndMessagingService _contactsService = null!;
     private ProfileAndMemoryService _profileMemoryService = null!;
     private NovaAutonomyEngine _autonomyEngine = null!;
+    private NovaPhase3IntelligenceService _phase3Service = null!;
+    private NovaUpdateService _novaUpdateService = null!;
     private DateTimeOffset _lastProactiveCheckUtc = DateTimeOffset.UtcNow.AddMinutes(-20);
 
     private readonly DispatcherTimer _systemTick = new();
@@ -162,7 +164,43 @@ public partial class MainWindow : Window
                 return System.Threading.Tasks.Task.FromResult(true);
             },
             dataDirectory: _settingsStore.DataDirectory);
-        _autonomyEngine.TaskUpdated += task => Dispatcher.BeginInvoke(() => RenderAutonomyTaskCard(task));
+        _phase3Service = new NovaPhase3IntelligenceService(_settingsStore, _profileMemoryService, _screenWatcher, _auditService);
+        _novaUpdateService = new NovaUpdateService(_settingsStore, _auditService);
+        _novaUpdateService.StateChanged += snap => Dispatcher.BeginInvoke(() => RenderUpdateCenterUi(snap));
+        var postUpdateNote = _novaUpdateService.ConfirmStartupVerificationIfPending(_startupArgs);
+        if (!string.IsNullOrWhiteSpace(postUpdateNote))
+        {
+            PushDropletAlert("NOVA Update", postUpdateNote, "UPDATER");
+            ShowSpeechBubble(postUpdateNote, _novaUpdateService.Current.State == NovaUpdateState.Completed ? JangoMood.Happy : JangoMood.Sad, speak: false);
+        }
+        RenderUpdateCenterUi(_novaUpdateService.Current);
+        if (_settingsStore.Current.AutoUpdatesEnabled && !_settingsStore.Current.ManualUpdatesOnly)
+        {
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(10));
+                var checkRes = await _novaUpdateService.CheckForUpdatesAsync(forceRefresh: false);
+                if (checkRes.State == NovaUpdateState.UpdateAvailable && _settingsStore.Current.NotifyOnUpdateAvailable)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                        PushDropletAlert("Update Available", $"WindowsNotch v{checkRes.AvailableVersion} is ready to review in Control → Updates.", "UPDATER"));
+                }
+            });
+        }
+        _autonomyEngine.TaskUpdated += task =>
+        {
+            if (task.Status == AutonomyTaskStatus.Completed)
+            {
+                _profileMemoryService.AddStructuredMemory(
+                    StructuredMemoryCategory.CompletedTasks,
+                    task.Goal,
+                    task.FinalReport,
+                    source: "autonomy_completed_task",
+                    approvedByUser: true,
+                    retentionDays: _settingsStore.Current.MemoryRetentionDays);
+            }
+            Dispatcher.BeginInvoke(() => RenderAutonomyTaskCard(task));
+        };
 
         ApplyCurrentSurfaceTint();
         SyncWindowBounds();
@@ -1372,5 +1410,6 @@ public partial class MainWindow : Window
         _screenWatcher.Dispose();
         _wakeWordService.Dispose();
         _phoneLinkService.Dispose();
+        _phase3Service?.Dispose();
     }
 }

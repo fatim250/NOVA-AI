@@ -234,6 +234,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -302,6 +303,20 @@
                                                 Click="AutoAurora_Click" />
                                     </StackPanel>
 
+                                    <Button x:Name="AiProviderToggleBtn"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="AI"
+                                            ToolTip="Configure Google Gemini &amp; AI Providers"
+                                            Click="AiProviderToggle_Click"
+                                            Margin="0,0,5,0" />
+
+                                    <Button x:Name="ProUpdatesToggleBtn"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Updates"
+                                            ToolTip="Open Update Center and check GitHub Releases for verified WindowsNotchPro updates"
+                                            Click="ProUpdatesToggle_Click"
+                                            Margin="0,0,5,0" />
+
                                     <Button x:Name="VoiceListenButton"
                                             Style="{StaticResource NotchIconButtonStyle}"
                                             Content="Mic"
@@ -314,8 +329,167 @@
                                 </StackPanel>
                             </Grid>
 
+                            <!-- Collapsible AI Provider Manager & Built-In Update Center -->
+                            <StackPanel Grid.Row="1">
+                            <Border x:Name="AiProviderPanel"
+                                    Visibility="Collapsed"
+                                    CornerRadius="12"
+                                    Background="#180B1220"
+                                    BorderBrush="#3338BDF8"
+                                    BorderThickness="1"
+                                    Padding="10,8"
+                                    Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <Button x:Name="ProTestConnectionBtn"
+                                                DockPanel.Dock="Right"
+                                                Style="{StaticResource NotchIconButtonStyle}"
+                                                Content="Test Connection"
+                                                Padding="8,3"
+                                                FontSize="10"
+                                                Background="#2634D399"
+                                                BorderBrush="#5534D399"
+                                                Margin="5,0,0,0"
+                                                Click="ProTestConnection_Click" />
+                                        <Button x:Name="ProRefreshModelsBtn"
+                                                DockPanel.Dock="Right"
+                                                Style="{StaticResource NotchIconButtonStyle}"
+                                                Content="↻ Models"
+                                                Padding="7,3"
+                                                FontSize="10"
+                                                Margin="5,0,0,0"
+                                                Click="ProRefreshModels_Click" />
+                                        <ComboBox x:Name="ProAiProviderCombo"
+                                                  Width="140"
+                                                  Height="26"
+                                                  Margin="0,0,5,0"
+                                                  FontSize="10.5"
+                                                  SelectionChanged="ProAiProviderCombo_SelectionChanged">
+                                            <ComboBoxItem Content="Google Gemini" Tag="Gemini" IsSelected="True" />
+                                            <ComboBoxItem Content="OpenAI" Tag="OpenAI" />
+                                            <ComboBoxItem Content="Anthropic Claude" Tag="Anthropic" />
+                                            <ComboBoxItem Content="DeepSeek" Tag="DeepSeek" />
+                                            <ComboBoxItem Content="OpenRouter" Tag="OpenRouter" />
+                                            <ComboBoxItem Content="Ollama (Local)" Tag="Ollama" />
+                                        </ComboBox>
+                                        <ComboBox x:Name="ProAiModelCombo"
+                                                  Height="26"
+                                                  IsEditable="True"
+                                                  FontSize="10.5"
+                                                  SelectionChanged="ProAiModelCombo_SelectionChanged" />
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,5">
+                                        <Button x:Name="ProClearKeyBtn"
+                                                DockPanel.Dock="Right"
+                                                Style="{StaticResource NotchIconButtonStyle}"
+                                                Content="Clear"
+                                                Padding="8,3"
+                                                FontSize="10"
+                                                Margin="4,0,0,0"
+                                                Click="ProClearKey_Click" />
+                                        <Button x:Name="ProSaveKeyBtn"
+                                                DockPanel.Dock="Right"
+                                                Style="{StaticResource NotchIconButtonStyle}"
+                                                Content="Save Key"
+                                                Padding="9,3"
+                                                FontSize="10"
+                                                Background="#2E38BDF8"
+                                                BorderBrush="#5538BDF8"
+                                                Margin="6,0,0,0"
+                                                Click="ProSaveKey_Click" />
+                                        <PasswordBox x:Name="ProApiKeyInput"
+                                                     Height="26"
+                                                     Padding="8,3"
+                                                     Background="#18FFFFFF"
+                                                     BorderBrush="#2CFFFFFF"
+                                                     Foreground="#F8FAFC"
+                                                     CaretBrush="#38BDF8"
+                                                     FontSize="10.5"
+                                                     ToolTip="Stored encrypted on this PC using Windows DPAPI" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="ProAiStatusText"
+                                               Text="Provider: Google Gemini · Model: gemini-4-hydrogen · DPAPI encrypted storage"
+                                               Foreground="{StaticResource MutedTextBrush}"
+                                               FontSize="10"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="ProUpdateCenterPanel"
+                                    Visibility="Collapsed"
+                                    CornerRadius="12"
+                                    Background="#180B1220"
+                                    BorderBrush="#3338BDF8"
+                                    BorderThickness="1"
+                                    Padding="10,8"
+                                    Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,5">
+                                        <Border DockPanel.Dock="Right" Background="#2238BDF8" BorderBrush="#4438BDF8" BorderThickness="1" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="ProUpdateStateBadgeText" Text="UpToDate" Foreground="#38BDF8" FontSize="10" FontWeight="SemiBold" />
+                                        </Border>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="NOVA Update Center · WindowsNotchPro" Foreground="#F8FAFC" FontSize="11.5" FontWeight="SemiBold" />
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v4.1.0" Foreground="#CBD5E1" FontSize="10" Margin="0,0,10,0" />
+                                                <TextBlock x:Name="ProUpdateLatestText" Text="Latest: —" Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,0,10,0" />
+                                                <TextBlock x:Name="ProUpdateLastCheckText" Text="Last check: Never" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <WrapPanel Margin="0,0,0,5">
+                                        <Button x:Name="ProUpdateCheckBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Check for Updates" Padding="8,3" FontSize="10" Background="#2E38BDF8" BorderBrush="#5538BDF8" Margin="0,0,4,3" Click="ProUpdateCheck_Click" />
+                                        <Button x:Name="ProUpdateDownloadBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Download &amp; Verify" Padding="8,3" FontSize="10" Margin="0,0,4,3" IsEnabled="False" Click="ProUpdateDownload_Click" />
+                                        <Button x:Name="ProUpdateInstallBtn" Style="{StaticResource NotchIconButtonStyle}" Content="Install &amp; Restart" Padding="8,3" FontSize="10" Background="#2634D399" BorderBrush="#5534D399" Margin="0,0,4,3" Visibility="Collapsed" Click="ProUpdateInstall_Click" />
+                                        <ComboBox x:Name="ProUpdateChannelCombo" Width="108" Height="24" FontSize="10" Margin="0,0,4,3" SelectionChanged="ProUpdateChannelCombo_SelectionChanged">
+                                            <ComboBoxItem Content="Stable" Tag="stable" IsSelected="True" />
+                                            <ComboBoxItem Content="Prerelease" Tag="prerelease" />
+                                        </ComboBox>
+                                    </WrapPanel>
+
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock x:Name="ProUpdateDownloadPctText" Text="Download: 0%" Foreground="{StaticResource MutedTextBrush}" FontSize="9.2" Margin="0,0,0,2" />
+                                            <ProgressBar x:Name="ProUpdateDownloadBar" Height="3.5" Minimum="0" Maximum="100" Value="0" Foreground="#38BDF8" Background="#22FFFFFF" BorderThickness="0" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock x:Name="ProUpdateVerifyPctText" Text="Verify: 0%" Foreground="{StaticResource MutedTextBrush}" FontSize="9.2" Margin="0,0,0,2" />
+                                            <ProgressBar x:Name="ProUpdateVerifyBar" Height="3.5" Minimum="0" Maximum="100" Value="0" Foreground="#34D399" Background="#22FFFFFF" BorderThickness="0" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock x:Name="ProUpdateInstallPctText" Text="Install: 0%" Foreground="{StaticResource MutedTextBrush}" FontSize="9.2" Margin="0,0,0,2" />
+                                            <ProgressBar x:Name="ProUpdateInstallBar" Height="3.5" Minimum="0" Maximum="100" Value="0" Foreground="#A78BFA" Background="#22FFFFFF" BorderThickness="0" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock x:Name="ProUpdateStatusText" Text="Ready to check official GitHub Releases (fatim250/NOVA-AI)." Foreground="#CBD5E1" FontSize="9.8" TextWrapping="Wrap" Margin="0,0,0,4" />
+
+                                    <Border Background="#12FFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="8" Padding="7,4" Margin="0,0,0,5" MaxHeight="52">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                            <TextBlock x:Name="ProUpdateNotesText" Text="Click Check for Updates to load release notes." Foreground="{StaticResource MutedTextBrush}" FontSize="9.4" TextWrapping="Wrap" />
+                                        </ScrollViewer>
+                                    </Border>
+
+                                    <WrapPanel>
+                                        <Button x:Name="ProPolicyAutoCheckBtn" Tag="AutoUpdatesEnabled" Style="{StaticResource NotchIconButtonStyle}" Content="Auto-Check: ON" Padding="6,2" FontSize="9.4" Margin="0,0,4,0" Click="ProUpdatePolicyToggle_Click" />
+                                        <Button x:Name="ProPolicyNotifyBtn" Tag="NotifyOnUpdateAvailable" Style="{StaticResource NotchIconButtonStyle}" Content="Notify: ON" Padding="6,2" FontSize="9.4" Margin="0,0,4,0" Click="ProUpdatePolicyToggle_Click" />
+                                        <Button x:Name="ProPolicyAskInstallBtn" Tag="AskBeforeInstallUpdate" Style="{StaticResource NotchIconButtonStyle}" Content="Ask Install: ON" Padding="6,2" FontSize="9.4" Margin="0,0,4,0" Click="ProUpdatePolicyToggle_Click" />
+                                        <Button x:Name="ProPolicySignedBtn" Tag="RequireSignedUpdates" Style="{StaticResource NotchIconButtonStyle}" Content="Require Signed: OFF" Padding="6,2" FontSize="9.4" Click="ProUpdatePolicyToggle_Click" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                            </StackPanel>
+
                             <!-- Clean Conversational Prompt Bar -->
-                            <Border Grid.Row="1"
+                            <Border Grid.Row="2"
                                     CornerRadius="14"
                                     Background="#24000000"
                                     BorderBrush="#22FFFFFF"
@@ -359,7 +533,7 @@
                             </Border>
 
                             <!-- Conversational Spoken Reply Panel -->
-                            <Border Grid.Row="2"
+                            <Border Grid.Row="3"
                                     CornerRadius="14"
                                     Background="#14FFFFFF"
                                     BorderBrush="#18FFFFFF"
@@ -378,7 +552,7 @@
                             </Border>
 
                             <!-- Compact System Media Transport Row (SMTC + VK_MEDIA fallback) -->
-                            <Border Grid.Row="3"
+                            <Border Grid.Row="4"
                                     CornerRadius="12"
                                     Background="#14FFFFFF"
                                     BorderBrush="#1AFFFFFF"
@@ -408,7 +582,7 @@
                             </Border>
 
                             <!-- Compact Bento Telemetry & Essential Controls -->
-                            <Grid Grid.Row="4">
+                            <Grid Grid.Row="5">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />

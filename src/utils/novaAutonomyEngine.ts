@@ -184,6 +184,8 @@ export interface AutonomyTaskRecord {
   failureReason?: string;
   resumable: boolean;
   pendingApproval: AutonomyApprovalRequest | null;
+  contextSummary?: string;
+  memoryHints?: string[];
 }
 
 export interface AutonomyToolResult {
@@ -378,6 +380,19 @@ export const REGISTERED_TOOLS: Record<string, RegisteredToolDefinition> = {
     argsSchema: [
       { name: "recipient", required: true, type: "string", maxLength: 80 },
       { name: "message", required: true, type: "string", maxLength: 1000 },
+    ],
+  },
+  send_authorized_message: {
+    name: "send_authorized_message",
+    description: "Send an explicitly approved message draft over an authorized channel (recipient + body hash bound).",
+    permission: 3,
+    idempotent: false,
+    defaultVerification: "None",
+    defaultTimeoutMs: 15_000,
+    argsSchema: [
+      { name: "platform", required: true, type: "string", maxLength: 48 },
+      { name: "recipient", required: true, type: "string", maxLength: 80 },
+      { name: "body", required: true, type: "string", maxLength: 1000 },
     ],
   },
   delete_to_recycle_bin: {
@@ -1114,8 +1129,18 @@ export class NovaAutonomyEngine {
     return false;
   }
 
-  async runGoal(goal: string, defaultBrowserProfile = "Profile 1"): Promise<AutonomyTaskRecord> {
+  async runGoal(
+    goal: string,
+    defaultBrowserProfile = "Profile 1",
+    phase3Context?: { contextSummary?: string; memoryHints?: string[] }
+  ): Promise<AutonomyTaskRecord> {
     const plan = buildAutonomousPlan(goal, defaultBrowserProfile, this.policy.maxStepsPerTask);
+    if (phase3Context?.contextSummary) {
+      plan.contextSummary = redactAuditText(phase3Context.contextSummary).slice(0, 600);
+    }
+    if (phase3Context?.memoryHints && phase3Context.memoryHints.length > 0) {
+      plan.memoryHints = phase3Context.memoryHints.slice(0, 6).map((h) => redactAuditText(h).slice(0, 180));
+    }
     return this.runPlan(plan);
   }
 

@@ -60,7 +60,7 @@ public sealed class SettingsService
         if (!string.IsNullOrWhiteSpace(envGemini))
         {
             settings.AiProvider = "Gemini";
-            settings.AiModel = "gemini-3.1-flash-lite";
+            settings.AiModel = "gemini-4-hydrogen";
             settings.EncryptedApiKeyBase64 = SealApiKey(envGemini.Trim());
         }
         else if (!string.IsNullOrWhiteSpace(envOpenAi))
@@ -134,7 +134,81 @@ public sealed class SettingsService
         }
     }
 
-    public bool HasApiKey => !string.IsNullOrWhiteSpace(GetApiKey());
+    public bool HasApiKey => !string.IsNullOrWhiteSpace(GetApiKeyForProvider(Current.AiProvider));
+
+    public void SetApiKeyForProvider(string provider, string plainApiKey)
+    {
+        if (string.IsNullOrWhiteSpace(provider)) return;
+        Current.EncryptedProviderKeys ??= new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(plainApiKey))
+        {
+            Current.EncryptedProviderKeys.Remove(provider);
+            if (provider.Equals(Current.AiProvider, StringComparison.OrdinalIgnoreCase))
+            {
+                Current.EncryptedApiKeyBase64 = string.Empty;
+            }
+        }
+        else
+        {
+            var sealedKey = SealApiKey(plainApiKey.Trim());
+            Current.EncryptedProviderKeys[provider] = sealedKey;
+            if (provider.Equals(Current.AiProvider, StringComparison.OrdinalIgnoreCase))
+            {
+                Current.EncryptedApiKeyBase64 = sealedKey;
+            }
+        }
+        Save();
+    }
+
+    public string GetApiKeyForProvider(string provider)
+    {
+        var norm = (provider ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(norm)) return string.Empty;
+
+        if (Current.EncryptedProviderKeys is not null &&
+            Current.EncryptedProviderKeys.TryGetValue(norm, out var perProviderEnc) &&
+            !string.IsNullOrWhiteSpace(perProviderEnc))
+        {
+            return UnsealApiKey(perProviderEnc);
+        }
+
+        if (norm.Equals(Current.AiProvider, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(Current.EncryptedApiKeyBase64))
+        {
+            return UnsealApiKey(Current.EncryptedApiKeyBase64);
+        }
+
+        return norm.ToLowerInvariant() switch
+        {
+            "gemini" => Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? string.Empty,
+            "openai" => Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? string.Empty,
+            "anthropic" => Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") ?? string.Empty,
+            "deepseek" => Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY") ?? string.Empty,
+            "openrouter" => Environment.GetEnvironmentVariable("OPENROUTER_API_KEY") ?? string.Empty,
+            _ => string.Empty,
+        };
+    }
+
+    private static string UnsealApiKey(string base64Cipher)
+    {
+        try
+        {
+            var cipher = Convert.FromBase64String(base64Cipher);
+            var plain = NativeInterop.UnprotectBytes(cipher);
+            try
+            {
+                return Encoding.UTF8.GetString(plain);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
 
     public bool SetStartWithWindows(bool enabled)
     {

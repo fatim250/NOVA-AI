@@ -1,26 +1,28 @@
-# Windows Notch — Architecture, Setup & Privacy Guide (Release 1.20.1)
+# NOVA-AI / Windows Notch — Architecture, Setup & Privacy Guide (Release 4.1.0)
 
-**Windows Notch** is a fluid Dynamic Island–style desktop assistant for Windows 10 and Windows 11 built with **.NET 8 WPF / C#** and native Win32 interop. It boots with a liquid droplet morph into a dark smoked-glass pill anchored at top-center, features **Jango** (a GPU-accelerated living 3D-style companion), and expands into a 9-tab control panel.
+**NOVA-AI (Windows Notch & WindowsNotchPro)** is a privacy-controlled, context-aware Windows 10/11 desktop assistant built with **.NET 8 WPF / C#** and native Win32 interop. It preserves the smoked-glass Dynamic Island pill, **Jango** animated companion, 9-tab control panel, Weather & December Christmas screens (`Control → 🎄` & `Control → 🌦`), Phase 1/2 `NovaAutonomyEngine`, and adds Phase 3 Context Intelligence, 3-mode Privacy Controls, 6-Category Structured Memory, and Multi-Model AI routing.
 
 ---
 
 ## 1. Local Data & Privacy Guarantees
 
-All settings, shelf items, tasks, user profile, hobbies, recent conversations, and long-term notes are stored strictly locally under:
+All settings, structured memory, schedules, shelf items, and task history are stored locally under `%APPDATA%\WindowsNotch\` (or `%LOCALAPPDATA%\WindowsNotchPro\`):
 
 ```text
 %APPDATA%\WindowsNotch\
-  ├── settings.json     (app preferences, power/break/standby config)
-  ├── shelf.json        (persisted drag-and-drop file/folder/text shelf)
-  ├── tasks.json        (natural-language to-do list & due timestamps)
-  ├── memory.json       (profile, hobbies, recent chats, long-term notes)
-  └── secrets.dpapi     (API keys sealed with Windows DPAPI CurrentUser scope)
+  ├── settings.json           (app preferences, privacy mode, provider config, DPAPI-encrypted keys)
+  ├── structured-memory.json  (6-category user-approved memory with expiration)
+  ├── scheduled-tasks.json    (scheduled reminders & recurring autonomy workflows)
+  ├── autonomy-history.json   (bounded, secret-redacted Phase 2/3 task history)
+  ├── shelf.json              (persisted drag-and-drop file/folder/text shelf)
+  ├── todos.json              (natural-language to-do list & due timestamps)
+  └── audit.jsonl             (secret-redacted audit log)
 ```
 
-- **Camera (Hand Gestures):** Frames are processed locally in memory (OpenCV/MediaPipe or built-in WebView2 engine). No camera frames are ever saved to disk or transmitted over the network. Camera handles are immediately released whenever Windows locks (`WTS_SESSION_LOCK`).
-- **Microphone (Clap Controls):** Clap detection inspects short-window transient impulse energy in RAM only and discards audio immediately. No audio is ever recorded or uploaded. Listeners pause automatically on lock and suppress triggers during typing, music playback, or applause.
-- **Lock Screen Isolation:** Windows Notch renders exclusively on the standard interactive desktop (`Default` desktop) and never draws over the secure Windows lock screen (`Winlogon`).
-- **Confirm-Before-Send Messaging:** When the Voice Assistant drafts a chat reply, it reads the message aloud and waits for explicit user confirmation before dispatching.
+- **Three Explicit Privacy Modes:** `Private Mode` (default — zero screen capture or notification reading), `Context Mode` (user-selected window capture only, active capture indicator + instant stop, zero permanent screenshot storage), and `Assistant Mode` (authorized context + approved memory + toggleable notification previews).
+- **Zero-Secret Web Policy & Windows DPAPI:** Web simulator routes use server-side environment variables only (`GEMINI_API_KEY`, optional `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OLLAMA_BASE_URL`). Native WPF builds protect keys locally with Windows DPAPI (`CurrentUser` scope) and redact secrets from logs and history.
+- **Lock Screen Isolation:** Renders exclusively on the standard interactive desktop (`Default` desktop) and immediately stops screen observation, camera, microphone, and overlays on Windows lock (`WTS_SESSION_LOCK`).
+- **Confirm-Before-Send Messaging:** Message drafts bind approval to a canonical SHA-256 hash of platform + recipient + message body. Editing recipient or text invalidates approval immediately.
 
 ---
 
@@ -30,16 +32,17 @@ All settings, shelf items, tasks, user profile, hobbies, recent conversations, a
 - Windows 10 (1809+) or Windows 11 x64
 - [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
 
-### Build & Publish
+### Build & Publish Both Native Applications (v4.1.0)
 ```powershell
 dotnet publish WindowsNotch\WindowsNotch.csproj `
-  -c Release `
-  -r win-x64 `
-  --self-contained true `
-  -p:PublishSingleFile=true `
-  -p:DebugType=None `
-  -p:DebugSymbols=false `
-  -o dist\WindowsNotch-1.20.1-win-x64
+  -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+  -o dist\WindowsNotch-v4.1.0-win-x64
+
+dotnet publish WindowsNotchPro\WindowsNotchPro.csproj `
+  -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+  -o dist\WindowsNotchPro-v4.1.0-win-x64
 ```
 
 ### Design-QA Automated Screenshot Mode

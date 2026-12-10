@@ -7,10 +7,12 @@ import {
   FileCode2,
   FolderOpen,
   Globe,
+  LayoutGrid,
   Lock,
   Maximize2,
   Minimize2,
   Music2,
+  Shield,
   Sparkles,
   Terminal,
   Unlock,
@@ -21,6 +23,31 @@ import { HealthyBreakOverlay } from "./components/HealthyBreakOverlay";
 import { PrivacyStandbyOverlay } from "./components/PrivacyStandbyOverlay";
 import { NativeArchitectureDrawer } from "./components/NativeArchitectureDrawer";
 import { AutonomyTaskCard } from "./components/AutonomyTaskCard";
+import { NovaWorkspacePanel } from "./components/NovaWorkspacePanel";
+import { FloatingAssistantPanel } from "./components/FloatingAssistantPanel";
+import {
+  AuthorizedMessageEngine,
+  ContextIntelligenceEngine,
+  MultiProviderManager,
+  NOVA_APP_VERSION,
+  PrivacyModeController,
+  ProactiveAssistanceEngine,
+  ScheduledTaskManager,
+  StructuredMemoryManager,
+  type AiProviderDescriptor,
+  type AiProviderId,
+  type IntegrationPermissionScopes,
+  type MessageSendDraft,
+  type PrivacyControlState,
+  type PrivacyOperatingMode,
+  type ProactiveConfig,
+  type ProactiveSuggestion,
+  type ScheduleRecurrence,
+  type ScheduledTaskItem,
+  type StructuredMemoryCategory,
+  type StructuredMemoryEntry,
+  type UserProvidedDocument,
+} from "./utils/novaPhase3Engine";
 import {
   canPlanAutonomousWorkflow,
   isTerminalTaskStatus,
@@ -97,7 +124,90 @@ export default function App() {
   const [fullscreenAppActive, setFullscreenAppActive] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [usbDeviceConnected, setUsbDeviceConnected] = useState(true);
-  const [updateStatus, setUpdateStatus] = useState("Release 3.9.0 · Up to date (SHA-256 verified)");
+  const [updateStatus, setUpdateStatus] = useState(
+    `Release ${NOVA_APP_VERSION} · Up to date (SHA-256 verified)`
+  );
+
+  // Phase 3 Intelligence Controllers (v4.1.0)
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [floatingAssistantEnabled, setFloatingAssistantEnabled] = useState(false);
+  const privacyControllerRef = useRef<PrivacyModeController | null>(null);
+  if (!privacyControllerRef.current) {
+    privacyControllerRef.current = new PrivacyModeController();
+  }
+  const memoryManagerRef = useRef<StructuredMemoryManager | null>(null);
+  if (!memoryManagerRef.current) {
+    memoryManagerRef.current = new StructuredMemoryManager({
+      storageKey: "nova_phase3_memory_v410",
+      retentionDays: 90,
+    });
+    if (memoryManagerRef.current.list().length === 0) {
+      memoryManagerRef.current.addEntry({
+        category: "preferences",
+        title: "Preferred Writing Style",
+        content: "Concise, clear responses with zero filler.",
+        source: "user_explicit",
+        approvedByUser: true,
+      });
+      memoryManagerRef.current.addEntry({
+        category: "projects",
+        title: "NOVA-AI v4.1.0",
+        content: "Windows desktop assistant with dual WPF builds (WindowsNotch & WindowsNotchPro) and Phase 3 context intelligence.",
+        source: "user_explicit",
+        approvedByUser: true,
+      });
+    }
+  }
+  const contextEngineRef = useRef<ContextIntelligenceEngine | null>(null);
+  if (!contextEngineRef.current) {
+    contextEngineRef.current = new ContextIntelligenceEngine(
+      privacyControllerRef.current,
+      memoryManagerRef.current
+    );
+  }
+  const messageEngineRef = useRef<AuthorizedMessageEngine | null>(null);
+  if (!messageEngineRef.current) {
+    messageEngineRef.current = new AuthorizedMessageEngine();
+  }
+  const providerManagerRef = useRef<MultiProviderManager | null>(null);
+  if (!providerManagerRef.current) {
+    providerManagerRef.current = new MultiProviderManager();
+  }
+  const proactiveEngineRef = useRef<ProactiveAssistanceEngine | null>(null);
+  if (!proactiveEngineRef.current) {
+    proactiveEngineRef.current = new ProactiveAssistanceEngine();
+  }
+  const scheduleManagerRef = useRef<ScheduledTaskManager | null>(null);
+  if (!scheduleManagerRef.current) {
+    scheduleManagerRef.current = new ScheduledTaskManager({
+      storageKey: "nova_phase3_schedules_v410",
+    });
+  }
+
+  const [privacyState, setPrivacyState] = useState<PrivacyControlState>(() =>
+    privacyControllerRef.current!.getState()
+  );
+  const [structuredMemories, setStructuredMemories] = useState<StructuredMemoryEntry[]>(() =>
+    memoryManagerRef.current!.list()
+  );
+  const [memoryRetentionDays, setMemoryRetentionDays] = useState<number>(() =>
+    memoryManagerRef.current!.getRetentionDays()
+  );
+  const [messageDraft, setMessageDraft] = useState<MessageSendDraft | null>(null);
+  const [userDocuments, setUserDocuments] = useState<UserProvidedDocument[]>([]);
+  const [providersList, setProvidersList] = useState<AiProviderDescriptor[]>(() =>
+    providerManagerRef.current!.listProviders()
+  );
+  const [providerConfig, setProviderConfig] = useState(() =>
+    providerManagerRef.current!.getActiveConfig()
+  );
+  const [proactiveConfig, setProactiveConfig] = useState<ProactiveConfig>(() =>
+    proactiveEngineRef.current!.getConfig()
+  );
+  const [proactiveSuggestions, setProactiveSuggestions] = useState<ProactiveSuggestion[]>([]);
+  const [scheduledTasks, setScheduledTasks] = useState<ScheduledTaskItem[]>(() =>
+    scheduleManagerRef.current!.list()
+  );
   const [localWeather, setLocalWeather] = useState<LocalWeatherSnapshot>(() =>
     createFallbackWeather()
   );
@@ -1801,17 +1911,126 @@ export default function App() {
     return autonomyEngineRef.current;
   }, [apps]);
 
+  const refreshProviderStatus = useCallback(async () => {
+    try {
+      const resp = await fetch("/api/providers/status");
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        providers?: Array<Partial<AiProviderDescriptor> & { id: AiProviderId }>;
+      };
+      if (Array.isArray(data.providers) && providerManagerRef.current) {
+        providerManagerRef.current.updateProviderStatuses(data.providers);
+        setProvidersList(providerManagerRef.current.listProviders());
+      }
+    } catch {
+      // Ignore offline fetch
+    }
+  }, []);
+
+  const handleRefreshGeminiModels = useCallback(async () => {
+    try {
+      const resp = await fetch("/api/providers/gemini/models?refresh=1");
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        models?: string[];
+        source?: "live" | "default";
+        error?: string | null;
+      };
+      const models = Array.isArray(data.models) && data.models.length > 0 ? data.models : ["gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+      const source: "live" | "default" = data.source === "live" ? "live" : "default";
+      providerManagerRef.current?.updateProviderStatuses([
+        { id: "gemini", models, modelsSource: source },
+      ]);
+      setProvidersList(providerManagerRef.current?.listProviders() ?? []);
+      return { ok: Boolean(data.ok), count: models.length, source, error: data.error ?? undefined };
+    } catch {
+      return { ok: false, count: 2, source: "default" as const, error: "Server unreachable." };
+    }
+  }, []);
+
+  const handleTestProvider = useCallback(
+    async (provider: AiProviderId, model: string) => {
+      try {
+        const resp = await fetch("/api/providers/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider, model }),
+        });
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          latencyMs?: number;
+          replyPreview?: string;
+          error?: string;
+          errorCode?: string;
+        };
+        if (resp.ok && data.ok) {
+          providerManagerRef.current?.updateProviderStatuses([
+            {
+              id: provider,
+              status: "connected",
+              lastLatencyMs: data.latencyMs ?? 0,
+              lastError: null,
+              lastErrorCode: null,
+            },
+          ]);
+          setProvidersList(providerManagerRef.current?.listProviders() ?? []);
+          return {
+            ok: true,
+            latencyMs: data.latencyMs ?? 0,
+            message: "Connected",
+            replyPreview: data.replyPreview,
+          };
+        }
+        const err = data.error || "Connection test failed.";
+        providerManagerRef.current?.updateProviderStatuses([
+          { id: provider, status: "error", lastError: err },
+        ]);
+        setProvidersList(providerManagerRef.current?.listProviders() ?? []);
+        return { ok: false, message: err, errorCode: data.errorCode };
+      } catch {
+        return { ok: false, message: "Server unreachable.", errorCode: "network_error" };
+      }
+    },
+    []
+  );
+
   const runAutonomousWorkflow = useCallback(
     async (goal: string) => {
       const engine = ensureAutonomyEngine();
+      const focusedApp = apps.find((a) => a.isFocused) ?? apps[0];
+      const ctxSnap = contextEngineRef.current?.buildContext(
+        {
+          activeApp: focusedApp?.name,
+          activeWindowTitle: focusedApp?.windowTitle,
+          selectedScreenSummary: privacyState.captureActive
+            ? `Authorized window: ${privacyState.selectedWindowTitle}`
+            : undefined,
+          userDocuments,
+          activeTask: activeAutonomyTask,
+        },
+        goal
+      );
 
       setWritingFixCard(null);
       setBrowserCopilotCard(null);
       const result = await engine.runGoal(
         goal,
-        settings.defaultChromeProfile || "Profile 1"
+        settings.defaultChromeProfile || "Profile 1",
+        ctxSnap
+          ? { contextSummary: ctxSnap.promptContextBlock, memoryHints: ctxSnap.memoryHints }
+          : undefined
       );
       setAutonomyHistory(engine.getHistory());
+      if (result.status === "Completed" && memoryManagerRef.current) {
+        memoryManagerRef.current.addEntry({
+          category: "completed_tasks",
+          title: result.goal,
+          content: result.finalReport,
+          source: "autonomy_completed_task",
+          approvedByUser: true,
+        });
+        setStructuredMemories(memoryManagerRef.current.list());
+      }
       if (result.finalReport) {
         sayAsJango(
           result.finalReport,
@@ -1821,8 +2040,42 @@ export default function App() {
       }
       return result;
     },
-    [ensureAutonomyEngine, sayAsJango, settings.defaultChromeProfile]
+    [
+      activeAutonomyTask,
+      apps,
+      ensureAutonomyEngine,
+      privacyState.captureActive,
+      privacyState.selectedWindowTitle,
+      sayAsJango,
+      settings.defaultChromeProfile,
+      userDocuments,
+    ]
   );
+
+  useEffect(() => {
+    if (!proactiveEngineRef.current || !memoryManagerRef.current) return;
+    const overdue = todos
+      .filter((t) => !t.completed && t.dueAtMs !== null && t.dueAtMs <= Date.now())
+      .map((t) => ({ id: t.id, title: t.title, dueLabel: t.dueLabel }));
+    const projectMemories = memoryManagerRef.current.list("projects");
+    const suggestions = proactiveEngineRef.current.evaluate({
+      overdueTodos: overdue,
+      resumableTasks: autonomyHistory.filter((t) => t.resumable),
+      completedTasks: autonomyHistory.filter((t) => t.status === "Completed"),
+      selectedDocuments: userDocuments,
+      activeProjectNotes: projectMemories,
+    });
+    if (suggestions.length > 0) {
+      setProactiveSuggestions((prev) => {
+        const seen = new Set(prev.map((s) => s.id));
+        const merged = [...prev];
+        for (const s of suggestions) {
+          if (!seen.has(s.id)) merged.unshift(s);
+        }
+        return merged.slice(0, 12);
+      });
+    }
+  }, [autonomyHistory, todos, userDocuments]);
 
   // Structured Assistant Command Execution (/api/notch/assistant + v3.8.0 Copilot Routing + Phase 1 Autonomy Engine)
   const handleSubmitAssistantPrompt = useCallback(
@@ -1875,6 +2128,10 @@ export default function App() {
           body: JSON.stringify({
             prompt,
             memory: userMemory,
+            provider: providerConfig.activeProvider,
+            model: providerConfig.activeModel,
+            fallbackProvider: providerConfig.fallbackProvider,
+            fallbackModel: providerConfig.fallbackModel,
             context: {
               openApps: apps.map((a) => ({ name: a.name, focused: a.isFocused })),
               currentTrack: {
@@ -2804,29 +3061,36 @@ export default function App() {
             <div className="p-6 md:p-8 flex-1 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
               <div className="md:col-span-7 space-y-3">
                 <div className="text-[11px] font-mono text-sky-300/90">
-                  Windows Notch · Release 3.9.0 · App &amp; Chrome Profile Launcher · CDP/Vision DM Copilot · Weather &amp; Christmas
+                  NOVA-AI · Release {NOVA_APP_VERSION} · {privacyState.mode} Mode · Context Intelligence · Multi-Provider AI · Weather &amp; Christmas
                 </div>
                 <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white leading-tight">
                   Hover or click the floating pill above to explore all 9 tabs.
                 </h1>
                 <p className="text-sm text-slate-300/90 leading-relaxed max-w-xl">
                   Press <span className="font-mono text-sky-200">Ctrl+Shift+G</span> to fix typos in
-                  the scratchpad on the right, ask Jango to open{" "}
-                  <span className="font-mono text-emerald-200">Chrome Profile 1 → Instagram</span>{" "}
-                  with approval-gated replies, or press{" "}
+                  the scratchpad on the right, open the{" "}
+                  <span className="font-mono text-sky-200">NOVA 4.1.0 Workspace</span> for Privacy
+                  Modes, 6-Category Memory &amp; Multi-Provider AI, or press{" "}
                   <span className="font-mono text-sky-200">Ctrl+Alt+P</span> for Weather &amp;
                   Christmas Standby.
                 </p>
                 <div className="pt-2 flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
+                    onClick={() => setWorkspaceOpen(true)}
+                    className="px-4 py-2 rounded-xl bg-sky-500/22 hover:bg-sky-500/32 border border-sky-400/35 text-xs font-medium text-white transition-colors whitespace-nowrap"
+                  >
+                    Open NOVA Workspace
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       setActiveTab("media");
                       setNotchState("expanded");
                     }}
-                    className="px-4 py-2 rounded-xl bg-sky-500/22 hover:bg-sky-500/32 border border-sky-400/35 text-xs font-medium text-white transition-colors whitespace-nowrap"
+                    className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/12 text-xs font-medium text-slate-100 transition-colors whitespace-nowrap"
                   >
-                    Open Expanded Notch
+                    Expand Notch
                   </button>
                   <button
                     type="button"
@@ -2952,6 +3216,28 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setWorkspaceOpen(true)}
+            className="px-2.5 py-1.5 rounded-xl hover:bg-white/[0.08] text-[11px] text-sky-200 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-sky-300" />
+            Workspace
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFloatingAssistantEnabled((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              floatingAssistantEnabled
+                ? "bg-sky-500/20 text-sky-200"
+                : "hover:bg-white/[0.08] text-slate-300 hover:text-white"
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5 text-sky-300" />
+            Floating
+          </button>
+
+          <button
+            type="button"
             onClick={() => setDrawerOpen(true)}
             className="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-[11px] text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           >
@@ -3031,6 +3317,194 @@ export default function App() {
 
       {/* NATIVE WPF ARCHITECTURE & CROSS-PLATFORM INSPECTOR DRAWER */}
       <NativeArchitectureDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+
+      {/* NOVA-AI 4.1.0 PHASE 3 UNIFIED WORKSPACE */}
+      <NovaWorkspacePanel
+        open={workspaceOpen}
+        onClose={() => setWorkspaceOpen(false)}
+        privacyState={privacyState}
+        contextSnapshot={contextEngineRef.current!.buildContext({
+          activeApp: apps.find((a) => a.isFocused)?.name ?? apps[0]?.name,
+          activeWindowTitle: apps.find((a) => a.isFocused)?.windowTitle ?? apps[0]?.windowTitle,
+          selectedScreenSummary: privacyState.captureActive
+            ? `Active window target: ${privacyState.selectedWindowTitle}`
+            : undefined,
+          notifications: alerts.slice(0, 4).map((al) => ({
+            id: al.id,
+            app: al.source,
+            sender: al.title,
+            preview: al.body,
+            receivedAtIso: new Date().toISOString(),
+          })),
+          userDocuments,
+          connectedServices: ["Local Autonomy Engine", ...(settings.phoneLinked ? ["Android LAN Phone Link"] : [])],
+          activeTask: activeAutonomyTask,
+        })}
+        availableWindows={apps.map((a) => `${a.name} — ${a.windowTitle}`)}
+        onSetPrivacyMode={(mode: PrivacyOperatingMode) => {
+          const next = privacyControllerRef.current!.setMode(mode);
+          setPrivacyState(next);
+          sayAsJango(`Switched to ${mode} Mode.`, "neutral", 2600);
+        }}
+        onSetPrivacyScope={(scope: keyof IntegrationPermissionScopes, enabled: boolean) => {
+          const next = privacyControllerRef.current!.setScope(scope, enabled);
+          setPrivacyState(next);
+        }}
+        onAuthorizeCapture={(windowTitle: string) => {
+          const res = privacyControllerRef.current!.authorizeWindowCapture(windowTitle);
+          setPrivacyState(res.state);
+          sayAsJango(res.reason, res.allowed ? "happy" : "neutral", 3200);
+        }}
+        onStopCapture={() => {
+          const next = privacyControllerRef.current!.stopCapture();
+          setPrivacyState(next);
+          sayAsJango("Stopped window capture immediately.", "neutral", 2600);
+        }}
+        activeTask={activeAutonomyTask}
+        taskHistory={autonomyHistory}
+        scheduledTasks={scheduledTasks}
+        onRunAutonomyGoal={(goal: string) => {
+          setWorkspaceOpen(false);
+          void runAutonomousWorkflow(goal);
+        }}
+        onCreateSchedule={(input) => {
+          scheduleManagerRef.current!.create(input);
+          setScheduledTasks(scheduleManagerRef.current!.list());
+        }}
+        onToggleSchedule={(id, enabled) => {
+          scheduleManagerRef.current!.toggle(id, enabled);
+          setScheduledTasks(scheduleManagerRef.current!.list());
+        }}
+        onDeleteSchedule={(id) => {
+          scheduleManagerRef.current!.remove(id);
+          setScheduledTasks(scheduleManagerRef.current!.list());
+        }}
+        onRunScheduledNow={(item) => {
+          setWorkspaceOpen(false);
+          void runAutonomousWorkflow(item.goal).then((res) => {
+            scheduleManagerRef.current!.recordRun(
+              item.id,
+              res.status === "Completed"
+                ? "Completed"
+                : res.status === "PartiallyCompleted"
+                ? "PartiallyCompleted"
+                : res.status === "Cancelled"
+                ? "Cancelled"
+                : "Failed",
+              res.finalReport
+            );
+            setScheduledTasks(scheduleManagerRef.current!.list());
+          });
+        }}
+        memories={structuredMemories}
+        retentionDays={memoryRetentionDays}
+        onAddMemory={(category: StructuredMemoryCategory, title: string, content: string) => {
+          memoryManagerRef.current!.addEntry({
+            category,
+            title,
+            content,
+            source: "user_explicit",
+            approvedByUser: true,
+          });
+          setStructuredMemories(memoryManagerRef.current!.list());
+        }}
+        onEditMemory={(id, title, content) => {
+          memoryManagerRef.current!.updateEntry(id, { title, content });
+          setStructuredMemories(memoryManagerRef.current!.list());
+        }}
+        onDeleteMemory={(id) => {
+          memoryManagerRef.current!.deleteEntry(id);
+          setStructuredMemories(memoryManagerRef.current!.list());
+        }}
+        onClearMemoryCategory={(category) => {
+          memoryManagerRef.current!.clearCategory(category);
+          setStructuredMemories(memoryManagerRef.current!.list());
+        }}
+        onSetRetentionDays={(days) => {
+          memoryManagerRef.current!.setRetentionDays(days);
+          setMemoryRetentionDays(memoryManagerRef.current!.getRetentionDays());
+        }}
+        messageDraft={messageDraft}
+        onCreateMessageDraft={(platform, recipient, body) => {
+          setMessageDraft(messageEngineRef.current!.createDraft(platform, recipient, body));
+        }}
+        onUpdateMessageDraft={(patch) => {
+          setMessageDraft(messageEngineRef.current!.updateDraft(patch));
+        }}
+        onApproveMessageDraft={(hash) => {
+          setMessageDraft(messageEngineRef.current!.approveDraft(hash));
+        }}
+        onSendApprovedMessage={() => {
+          const sent = messageEngineRef.current!.executeApprovedSend((d) => {
+            setAuditLog((prev) =>
+              appendAuditEntry(prev, {
+                category: "chat_sent",
+                summary: `Approved message sent to ${d.recipient} (${d.platform})`,
+                undoable: false,
+              })
+            );
+          });
+          setMessageDraft(sent.draft);
+          sayAsJango(`Sent approved message to ${sent.draft.recipient}.`, "happy", 3200);
+        }}
+        onCancelMessageDraft={() => {
+          setMessageDraft(messageEngineRef.current!.cancelDraft());
+        }}
+        onAnalyzeMessageLocal={(text, sender) =>
+          messageEngineRef.current!.analyzeMessageText(text, sender)
+        }
+        onAddUserDocument={(doc) => {
+          setUserDocuments((prev) => [doc, ...prev].slice(0, 5));
+        }}
+        providers={providersList}
+        activeProvider={providerConfig.activeProvider}
+        activeModel={providerConfig.activeModel}
+        fallbackProvider={providerConfig.fallbackProvider}
+        fallbackModel={providerConfig.fallbackModel}
+        onSelectProvider={(provider, model) => {
+          providerManagerRef.current!.selectProvider(provider, model);
+          setProviderConfig(providerManagerRef.current!.getActiveConfig());
+        }}
+        onSetFallbackProvider={(provider, model) => {
+          providerManagerRef.current!.setFallbackProvider(provider, model);
+          setProviderConfig(providerManagerRef.current!.getActiveConfig());
+        }}
+        onRefreshProviderStatus={refreshProviderStatus}
+        onRefreshGeminiModels={handleRefreshGeminiModels}
+        onTestProvider={handleTestProvider}
+        proactiveConfig={proactiveConfig}
+        proactiveSuggestions={proactiveSuggestions}
+        onUpdateProactiveConfig={(patch) => {
+          setProactiveConfig(proactiveEngineRef.current!.updateConfig(patch));
+        }}
+        onDismissSuggestion={(id) => {
+          proactiveEngineRef.current!.dismiss(id);
+          setProactiveSuggestions((prev) => prev.filter((s) => s.id !== id));
+        }}
+        onReviewSuggestionGoal={(goal) => {
+          setWorkspaceOpen(false);
+          void runAutonomousWorkflow(goal);
+        }}
+        floatingAssistantEnabled={floatingAssistantEnabled}
+        onToggleFloatingAssistant={setFloatingAssistantEnabled}
+      />
+
+      {/* OPTIONAL COMPACT FLOATING ASSISTANT INTEGRATED WITH THE NOTCH */}
+      <FloatingAssistantPanel
+        visible={floatingAssistantEnabled && !desktopLocked && !workspaceOpen}
+        privacyState={privacyState}
+        isListening={voiceStatus !== "disconnected"}
+        isBusy={aiBusy}
+        lastReply={speechBubble}
+        onSendPrompt={(prompt) => void handleSubmitAssistantPrompt(prompt)}
+        onToggleVoice={handleToggleVoiceLive}
+        onStopCapture={() => {
+          const next = privacyControllerRef.current!.stopCapture();
+          setPrivacyState(next);
+        }}
+        onOpenWorkspace={() => setWorkspaceOpen(true)}
+        onClose={() => setFloatingAssistantEnabled(false)}
+      />
     </div>
   );
 }

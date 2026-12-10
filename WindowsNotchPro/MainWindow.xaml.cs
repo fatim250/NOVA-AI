@@ -1,6 +1,8 @@
 using System;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -31,6 +33,8 @@ public partial class MainWindow : Window
     private const int SapiSpeakAsyncPurge = 3; // SVSFlagsAsync (1) | SVSFPurgeBeforeSpeak (2)
 
     private readonly SettingsStore _settingsStore;
+    private readonly SettingsService _settingsService;
+    private readonly AiBrainService _aiBrain;
     private readonly SafeFileManager _fileManager;
     private readonly SafeAppManager _appManager;
     private readonly SecurityVault _securityVault;
@@ -40,9 +44,13 @@ public partial class MainWindow : Window
     private readonly SystemControlService _systemControl;
     private readonly SystemTelemetryService _telemetryService;
     private readonly NovaAutonomyEngine _autonomyEngine;
+    private readonly NovaContextIntelligenceService _contextIntelligence;
+    private readonly NovaUpdateService _updateService;
     private readonly CompanionServer _companionServer;
     private string? _activeApprovalHash;
     private bool _showingAutonomyHistory;
+    private bool _syncingProAiUi;
+    private bool _syncingProUpdateUi;
 
     private NotchSettings _settings;
     private IntPtr _hwnd;
@@ -78,7 +86,9 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         _settingsStore = new SettingsStore(AuditLogger.Instance);
-        _settings = _settingsStore.Load();
+        _settingsService = new SettingsService();
+        _settings = _settingsService.Current;
+        _aiBrain = new AiBrainService(_settingsService);
 
         _fileManager = new SafeFileManager(AuditLogger.Instance);
         _appManager = new SafeAppManager(AuditLogger.Instance);
@@ -88,6 +98,28 @@ public partial class MainWindow : Window
         _commandParser = new CommandParser(_fileManager, _appManager, _securityVault, _mediaController, AuditLogger.Instance);
         _systemControl = new SystemControlService(AuditLogger.Instance);
         _telemetryService = new SystemTelemetryService();
+        _contextIntelligence = new NovaContextIntelligenceService(_settingsStore, AuditLogger.Instance);
+        _updateService = new NovaUpdateService(_settingsService, AuditLogger.Instance);
+        _updateService.StateChanged += snap => Dispatcher.BeginInvoke(() => RenderProUpdateCenterUi(snap));
+        var postUpdateMsg = _updateService.ConfirmStartupVerificationIfPending();
+        if (!string.IsNullOrWhiteSpace(postUpdateMsg))
+        {
+            _notificationService.Enqueue("NOVA Update", postUpdateMsg, "Updater", durationMs: 5200);
+        }
+        RenderProUpdateCenterUi(_updateService.Current);
+        if (_settingsService.Current.AutoUpdatesEnabled && !_settingsService.Current.ManualUpdatesOnly)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10));
+                var res = await _updateService.CheckForUpdatesAsync(forceRefresh: false);
+                if (res.State == NovaUpdateState.UpdateAvailable && _settingsService.Current.NotifyOnUpdateAvailable)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                        _notificationService.Enqueue("Update Available", $"WindowsNotchPro v{res.AvailableVersion} is ready to review in Updates.", "Updater", durationMs: 5000));
+                }
+            });
+        }
         _autonomyEngine = new NovaAutonomyEngine(
             _appManager,
             _fileManager,
@@ -136,6 +168,7 @@ public partial class MainWindow : Window
 
         ConfigureSpeechSynthesis();
         ConfigureTimers();
+        SyncProAiProviderUi();
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -252,6 +285,14 @@ public partial class MainWindow : Window
         double height = _isExpanded
             ? (_notificationService.HasActive ? ExpandedNotifyHeight : ExpandedHeight)
             : (_notificationService.HasActive ? CollapsedNotifyHeight : CollapsedHeight);
+        if (_isExpanded && AiProviderPanel?.Visibility == Visibility.Visible)
+        {
+            height += 116;
+        }
+        if (_isExpanded && ProUpdateCenterPanel?.Visibility == Visibility.Visible)
+        {
+            height += 210;
+        }
         if (AutonomyTaskBanner?.Visibility == Visibility.Visible)
         {
             height += AutonomyHistoryListPanel?.Visibility == Visibility.Visible ? 176 : 86;
@@ -527,6 +568,22 @@ public partial class MainWindow : Window
         }
 
         var result = await _commandParser.ExecuteAsync(prompt);
+
+        // Route general conversational questions through configured AI provider (Google Gemini first-class + multi-provider fallback)
+        if (result.Succeeded &&
+            result.Reply.StartsWith("Try 'Open Chrome'", StringComparison.Ordinal) &&
+            _aiBrain.IsConfigured)
+        {
+            var (ok, aiReply, _) = await _aiBrain.AskAsync(
+                prompt,
+                ExecuteAiToolAsync);
+            AssistantReplyText.Text = aiReply;
+            VoiceStateSubtitle.Text = ok
+                ? $"{_aiBrain.ProviderBadge} · {_aiBrain.LastLatencyMs} ms"
+                : "AI provider error";
+            SpeakReply(aiReply);
+            return;
+        }
 
         AssistantNameText.Text = _commandParser.AssistantName;
         CollapsedStatusText.Text = $"{_commandParser.AssistantName} · Armed";
@@ -922,5 +979,465 @@ public partial class MainWindow : Window
             return;
         }
         _autonomyEngine.CancelActiveTask();
+    }
+
+    // --- AI Provider Manager (Google Gemini First-Class + Multi-Provider DPAPI Storage) ---
+    private string GetSelectedProAiProviderTag()
+    {
+        if (ProAiProviderCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tag && !string.IsNullOrWhiteSpace(tag))
+        {
+            return tag;
+        }
+        return string.IsNullOrWhiteSpace(_settingsService.Current.AiProvider) ||
+               _settingsService.Current.AiProvider.Equals("None", StringComparison.OrdinalIgnoreCase)
+            ? "Gemini"
+            : _settingsService.Current.AiProvider;
+    }
+
+    private void SyncProAiProviderUi()
+    {
+        if (ProAiProviderCombo is null || ProAiModelCombo is null) return;
+        _syncingProAiUi = true;
+        try
+        {
+            var provider = string.IsNullOrWhiteSpace(_settingsService.Current.AiProvider) ||
+                           _settingsService.Current.AiProvider.Equals("None", StringComparison.OrdinalIgnoreCase)
+                ? "Gemini"
+                : _settingsService.Current.AiProvider;
+
+            foreach (var obj in ProAiProviderCombo.Items)
+            {
+                if (obj is ComboBoxItem ci && string.Equals(ci.Tag?.ToString(), provider, StringComparison.OrdinalIgnoreCase))
+                {
+                    ProAiProviderCombo.SelectedItem = ci;
+                    break;
+                }
+            }
+
+            var defaults = AiBrainService.GetDefaultModelsForProvider(provider);
+            var currentModel = string.IsNullOrWhiteSpace(_settingsService.Current.AiModel) ? defaults[0] : _settingsService.Current.AiModel;
+            ProAiModelCombo.Items.Clear();
+            foreach (var m in defaults) ProAiModelCombo.Items.Add(m);
+            bool found = false;
+            foreach (var d in defaults)
+            {
+                if (d.Equals(currentModel, StringComparison.OrdinalIgnoreCase)) { found = true; break; }
+            }
+            if (!found) ProAiModelCombo.Items.Add(currentModel);
+            ProAiModelCombo.Text = currentModel;
+
+            bool hasKey = provider.Equals("Ollama", StringComparison.OrdinalIgnoreCase) ||
+                          !string.IsNullOrWhiteSpace(_settingsService.GetApiKeyForProvider(provider));
+            if (ProAiStatusText is not null)
+            {
+                ProAiStatusText.Text = hasKey
+                    ? $"Provider: {provider} · Model: {currentModel} · DPAPI encrypted key saved"
+                    : $"Provider: {provider} · Model: {currentModel} · Paste key and click Save Key";
+                ProAiStatusText.Foreground = (Brush)FindResource(hasKey ? "AccentEmeraldBrush" : "MutedTextBrush");
+            }
+            if (AiProviderToggleBtn is not null)
+            {
+                AiProviderToggleBtn.Content = hasKey ? $"AI · {provider}" : "AI";
+            }
+        }
+        finally
+        {
+            _syncingProAiUi = false;
+        }
+    }
+
+    private void AiProviderToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = AiProviderPanel.Visibility != Visibility.Visible;
+        AiProviderPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open)
+        {
+            if (ProUpdateCenterPanel is not null) ProUpdateCenterPanel.Visibility = Visibility.Collapsed;
+            SyncProAiProviderUi();
+        }
+        AnimateWindowBounds();
+    }
+
+    private void ProUpdatesToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = ProUpdateCenterPanel.Visibility != Visibility.Visible;
+        ProUpdateCenterPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open)
+        {
+            if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
+            RenderProUpdateCenterUi(_updateService.Current);
+        }
+        AnimateWindowBounds();
+    }
+
+    private async void ProUpdateCheck_Click(object sender, RoutedEventArgs e)
+    {
+        ProUpdateCheckBtn.IsEnabled = false;
+        try
+        {
+            var snap = await _updateService.CheckForUpdatesAsync(forceRefresh: true);
+            RenderProUpdateCenterUi(snap);
+            if (snap.State == NovaUpdateState.UpdateAvailable)
+            {
+                _notificationService.Enqueue("Update Available", $"WindowsNotchPro v{snap.AvailableVersion} verified on GitHub Releases.", "Updater", durationMs: 4200);
+            }
+        }
+        finally
+        {
+            ProUpdateCheckBtn.IsEnabled = true;
+        }
+    }
+
+    private async void ProUpdateDownload_Click(object sender, RoutedEventArgs e)
+    {
+        ProUpdateDownloadBtn.IsEnabled = false;
+        try
+        {
+            var snap = await _updateService.DownloadAndStageAsync();
+            RenderProUpdateCenterUi(snap);
+            if (snap.State == NovaUpdateState.AwaitingInstallation)
+            {
+                _notificationService.Enqueue("Update Verified", $"v{snap.AvailableVersion} passed SHA-256 checks. Click Install & Restart when ready.", "Updater", durationMs: 4200);
+            }
+        }
+        finally
+        {
+            if (_updateService.Current.State == NovaUpdateState.UpdateAvailable)
+            {
+                ProUpdateDownloadBtn.IsEnabled = true;
+            }
+        }
+    }
+
+    private void ProUpdateInstall_Click(object sender, RoutedEventArgs e)
+    {
+        var targetVer = _updateService.Current.AvailableVersion ?? "latest";
+        if (_settingsService.Current.AskBeforeInstallUpdate)
+        {
+            var confirm = MessageBox.Show(
+                $"Install verified WindowsNotchPro v{targetVer} and restart now?\n\n" +
+                "Your settings, DPAPI API credentials, memory, and task history will be preserved, " +
+                "and a rollback backup of your current version will be created automatically.",
+                "Confirm NOVA-AI Update",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+
+        _updateService.LaunchInstallerAndRestart(
+            userConfirmed: true,
+            saveStateAndShutdown: () =>
+            {
+                _settingsService.Save();
+                _settingsStore.Save(_settings);
+                Application.Current.Shutdown();
+            });
+    }
+
+    private void ProUpdateChannelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingProUpdateUi || _settingsService is null) return;
+        if (ProUpdateChannelCombo?.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+        {
+            _settingsService.Current.UpdateChannel = NovaUpdateService.NormalizeChannel(tag);
+            _settingsService.Save();
+            RenderProUpdateCenterUi(_updateService.Current);
+        }
+    }
+
+    private void ProUpdatePolicyToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string key) return;
+        switch (key)
+        {
+            case "AutoUpdatesEnabled":
+                _settingsService.Current.AutoUpdatesEnabled = !_settingsService.Current.AutoUpdatesEnabled;
+                _settingsService.Current.ManualUpdatesOnly = !_settingsService.Current.AutoUpdatesEnabled;
+                break;
+            case "NotifyOnUpdateAvailable":
+                _settingsService.Current.NotifyOnUpdateAvailable = !_settingsService.Current.NotifyOnUpdateAvailable;
+                break;
+            case "AskBeforeInstallUpdate":
+                _settingsService.Current.AskBeforeInstallUpdate = !_settingsService.Current.AskBeforeInstallUpdate;
+                break;
+            case "RequireSignedUpdates":
+                _settingsService.Current.RequireSignedUpdates = !_settingsService.Current.RequireSignedUpdates;
+                break;
+        }
+        _settingsService.Save();
+        RenderProUpdateCenterUi(_updateService.Current);
+    }
+
+    private void RenderProUpdateCenterUi(NovaUpdateSnapshot snap)
+    {
+        if (ProUpdateStateBadgeText is null) return;
+        _syncingProUpdateUi = true;
+        try
+        {
+            ProUpdateStateBadgeText.Text = snap.State.ToString();
+            ProUpdateInstalledText.Text = $"Installed: v{snap.InstalledVersion}";
+            ProUpdateLatestText.Text = string.IsNullOrWhiteSpace(snap.AvailableVersion)
+                ? "Latest: —"
+                : $"Latest: v{snap.AvailableVersion} ({snap.AvailableChannel})";
+            ProUpdateLastCheckText.Text = snap.LastCheckedUtc.HasValue
+                ? $"Last check: {snap.LastCheckedUtc.Value.ToLocalTime():HH:mm}"
+                : "Last check: Never";
+
+            ProUpdatesToggleBtn.Content = snap.State == NovaUpdateState.UpdateAvailable
+                ? $"⬇ v{snap.AvailableVersion}"
+                : "Updates";
+
+            ProUpdateDownloadBar.Value = snap.DownloadProgress;
+            ProUpdateVerifyBar.Value = snap.VerificationProgress;
+            ProUpdateInstallBar.Value = snap.InstallProgress;
+            ProUpdateDownloadPctText.Text = $"Download: {snap.DownloadProgress}%";
+            ProUpdateVerifyPctText.Text = snap.Sha256Verified ? "Verify ✓: 100%" : $"Verify: {snap.VerificationProgress}%";
+            ProUpdateInstallPctText.Text = $"Install: {snap.InstallProgress}%";
+
+            ProUpdateStatusText.Text = !string.IsNullOrWhiteSpace(snap.ErrorMessage) ? snap.ErrorMessage : snap.StatusMessage;
+            ProUpdateStatusText.Foreground = (Brush)FindResource(
+                !string.IsNullOrWhiteSpace(snap.ErrorMessage) ? "AccentRoseBrush" :
+                snap.State is NovaUpdateState.Completed or NovaUpdateState.AwaitingInstallation ? "AccentEmeraldBrush" :
+                "MutedTextBrush");
+
+            if (!string.IsNullOrWhiteSpace(snap.ReleaseNotes))
+            {
+                ProUpdateNotesText.Text = snap.ReleaseNotes;
+            }
+
+            ProUpdateDownloadBtn.IsEnabled = snap.State == NovaUpdateState.UpdateAvailable;
+            ProUpdateInstallBtn.Visibility = snap.State == NovaUpdateState.AwaitingInstallation ? Visibility.Visible : Visibility.Collapsed;
+
+            var ch = NovaUpdateService.NormalizeChannel(_settingsService.Current.UpdateChannel);
+            foreach (var obj in ProUpdateChannelCombo.Items)
+            {
+                if (obj is ComboBoxItem ci && string.Equals(ci.Tag?.ToString(), ch, StringComparison.OrdinalIgnoreCase))
+                {
+                    ProUpdateChannelCombo.SelectedItem = ci;
+                    break;
+                }
+            }
+
+            ProPolicyAutoCheckBtn.Content = $"Auto-Check: {(_settingsService.Current.AutoUpdatesEnabled ? "ON" : "OFF")}";
+            ProPolicyNotifyBtn.Content = $"Notify: {(_settingsService.Current.NotifyOnUpdateAvailable ? "ON" : "OFF")}";
+            ProPolicyAskInstallBtn.Content = $"Ask Install: {(_settingsService.Current.AskBeforeInstallUpdate ? "ON" : "OFF")}";
+            ProPolicySignedBtn.Content = $"Require Signed: {(_settingsService.Current.RequireSignedUpdates ? "ON" : "OFF")}";
+        }
+        finally
+        {
+            _syncingProUpdateUi = false;
+        }
+    }
+
+    private void ProAiProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingProAiUi || _settingsService is null) return;
+        var provider = GetSelectedProAiProviderTag();
+        var defaults = AiBrainService.GetDefaultModelsForProvider(provider);
+        _settingsService.Current.AiProvider = provider;
+        _settingsService.Current.AiModel = defaults[0];
+        _settingsService.Save();
+        SyncProAiProviderUi();
+    }
+
+    private void ProAiModelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingProAiUi || _settingsService is null) return;
+        var model = ProAiModelCombo?.SelectedItem?.ToString()?.Trim();
+        if (string.IsNullOrWhiteSpace(model)) return;
+        _settingsService.Current.AiModel = model;
+        _settingsService.Save();
+        SyncProAiProviderUi();
+    }
+
+    private async void ProRefreshModels_Click(object sender, RoutedEventArgs e)
+    {
+        var provider = GetSelectedProAiProviderTag();
+        if (!provider.Equals("Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            SyncProAiProviderUi();
+            if (ProAiStatusText is not null)
+            {
+                ProAiStatusText.Text = $"Loaded default models for {provider}. Dynamic discovery is supported for Google Gemini.";
+            }
+            return;
+        }
+
+        ProRefreshModelsBtn.IsEnabled = false;
+        ProAiStatusText.Text = "Loading available Google Gemini models...";
+        try
+        {
+            var (ok, models, msg) = await _aiBrain.ListGeminiModelsAsync();
+            _syncingProAiUi = true;
+            try
+            {
+                var prev = ProAiModelCombo.Text?.Trim();
+                ProAiModelCombo.Items.Clear();
+                foreach (var m in models) ProAiModelCombo.Items.Add(m);
+                bool hasPrev = !string.IsNullOrWhiteSpace(prev) && models.Exists(x => x.Equals(prev, StringComparison.OrdinalIgnoreCase));
+                ProAiModelCombo.Text = hasPrev ? prev! : models[0];
+                _settingsService.Current.AiModel = ProAiModelCombo.Text;
+                _settingsService.Save();
+            }
+            finally
+            {
+                _syncingProAiUi = false;
+            }
+            ProAiStatusText.Text = msg;
+            ProAiStatusText.Foreground = (Brush)FindResource(ok ? "AccentEmeraldBrush" : "MutedTextBrush");
+        }
+        finally
+        {
+            ProRefreshModelsBtn.IsEnabled = true;
+        }
+    }
+
+    private void ProSaveKey_Click(object sender, RoutedEventArgs e)
+    {
+        var provider = GetSelectedProAiProviderTag();
+        var key = ProApiKeyInput.Password?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            ProAiStatusText.Text = $"Enter your {provider} API key first.";
+            ProAiStatusText.Foreground = (Brush)FindResource("AccentRoseBrush");
+            return;
+        }
+        _settingsService.Current.AiProvider = provider;
+        if (!string.IsNullOrWhiteSpace(ProAiModelCombo.Text))
+        {
+            _settingsService.Current.AiModel = ProAiModelCombo.Text.Trim();
+        }
+        _settingsService.SetApiKeyForProvider(provider, key);
+        ProApiKeyInput.Clear();
+        SyncProAiProviderUi();
+        _notificationService.Enqueue($"{provider} Key Saved", "Stored locally with Windows DPAPI encryption.", "AI Provider", durationMs: 2800);
+    }
+
+    private void ProClearKey_Click(object sender, RoutedEventArgs e)
+    {
+        var provider = GetSelectedProAiProviderTag();
+        _settingsService.SetApiKeyForProvider(provider, string.Empty);
+        ProApiKeyInput.Clear();
+        SyncProAiProviderUi();
+        _notificationService.Enqueue($"{provider} Key Removed", "Cleared saved encrypted key from this PC.", "AI Provider", durationMs: 2600);
+    }
+
+    private async void ProTestConnection_Click(object sender, RoutedEventArgs e)
+    {
+        var provider = GetSelectedProAiProviderTag();
+        var model = ProAiModelCombo.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            model = AiBrainService.GetDefaultModelsForProvider(provider)[0];
+        }
+        _settingsService.Current.AiProvider = provider;
+        _settingsService.Current.AiModel = model;
+        _settingsService.Save();
+
+        ProTestConnectionBtn.IsEnabled = false;
+        ProAiStatusText.Text = $"Testing {provider} ({model})...";
+        try
+        {
+            var (ok, _, msg) = await _aiBrain.TestConnectionAsync(provider, model);
+            ProAiStatusText.Text = ok ? $"✓ {provider} ({model}): {msg}" : $"✗ {provider} ({model}): {msg}";
+            ProAiStatusText.Foreground = (Brush)FindResource(ok ? "AccentEmeraldBrush" : "AccentRoseBrush");
+        }
+        finally
+        {
+            ProTestConnectionBtn.IsEnabled = true;
+        }
+    }
+
+    private async Task<string> ExecuteAiToolAsync(string toolName, JsonElement args)
+    {
+        static string GetStr(JsonElement el, string prop, string fallback = "") =>
+            el.ValueKind == JsonValueKind.Object &&
+            el.TryGetProperty(prop, out var v) &&
+            v.ValueKind == JsonValueKind.String
+                ? (v.GetString() ?? fallback)
+                : fallback;
+
+        static int GetInt(JsonElement el, string prop, int fallback = 0) =>
+            el.ValueKind == JsonValueKind.Object &&
+            el.TryGetProperty(prop, out var v) &&
+            v.TryGetInt32(out var n)
+                ? n
+                : fallback;
+
+        static bool GetBool(JsonElement el, string prop, bool fallback = false) =>
+            el.ValueKind == JsonValueKind.Object &&
+            el.TryGetProperty(prop, out var v) &&
+            (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)
+                ? v.GetBoolean()
+                : fallback;
+
+        switch ((toolName ?? string.Empty).Trim().ToLowerInvariant())
+        {
+            case "open_app":
+                return _appManager.OpenApp(GetStr(args, "name")).Message;
+            case "close_app":
+                return _appManager.CloseApp(GetStr(args, "name")).Message;
+            case "list_running_apps":
+                var apps = _appManager.ListRunningApps(10);
+                return apps.Count == 0
+                    ? "No visible desktop apps detected."
+                    : string.Join(", ", apps.Select(a => $"{a.Name} ({a.MemoryMb} MB)"));
+            case "window_action":
+                return _systemControl.WindowAction(GetStr(args, "action"));
+            case "media_control":
+                var mediaAct = GetStr(args, "action").Trim().ToLowerInvariant();
+                if (mediaAct == "next") { await _mediaController.NextAsync(); return "Skipped to next track."; }
+                if (mediaAct == "previous") { await _mediaController.PreviousAsync(); return "Returned to previous track."; }
+                if (mediaAct == "stop") { await _mediaController.StopAsync(); return "Stopped media playback."; }
+                await _mediaController.PlayPauseAsync();
+                return "Toggled media playback.";
+            case "open_settings":
+                return _systemControl.OpenWindowsSettings(GetStr(args, "page"));
+            case "power_action":
+                return _systemControl.PowerAction(GetStr(args, "action"));
+            case "take_screenshot":
+                return _systemControl.TakeScreenshot().Message;
+            case "type_text":
+                return _systemControl.TypeText(GetStr(args, "text"));
+            case "press_hotkey":
+                return _systemControl.PressHotkey(GetStr(args, "combo"));
+            case "create_folder":
+                return _fileManager.CreateFolder(GetStr(args, "name"), GetStr(args, "root", "Desktop")).Message;
+            case "delete_folder":
+                return _fileManager.DeleteFolder(GetStr(args, "name"), GetStr(args, "root", "Desktop")).Message;
+            case "write_text_file":
+                return _systemControl.WriteTextFile(GetStr(args, "fileName"), GetStr(args, "content"), GetStr(args, "root", "Desktop"));
+            case "read_text_file":
+                return _systemControl.ReadTextFile(GetStr(args, "fileName"), GetStr(args, "root", "Desktop"));
+            case "clipboard_action":
+                var clipAct = GetStr(args, "action").Trim().ToLowerInvariant();
+                return clipAct == "set"
+                    ? SystemControlService.SetClipboardText(GetStr(args, "text"))
+                    : SystemControlService.GetClipboardText();
+            case "open_url":
+                return _systemControl.OpenUrl(GetStr(args, "url"));
+            case "web_search":
+                var q = GetStr(args, "query");
+                return _systemControl.OpenUrl($"https://www.google.com/search?q={Uri.EscapeDataString(q)}");
+            case "get_system_stats":
+                var snap = _telemetryService.Capture();
+                return $"CPU {snap.CpuPercent:F0}%, RAM {snap.RamUsedGb:F1}/{snap.RamTotalGb:F1} GB ({snap.RamPercent:F0}%), Battery {snap.BatteryPercent}%.";
+            case "set_focus_timer":
+                var mins = Math.Clamp(GetInt(args, "minutes", 25), 1, 180);
+                Dispatcher.Invoke(() =>
+                {
+                    _focusSecondsRemaining = mins * 60;
+                    _focusRunning = true;
+                    FocusTimerToggleBtn.Content = "Pause";
+                    FocusTimerText.Text = TimeSpan.FromSeconds(_focusSecondsRemaining).ToString(@"mm\:ss");
+                });
+                return $"Started {mins}-minute focus timer.";
+            case "set_keep_awake":
+                var enabled = GetBool(args, "enabled", true);
+                Dispatcher.Invoke(() => SetKeepAwake(enabled));
+                return enabled ? "Keep-awake enabled." : "Keep-awake disabled.";
+            default:
+                return $"Tool '{toolName}' is not enabled in this mode.";
+        }
     }
 }

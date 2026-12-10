@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -18,12 +19,25 @@ public enum GlassFinish
 public sealed class NotchSettings
 {
     public string AssistantName { get; set; } = "NOVA";
-    public string AiProvider { get; set; } = "None"; // None | Gemini | OpenAI | Ollama
-    public string AiModel { get; set; } = "gemini-3.1-flash-lite";
+    public string AiProvider { get; set; } = "Gemini"; // Gemini | OpenAI | Anthropic | DeepSeek | OpenRouter | Ollama | None
+    public string AiModel { get; set; } = "gemini-4-hydrogen";
     public string AiEndpoint { get; set; } = "https://generativelanguage.googleapis.com";
+    public string FallbackAiProvider { get; set; } = "None";
+    public string FallbackAiModel { get; set; } = "gpt-4o-mini";
+    public string OllamaEndpoint { get; set; } = "http://127.0.0.1:11434";
     public string GeminiLiveModel { get; set; } = "gemini-3.8-live";
     public string GeminiVoice { get; set; } = "Kore";
     public string EncryptedApiKeyBase64 { get; set; } = string.Empty;
+    public Dictionary<string, string> EncryptedProviderKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // v4.1.0 Phase 3 Privacy, Memory & Proactive settings
+    public string PrivacyMode { get; set; } = "Private"; // Private | Context | Assistant
+    public bool ScreenUnderstandingAuthorized { get; set; } = false;
+    public bool NotificationPreviewsAuthorized { get; set; } = false;
+    public bool AuthorizedMessagesEnabled { get; set; } = false;
+    public int MemoryRetentionDays { get; set; } = 90;
+    public int ProactiveMaxPerDay { get; set; } = 6;
+    public bool FloatingAssistantEnabled { get; set; } = false;
 
     public GlassFinish GlassFinish { get; set; } = GlassFinish.FrostedDark;
     public bool AutoGlassFinish { get; set; } = true;
@@ -38,6 +52,16 @@ public sealed class NotchSettings
     public bool StartWithWindows { get; set; } = false;
     public int FocusMinutes { get; set; } = 25;
     public bool KeepAwakeUseMousePatrol { get; set; } = false;
+
+    // v4.1.0 Built-in Intelligent Update System policies
+    public string UpdateChannel { get; set; } = "stable"; // stable | prerelease
+    public bool AutoUpdatesEnabled { get; set; } = true;
+    public bool ManualUpdatesOnly { get; set; } = false;
+    public bool NotifyOnUpdateAvailable { get; set; } = true;
+    public bool AskBeforeDownloadUpdate { get; set; } = true;
+    public bool AskBeforeInstallUpdate { get; set; } = true;
+    public bool RequireSignedUpdates { get; set; } = false;
+    public string LastUpdateCheckUtc { get; set; } = string.Empty;
 }
 
 public sealed class SettingsStore
@@ -111,27 +135,45 @@ public sealed class SettingsStore
         int resolvedTheme = raw.ThemeIndex != 0 ? raw.ThemeIndex : raw.AuroraThemeIndex;
         int clampedTheme = Math.Clamp(resolvedTheme, 0, 3);
 
-        var aiModel = string.IsNullOrWhiteSpace(raw.AiModel) ? "gemini-3.1-flash-lite" : raw.AiModel.Trim();
-        if (string.Equals(aiModel, "gemini-2.5-flash", StringComparison.OrdinalIgnoreCase))
+        var aiModel = string.IsNullOrWhiteSpace(raw.AiModel) ? "gemini-4-hydrogen" : raw.AiModel.Trim();
+        if (AiBrainService.IsDeprecatedGeminiModel(aiModel) ||
+            string.Equals(aiModel, "gemini-3.1-flash-lite", StringComparison.OrdinalIgnoreCase))
         {
-            aiModel = "gemini-3.1-flash-lite";
+            aiModel = "gemini-4-hydrogen";
         }
+
+        var privacyMode = raw.PrivacyMode is "Private" or "Context" or "Assistant" ? raw.PrivacyMode : "Private";
 
         return new NotchSettings
         {
             AssistantName = string.IsNullOrWhiteSpace(raw.AssistantName)
                 ? "NOVA"
                 : raw.AssistantName.Trim()[..Math.Min(raw.AssistantName.Trim().Length, 24)],
-            AiProvider = string.IsNullOrWhiteSpace(raw.AiProvider) ? "None" : raw.AiProvider.Trim(),
+            AiProvider = string.IsNullOrWhiteSpace(raw.AiProvider) || raw.AiProvider.Equals("None", StringComparison.OrdinalIgnoreCase)
+                ? "Gemini"
+                : raw.AiProvider.Trim(),
             AiModel = aiModel,
             AiEndpoint = string.IsNullOrWhiteSpace(raw.AiEndpoint)
                 ? "https://generativelanguage.googleapis.com"
                 : raw.AiEndpoint.Trim(),
+            FallbackAiProvider = string.IsNullOrWhiteSpace(raw.FallbackAiProvider) ? "None" : raw.FallbackAiProvider.Trim(),
+            FallbackAiModel = string.IsNullOrWhiteSpace(raw.FallbackAiModel) ? "gpt-4o-mini" : raw.FallbackAiModel.Trim(),
+            OllamaEndpoint = string.IsNullOrWhiteSpace(raw.OllamaEndpoint) ? "http://127.0.0.1:11434" : raw.OllamaEndpoint.Trim(),
             GeminiLiveModel = string.IsNullOrWhiteSpace(raw.GeminiLiveModel)
                 ? "gemini-3.8-live"
                 : raw.GeminiLiveModel.Trim(),
             GeminiVoice = string.IsNullOrWhiteSpace(raw.GeminiVoice) ? "Kore" : raw.GeminiVoice.Trim(),
             EncryptedApiKeyBase64 = raw.EncryptedApiKeyBase64 ?? string.Empty,
+            EncryptedProviderKeys = raw.EncryptedProviderKeys is null
+                ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(raw.EncryptedProviderKeys, StringComparer.OrdinalIgnoreCase),
+            PrivacyMode = privacyMode,
+            ScreenUnderstandingAuthorized = privacyMode != "Private" && raw.ScreenUnderstandingAuthorized,
+            NotificationPreviewsAuthorized = privacyMode == "Assistant" && raw.NotificationPreviewsAuthorized,
+            AuthorizedMessagesEnabled = raw.AuthorizedMessagesEnabled,
+            MemoryRetentionDays = Math.Clamp(raw.MemoryRetentionDays <= 0 ? 90 : raw.MemoryRetentionDays, 1, 365),
+            ProactiveMaxPerDay = Math.Clamp(raw.ProactiveMaxPerDay, 0, 20),
+            FloatingAssistantEnabled = raw.FloatingAssistantEnabled,
             GlassFinish = Enum.IsDefined(typeof(GlassFinish), raw.GlassFinish)
                 ? raw.GlassFinish
                 : GlassFinish.FrostedDark,

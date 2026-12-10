@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -34,6 +35,9 @@ public sealed class AiBrainService
         _settings = settings;
     }
 
+    public long LastLatencyMs { get; private set; }
+    public string LastActiveProvider { get; private set; } = "None";
+
     public bool IsConfigured
     {
         get
@@ -41,9 +45,12 @@ public sealed class AiBrainService
             var provider = _settings.Current.AiProvider;
             if (provider.Equals("Ollama", StringComparison.OrdinalIgnoreCase)) return true;
             if (provider.Equals("Gemini", StringComparison.OrdinalIgnoreCase) ||
-                provider.Equals("OpenAI", StringComparison.OrdinalIgnoreCase))
+                provider.Equals("OpenAI", StringComparison.OrdinalIgnoreCase) ||
+                provider.Equals("Anthropic", StringComparison.OrdinalIgnoreCase) ||
+                provider.Equals("DeepSeek", StringComparison.OrdinalIgnoreCase) ||
+                provider.Equals("OpenRouter", StringComparison.OrdinalIgnoreCase))
             {
-                return _settings.HasApiKey;
+                return !string.IsNullOrWhiteSpace(_settings.GetApiKeyForProvider(provider));
             }
             return false;
         }
@@ -73,27 +80,243 @@ public sealed class AiBrainService
     {
         AddHistory("user", prompt);
 
-        var provider = _settings.Current.AiProvider;
+        var primaryProvider = _settings.Current.AiProvider;
+        var primaryModel = _settings.Current.AiModel;
+        var sw = Stopwatch.StartNew();
+
         try
         {
-            var (reply, trace) = provider.ToLowerInvariant() switch
-            {
-                "gemini" => await CallGeminiAsync(prompt, executeTool),
-                "openai" => await CallOpenAiAsync(prompt, executeTool),
-                "ollama" => await CallOllamaAsync(prompt),
-                _ => ("AI provider is not configured. Open Settings to add Gemini, OpenAI, or Ollama.", (string?)null)
-            };
-
+            var (reply, trace) = await InvokeProviderAsync(primaryProvider, primaryModel, prompt, executeTool);
+            LastLatencyMs = sw.ElapsedMilliseconds;
+            LastActiveProvider = primaryProvider;
             AddHistory("assistant", reply);
             return (true, reply, trace);
         }
+        catch (Exception primaryEx)
+        {
+            var fallbackProvider = _settings.Current.FallbackAiProvider;
+            var fallbackModel = _settings.Current.FallbackAiModel;
+            if (!string.IsNullOrWhiteSpace(fallbackProvider) &&
+                !fallbackProvider.Equals("None", StringComparison.OrdinalIgnoreCase) &&
+                !fallbackProvider.Equals(primaryProvider, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var fbSw = Stopwatch.StartNew();
+                    var (fbReply, fbTrace) = await InvokeProviderAsync(fallbackProvider, fallbackModel, prompt, executeTool);
+                    LastLatencyMs = fbSw.ElapsedMilliseconds;
+                    LastActiveProvider = fallbackProvider;
+                    AuditLogger.Instance.Log("ai", "fallback_used", "allowed",
+                        $"Primary {primaryProvider} failed; routed to fallback {fallbackProvider}.");
+                    AddHistory("assistant", fbReply);
+                    return (true, fbReply, fbTrace);
+                }
+                catch
+                {
+                    // Fall through to redacted error reporting
+                }
+            }
+
+            var safeErr = NovaAuditRedactor.Redact($"AI request failed ({primaryProvider}): {primaryEx.Message}");
+            AuditLogger.Instance.Log("ai", "request_failed", "warning", safeErr);
+            AddHistory("assistant", safeErr);
+            return (false, safeErr, null);
+        }
+    }
+
+    public static IReadOnlyList<string> SupportedProviders { get; } = new[]
+    {
+        "Gemini",
+        "OpenAI",
+        "Anthropic",
+        "DeepSeek",
+        "OpenRouter",
+        "Ollama",
+    };
+
+    private static readonly HashSet<string> DeprecatedGeminiModels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "gemini-1.5-flash",
+        "gemini-1.5-pro",
+        "gemini-pro",
+        "gemini-2.0-flash",
+        "gemini-2.0-pro",
+        "gemini-2.0-flash-thinking",
+    };
+
+    private static readonly HashSet<string> Gemini4Models = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-4-argon",
+        "gemini-4-carbon",
+    };
+
+    public static bool IsDeprecatedGeminiModel(string? model)
+    {
+        var m = (model ?? string.Empty).Trim();
+        if (m.StartsWith("models/", StringComparison.OrdinalIgnoreCase)) m = m[7..];
+        if (string.IsNullOrEmpty(m)) return false;
+        if (DeprecatedGeminiModels.Contains(m)) return true;
+        return m.StartsWith("gemini-1.0", StringComparison.OrdinalIgnoreCase) ||
+               m.StartsWith("gemini-1.5-", StringComparison.OrdinalIgnoreCase) ||
+               m.StartsWith("gemini-2.0-", StringComparison.OrdinalIgnoreCase) ||
+               m.Equals("gemini-pro", StringComparison.OrdinalIgnoreCase) ||
+               m.StartsWith("gemini-pro-", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static IReadOnlyList<string> GetDefaultModelsForProvider(string provider) =>
+        (provider ?? "Gemini").Trim().ToLowerInvariant() switch
+        {
+            "gemini" => new[] { "gemini-4-hydrogen", "gemini-3.5-flash-lite" },
+            "openai" => new[] { "gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1" },
+            "anthropic" => new[] { "claude-3-5-haiku-latest", "claude-3-7-sonnet-latest" },
+            "deepseek" => new[] { "deepseek-chat", "deepseek-reasoner" },
+            "openrouter" => new[] { "google/gemini-2.5-flash", "anthropic/claude-3.5-haiku", "openai/gpt-4o-mini" },
+            "ollama" => new[] { "llama3.2:3b", "qwen2.5:3b", "phi3:mini" },
+            _ => new[] { "gemini-4-hydrogen", "gemini-3.5-flash-lite" },
+        };
+
+    public static string ClassifyHttpError(string providerLabel, int statusCode, string responseBody, string model)
+    {
+        var lower = (responseBody ?? string.Empty).ToLowerInvariant();
+        if (statusCode is 401 or 403 || lower.Contains("api_key_invalid") || lower.Contains("api key not valid") || lower.Contains("permission_denied"))
+        {
+            return $"Invalid or unauthorized {providerLabel} API key (HTTP {statusCode}). Check your key and save again.";
+        }
+        if (statusCode == 404 || lower.Contains("not_found") || lower.Contains("model_not_found") || lower.Contains("is not found"))
+        {
+            return $"{providerLabel} model '{model}' is unavailable or unsupported (HTTP 404). Pick an active model such as gemini-4-hydrogen.";
+        }
+        if (statusCode == 429 || lower.Contains("resource_exhausted") || lower.Contains("quota") || lower.Contains("rate limit"))
+        {
+            return $"{providerLabel} quota or rate limit exceeded (HTTP 429). Wait briefly or switch to gemini-3.5-flash-lite.";
+        }
+        if (statusCode >= 500)
+        {
+            return $"{providerLabel} service temporarily unavailable (HTTP {statusCode}). Retry shortly.";
+        }
+        return NovaAuditRedactor.Redact($"{providerLabel} request failed (HTTP {statusCode}).");
+    }
+
+    public async Task<(bool Ok, List<string> Models, string Message)> ListGeminiModelsAsync()
+    {
+        var defaults = new List<string> { "gemini-4-hydrogen", "gemini-3.5-flash-lite" };
+        var apiKey = _settings.GetApiKeyForProvider("Gemini");
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            return (false, defaults, "Google Gemini API key is not configured. Showing default models.");
+        }
+
+        try
+        {
+            var url = $"https://generativelanguage.googleapis.com/v1beta/models?pageSize=50&key={Uri.EscapeDataString(apiKey)}";
+            using var resp = await Http.GetAsync(url);
+            var body = await resp.Content.ReadAsStringAsync();
+            if (!resp.IsSuccessStatusCode)
+            {
+                return (false, defaults, ClassifyHttpError("Google Gemini", (int)resp.StatusCode, body, string.Empty));
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            var merged = new List<string>(defaults);
+            if (doc.RootElement.TryGetProperty("models", out var modelsEl) && modelsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in modelsEl.EnumerateArray())
+                {
+                    if (!item.TryGetProperty("name", out var nameEl)) continue;
+                    var name = (nameEl.GetString() ?? string.Empty).Trim();
+                    if (name.StartsWith("models/", StringComparison.OrdinalIgnoreCase)) name = name[7..];
+                    if (string.IsNullOrWhiteSpace(name) || !name.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (IsDeprecatedGeminiModel(name)) continue;
+                    var lower = name.ToLowerInvariant();
+                    if (lower.Contains("embedding") || lower.Contains("image") || lower.Contains("tts") ||
+                        lower.Contains("transcribe") || lower.Contains("live") || lower.Contains("omni") ||
+                        lower.Contains("vision") || lower.Contains("nano-banana") || lower.Contains("aqa"))
+                    {
+                        continue;
+                    }
+                    if (item.TryGetProperty("supportedGenerationMethods", out var methodsEl) && methodsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        bool supportsGen = false;
+                        foreach (var m in methodsEl.EnumerateArray())
+                        {
+                            if (string.Equals(m.GetString(), "generateContent", StringComparison.OrdinalIgnoreCase))
+                            {
+                                supportsGen = true;
+                                break;
+                            }
+                        }
+                        if (!supportsGen) continue;
+                    }
+                    if (!merged.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        merged.Add(name);
+                    }
+                    if (merged.Count >= 18) break;
+                }
+            }
+            return (true, merged, $"Loaded {merged.Count} Google Gemini models.");
+        }
+        catch (TaskCanceledException)
+        {
+            return (false, defaults, "Network timeout while listing Google Gemini models. Showing defaults.");
+        }
+        catch (HttpRequestException)
+        {
+            return (false, defaults, "Network error reaching Google Gemini API. Check your internet connection.");
+        }
         catch (Exception ex)
         {
-            var err = $"AI request failed ({provider}): {ex.Message}";
-            AuditLogger.Instance.Log("ai", "request_failed", "warning", err);
-            AddHistory("assistant", err);
-            return (false, err, null);
+            return (false, defaults, NovaAuditRedactor.Redact(ex.Message));
         }
+    }
+
+    public async Task<(bool Ok, long LatencyMs, string Message)> TestConnectionAsync(string provider, string model)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var (reply, _) = await InvokeProviderAsync(
+                provider,
+                model,
+                "Reply with OK.",
+                (_, _) => Task.FromResult("noop"));
+            sw.Stop();
+            LastLatencyMs = sw.ElapsedMilliseconds;
+            var preview = string.IsNullOrWhiteSpace(reply) ? "OK" : (reply.Length > 36 ? reply[..36] : reply);
+            return (true, sw.ElapsedMilliseconds, $"Connected ({sw.ElapsedMilliseconds} ms · {preview})");
+        }
+        catch (TaskCanceledException)
+        {
+            return (false, 0, $"Network timeout reaching {provider}. Check your internet connection.");
+        }
+        catch (HttpRequestException)
+        {
+            return (false, 0, $"Network error reaching {provider}. Check your connection or endpoint.");
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, NovaAuditRedactor.Redact(ex.Message));
+        }
+    }
+
+    private Task<(string Reply, string? ToolTrace)> InvokeProviderAsync(
+        string provider,
+        string model,
+        string prompt,
+        Func<string, JsonElement, Task<string>> executeTool)
+    {
+        return (provider ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "gemini" => CallGeminiAsync(prompt, executeTool, model),
+            "openai" => CallOpenAiCompatibleAsync("OpenAI", "https://api.openai.com/v1/chat/completions", model, prompt, executeTool),
+            "deepseek" => CallOpenAiCompatibleAsync("DeepSeek", "https://api.deepseek.com/v1/chat/completions", string.IsNullOrWhiteSpace(model) ? "deepseek-chat" : model, prompt, executeTool),
+            "openrouter" => CallOpenAiCompatibleAsync("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", string.IsNullOrWhiteSpace(model) ? "google/gemini-2.5-flash" : model, prompt, executeTool),
+            "anthropic" => CallAnthropicAsync(model, prompt),
+            "ollama" => CallOllamaAsync(prompt, model),
+            _ => Task.FromResult(("AI provider is not configured. Open AI Provider Manager to configure Google Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter, or Ollama.", (string?)null))
+        };
     }
 
     private string BuildSystemPrompt() =>
@@ -103,15 +326,22 @@ public sealed class AiBrainService
 
     private async Task<(string Reply, string? ToolTrace)> CallGeminiAsync(
         string prompt,
-        Func<string, JsonElement, Task<string>> executeTool)
+        Func<string, JsonElement, Task<string>> executeTool,
+        string? modelOverride = null)
     {
-        var apiKey = _settings.GetApiKey();
+        var apiKey = _settings.GetApiKeyForProvider("Gemini");
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return ("Gemini API key is missing. Add it in the Settings tab.", null);
+            throw new InvalidOperationException("Gemini API key is missing.");
         }
 
-        var model = string.IsNullOrWhiteSpace(_settings.Current.AiModel) ? "gemini-3.1-flash-lite" : _settings.Current.AiModel.Trim();
+        var rawModel = !string.IsNullOrWhiteSpace(modelOverride) ? modelOverride : _settings.Current.AiModel;
+        var model = string.IsNullOrWhiteSpace(rawModel) ? "gemini-4-hydrogen" : rawModel.Trim();
+        if (model.StartsWith("models/", StringComparison.OrdinalIgnoreCase)) model = model[7..];
+        if (IsDeprecatedGeminiModel(model))
+        {
+            throw new InvalidOperationException($"Google Gemini model '{model}' is deprecated or unsupported. Choose gemini-4-hydrogen or gemini-3.5-flash-lite.");
+        }
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
 
         var contents = _history
@@ -123,6 +353,14 @@ public sealed class AiBrainService
                 ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = h.Text } }
             })
             .ToList();
+        if (contents.Count == 0 || !string.Equals(contents[^1]["role"]?.ToString(), "user", StringComparison.Ordinal))
+        {
+            contents.Add(new Dictionary<string, object>
+            {
+                ["role"] = "user",
+                ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = prompt } }
+            });
+        }
 
         var tools = SystemControlService.BuildGeminiToolDeclarations();
 
@@ -131,10 +369,13 @@ public sealed class AiBrainService
             ["system_instruction"] = new { parts = new[] { new { text = BuildSystemPrompt() } } },
             ["contents"] = contents,
             ["tools"] = tools,
-            ["generationConfig"] = new { temperature = 0.6, maxOutputTokens = 320 }
         };
+        if (!Gemini4Models.Contains(model))
+        {
+            payload["generationConfig"] = new { maxOutputTokens = 360 };
+        }
 
-        using var doc = await PostJsonAsync(url, payload, bearerToken: null);
+        using var doc = await PostJsonAsync(url, payload, bearerToken: null, providerLabel: "Google Gemini", model: model);
         var (text, fnName, fnArgs) = ParseGeminiResponse(doc.RootElement);
 
         if (!string.IsNullOrEmpty(fnName))
@@ -178,10 +419,13 @@ public sealed class AiBrainService
             {
                 ["system_instruction"] = new { parts = new[] { new { text = BuildSystemPrompt() } } },
                 ["contents"] = contents,
-                ["generationConfig"] = new { temperature = 0.4, maxOutputTokens = 200 }
             };
+            if (!Gemini4Models.Contains(model))
+            {
+                followUpPayload["generationConfig"] = new { maxOutputTokens = 240 };
+            }
 
-            using var followDoc = await PostJsonAsync(url, followUpPayload, bearerToken: null);
+            using var followDoc = await PostJsonAsync(url, followUpPayload, bearerToken: null, providerLabel: "Google Gemini", model: model);
             var (finalText, _, _) = ParseGeminiResponse(followDoc.RootElement);
             return (string.IsNullOrWhiteSpace(finalText) ? toolResult : finalText, trace);
         }
@@ -189,84 +433,19 @@ public sealed class AiBrainService
         return (string.IsNullOrWhiteSpace(text) ? "No response from Gemini." : text, null);
     }
 
-    private async Task<(string Reply, string? ToolTrace)> CallOpenAiAsync(
-        string prompt,
-        Func<string, JsonElement, Task<string>> executeTool)
+    private async Task<(string Reply, string? ToolTrace)> CallOllamaAsync(string prompt, string? modelOverride = null)
     {
-        var apiKey = _settings.GetApiKey();
-        if (string.IsNullOrWhiteSpace(apiKey))
+        var baseUrl = string.IsNullOrWhiteSpace(_settings.Current.OllamaEndpoint)
+            ? "http://127.0.0.1:11434"
+            : _settings.Current.OllamaEndpoint.Trim().TrimEnd('/');
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ||
+            !(uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)))
         {
-            return ("OpenAI API key is missing. Add it in the Settings tab.", null);
+            throw new InvalidOperationException("Ollama endpoint must be a local loopback URL (127.0.0.1 or localhost).");
         }
-
-        var baseUrl = string.IsNullOrWhiteSpace(_settings.Current.AiEndpoint)
-            ? "https://api.openai.com/v1"
-            : _settings.Current.AiEndpoint.Trim().TrimEnd('/');
-        var url = baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
-            ? baseUrl
-            : $"{baseUrl}/chat/completions";
-
-        var model = string.IsNullOrWhiteSpace(_settings.Current.AiModel) ? "gpt-4o-mini" : _settings.Current.AiModel.Trim();
-
-        var messages = new List<object>
-        {
-            new { role = "system", content = BuildSystemPrompt() }
-        };
-        foreach (var h in _history.Where(x => x.Role is "user" or "assistant").TakeLast(10))
-        {
-            messages.Add(new { role = h.Role, content = h.Text });
-        }
-
-        var payload = new Dictionary<string, object>
-        {
-            ["model"] = model,
-            ["messages"] = messages,
-            ["tools"] = BuildOpenAiTools(),
-            ["max_tokens"] = 320,
-            ["temperature"] = 0.6
-        };
-
-        using var doc = await PostJsonAsync(url, payload, bearerToken: apiKey);
-        var choice = doc.RootElement.GetProperty("choices")[0].GetProperty("message");
-
-        if (choice.TryGetProperty("tool_calls", out var toolCalls) && toolCalls.GetArrayLength() > 0)
-        {
-            var firstCall = toolCalls[0];
-            var callId = firstCall.GetProperty("id").GetString() ?? "call_1";
-            var fn = firstCall.GetProperty("function");
-            var fnName = fn.GetProperty("name").GetString() ?? string.Empty;
-            var argsRaw = fn.GetProperty("arguments").GetString() ?? "{}";
-            using var argsDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(argsRaw) ? "{}" : argsRaw);
-
-            string toolResult = await executeTool(fnName, argsDoc.RootElement);
-            string trace = $"Tool: {fnName} -> {toolResult}";
-
-            messages.Add(JsonSerializer.Deserialize<object>(choice.GetRawText())!);
-            messages.Add(new { role = "tool", tool_call_id = callId, content = toolResult });
-
-            var followUp = new Dictionary<string, object>
-            {
-                ["model"] = model,
-                ["messages"] = messages,
-                ["max_tokens"] = 200
-            };
-
-            using var followDoc = await PostJsonAsync(url, followUp, bearerToken: apiKey);
-            var finalContent = followDoc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
-            return (string.IsNullOrWhiteSpace(finalContent) ? toolResult : finalContent.Trim(), trace);
-        }
-
-        var content = choice.TryGetProperty("content", out var c) ? c.GetString() : null;
-        return (string.IsNullOrWhiteSpace(content) ? "No response from model." : content.Trim(), null);
-    }
-
-    private async Task<(string Reply, string? ToolTrace)> CallOllamaAsync(string prompt)
-    {
-        var baseUrl = string.IsNullOrWhiteSpace(_settings.Current.AiEndpoint)
-            ? "http://localhost:11434"
-            : _settings.Current.AiEndpoint.Trim().TrimEnd('/');
-        var url = $"{baseUrl}/api/chat";
-        var model = string.IsNullOrWhiteSpace(_settings.Current.AiModel) ? "llama3.2" : _settings.Current.AiModel.Trim();
+        var url = $"{uri.Scheme}://{uri.Authority}/api/chat";
+        var rawModel = !string.IsNullOrWhiteSpace(modelOverride) ? modelOverride : _settings.Current.AiModel;
+        var model = string.IsNullOrWhiteSpace(rawModel) ? "llama3.2:3b" : rawModel.Trim();
 
         var messages = new List<object>
         {
@@ -284,7 +463,7 @@ public sealed class AiBrainService
             stream = false
         };
 
-        using var doc = await PostJsonAsync(url, payload, bearerToken: null);
+        using var doc = await PostJsonAsync(url, payload, bearerToken: null, providerLabel: "Ollama", model: model);
         if (doc.RootElement.TryGetProperty("message", out var msg) &&
             msg.TryGetProperty("content", out var content))
         {
@@ -293,7 +472,80 @@ public sealed class AiBrainService
         return ("No response from Ollama.", null);
     }
 
-    private static async Task<JsonDocument> PostJsonAsync(string url, object payload, string? bearerToken)
+    private async Task<(string Reply, string? ToolTrace)> CallOpenAiCompatibleAsync(
+        string providerName,
+        string endpointUrl,
+        string model,
+        string prompt,
+        Func<string, JsonElement, Task<string>> executeTool)
+    {
+        var apiKey = _settings.GetApiKeyForProvider(providerName);
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException($"{providerName} API key is missing.");
+        }
+
+        var chosenModel = string.IsNullOrWhiteSpace(model) ? "gpt-4o-mini" : model.Trim();
+        var payload = new
+        {
+            model = chosenModel,
+            messages = new object[]
+            {
+                new { role = "system", content = BuildSystemPrompt() },
+                new { role = "user", content = prompt },
+            },
+            temperature = 0.4,
+            max_tokens = 360,
+        };
+
+        using var doc = await PostJsonAsync(endpointUrl, payload, bearerToken: apiKey, providerLabel: providerName, model: chosenModel);
+        if (doc.RootElement.TryGetProperty("choices", out var choices) &&
+            choices.GetArrayLength() > 0 &&
+            choices[0].TryGetProperty("message", out var msg) &&
+            msg.TryGetProperty("content", out var content))
+        {
+            return (content.GetString()?.Trim() ?? "Done.", null);
+        }
+        return ($"No response from {providerName}.", null);
+    }
+
+    private async Task<(string Reply, string? ToolTrace)> CallAnthropicAsync(string model, string prompt)
+    {
+        var apiKey = _settings.GetApiKeyForProvider("Anthropic");
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException("Anthropic API key is missing.");
+        }
+
+        var chosenModel = string.IsNullOrWhiteSpace(model) ? "claude-3-5-haiku-latest" : model.Trim();
+        using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages");
+        req.Headers.Add("x-api-key", apiKey);
+        req.Headers.Add("anthropic-version", "2023-06-01");
+        req.Content = new StringContent(JsonSerializer.Serialize(new
+        {
+            model = chosenModel,
+            max_tokens = 360,
+            system = BuildSystemPrompt(),
+            messages = new[] { new { role = "user", content = prompt } },
+        }), Encoding.UTF8, "application/json");
+
+        using var resp = await Http.SendAsync(req);
+        var body = await resp.Content.ReadAsStringAsync();
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException(ClassifyHttpError("Anthropic Claude", (int)resp.StatusCode, body, chosenModel));
+        }
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("content", out var blocks) &&
+            blocks.GetArrayLength() > 0 &&
+            blocks[0].TryGetProperty("text", out var txt))
+        {
+            return (txt.GetString()?.Trim() ?? "Done.", null);
+        }
+        return ("No response from Anthropic.", null);
+    }
+
+    private static async Task<JsonDocument> PostJsonAsync(string url, object payload, string? bearerToken, string providerLabel, string model)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, url);
         req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
@@ -306,7 +558,7 @@ public sealed class AiBrainService
         var body = await resp.Content.ReadAsStringAsync();
         if (!resp.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}: {(body.Length > 160 ? body[..160] : body)}");
+            throw new InvalidOperationException(ClassifyHttpError(providerLabel, (int)resp.StatusCode, body, model));
         }
         return JsonDocument.Parse(body);
     }

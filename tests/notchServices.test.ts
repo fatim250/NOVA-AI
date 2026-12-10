@@ -53,6 +53,39 @@ import {
   validateExecutionPlan,
   validateToolArguments,
 } from "../src/utils/novaAutonomyEngine";
+import {
+  AuthorizedMessageEngine,
+  ContextIntelligenceEngine,
+  DEFAULT_AI_PROVIDERS,
+  DEVICE_INTEGRATION_REGISTRY,
+  MESSAGE_PLATFORM_CAPABILITIES,
+  MultiProviderManager,
+  NOVA_APP_VERSION,
+  PrivacyModeController,
+  ProactiveAssistanceEngine,
+  ScheduledTaskManager,
+  StructuredMemoryManager,
+  classifyProviderErrorMessage,
+  filterActiveGeminiModels,
+  isDeprecatedGeminiModel,
+} from "../src/utils/novaPhase3Engine";
+import {
+  NovaUpdateOrchestrator,
+  buildExpectedAssetName,
+  compareSemVer,
+  evaluateAuthenticodeTrust,
+  hasSufficientDiskSpace,
+  isPrereleaseVersion,
+  isSafeArchiveEntryPath,
+  isTrustedReleaseDownloadUrl,
+  parseSemVer,
+  sanitizeReleaseNotes,
+  validateReleaseManifestForProduct,
+  verifySha256Match,
+  type NovaProductId,
+  type ReleaseManifest,
+  type UpdateOrchestratorHooks,
+} from "../src/utils/novaUpdateEngine";
 
 test("settingsStore: defines all 4 required glass finishes with surface styles", () => {
   assert.deepEqual([...VALID_GLASS_FINISHES], [
@@ -327,30 +360,42 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v3.9.0 release metadata: WindowsNotch v3.9.0 workflow, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
+test("v4.1.0 release metadata: WindowsNotch & WindowsNotchPro v4.1.0 workflow, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
+  const proRoot = path.join(repoRoot, "WindowsNotchPro");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "3.9.0");
+  assert.equal(pkg.version, "4.1.0");
+  assert.equal(NOVA_APP_VERSION, "4.1.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>3.9.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>3.9.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>3.9.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>4.1.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>4.1.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>4.1.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
+  const proCsproj = fs.readFileSync(path.join(proRoot, "WindowsNotchPro.csproj"), "utf8");
+  assert.ok(proCsproj.includes("<Version>4.1.0</Version>"));
+  assert.ok(proCsproj.includes("<AssemblyVersion>4.1.0.0</AssemblyVersion>"));
+  assert.ok(proCsproj.includes("<FileVersion>4.1.0.0</FileVersion>"));
+  assert.equal(proCsproj.includes("<PackageReference"), false, "WindowsNotchPro.csproj must stay zero-NuGet");
+
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="3.9.0.0"'));
+  assert.ok(manifest.includes('version="4.1.0.0"'));
+  const proManifest = fs.readFileSync(path.join(proRoot, "app.manifest"), "utf8");
+  assert.ok(proManifest.includes('version="4.1.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v3.9.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v3.9.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v3.9.0.md"));
+  assert.ok(workflow.includes("WindowsNotch-v4.1.0-win-x64"));
+  assert.ok(workflow.includes("WindowsNotchPro-v4.1.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v4.1.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v4.1.0.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
-  assert.ok(workflow.includes("make_latest: true"));
+  assert.ok(workflow.includes("make_latest:"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
+  assert.ok(workflow.includes("WindowsNotchPro\\WindowsNotchPro.csproj"));
 
   // Regression guard: never apply DWMWA_SYSTEMBACKDROP_TYPE to an AllowsTransparency=True layered WPF window
   const mainCs = fs.readFileSync(path.join(winRoot, "MainWindow.xaml.cs"), "utf8");
@@ -526,9 +571,9 @@ test("v3.9.0 release metadata: WindowsNotch v3.9.0 workflow, SafeAppManager, Chr
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v3.9.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v4.1.0.md")),
     true,
-    "RELEASE_NOTES_v3.9.0.md must exist at repository root"
+    "RELEASE_NOTES_v4.1.0.md must exist at repository root"
   );
 
   // Anti-freeze / "Not Responding" regression guards
@@ -1691,6 +1736,980 @@ test("Phase 2 native C#/XAML/CI compilation guards: Win32Native IntPtr, TodoItem
   assert.ok(proMainCs.includes("AutonomyTaskBanner?.Visibility == Visibility.Visible"));
 
   // Guard CI Release workflow builds BOTH WindowsNotch and WindowsNotchPro in Release mode
-  assert.ok(workflowYml.includes("dotnet build WindowsNotchPro\\WindowsNotchPro.csproj"));
+  assert.ok(workflowYml.includes("dotnet publish WindowsNotchPro\\WindowsNotchPro.csproj"));
   assert.ok(workflowYml.includes("dotnet publish WindowsNotch\\WindowsNotch.csproj"));
 });
+
+test("Phase 3 Privacy, Screen Capture Authorization, Notification Scopes & Context Isolation", () => {
+  const privacy = new PrivacyModeController();
+  const memory = new StructuredMemoryManager();
+  const context = new ContextIntelligenceEngine(privacy, memory);
+
+  // 1. Default mode is PRIVATE: blocks screen capture and notification previews
+  assert.equal(privacy.getState().mode, "PRIVATE");
+  assert.equal(privacy.authorizeWindowCapture("VS Code — App.tsx").allowed, false);
+  privacy.setScope("notificationPreviews", true);
+  assert.equal(privacy.canReadNotifications(), false);
+
+  const privateSnap = context.buildContext({
+    activeApp: "VS Code",
+    activeWindowTitle: "secret.env",
+    selectedScreenSummary: "sensitive code",
+    notifications: [
+      { id: "n1", app: "WhatsApp", sender: "Mom", preview: "Call me", receivedAtIso: new Date().toISOString() },
+    ],
+  });
+  assert.equal(privateSnap.activeApp, null);
+  assert.equal(privateSnap.authorizedScreenExcerpt, null);
+  assert.equal(privateSnap.authorizedNotifications.length, 0);
+  assert.ok(privateSnap.blockedSources.length >= 2);
+
+  // 2. CONTEXT mode allows screen capture ONLY after explicit permission + window selection, never notifications
+  privacy.setMode("CONTEXT");
+  assert.equal(privacy.authorizeWindowCapture("VS Code — App.tsx").allowed, false, "Must require screenCapture scope first");
+  privacy.setScope("screenCapture", true);
+  const auth = privacy.authorizeWindowCapture("VS Code — App.tsx");
+  assert.equal(auth.allowed, true);
+  assert.equal(privacy.getState().captureActive, true);
+  assert.equal(privacy.getState().storeScreenshotsPermanently, false);
+
+  privacy.setScope("notificationPreviews", true);
+  assert.equal(privacy.canReadNotifications(), false, "Context mode must block notification reading");
+
+  const contextSnap = context.buildContext({
+    activeApp: "VS Code",
+    activeWindowTitle: "App.tsx",
+    selectedScreenSummary: "TypeScript editor open",
+    notifications: [
+      { id: "n1", app: "WhatsApp", sender: "Mom", preview: "Call me", receivedAtIso: new Date().toISOString() },
+    ],
+  });
+  assert.equal(contextSnap.authorizedScreenExcerpt, "TypeScript editor open");
+  assert.equal(contextSnap.authorizedNotifications.length, 0);
+
+  // 3. Immediate stop revokes capture
+  privacy.stopCapture();
+  assert.equal(privacy.canReadScreen(), false);
+  assert.equal(privacy.getState().selectedWindowTitle, null);
+
+  // 4. ASSISTANT mode enables notification previews ONLY when explicitly toggled on
+  privacy.setMode("ASSISTANT");
+  assert.equal(privacy.canReadNotifications(), false);
+  privacy.setScope("notificationPreviews", true);
+  assert.equal(privacy.canReadNotifications(), true);
+
+  // 5. Switching back to PRIVATE immediately revokes capture & notifications
+  privacy.setScope("screenCapture", true);
+  privacy.authorizeWindowCapture("Chrome");
+  privacy.setMode("PRIVATE");
+  assert.equal(privacy.getState().captureActive, false);
+  assert.equal(privacy.canReadScreen(), false);
+  assert.equal(privacy.canReadNotifications(), false);
+
+  // 6. Honest source accessibility check (never fakes inaccessible DMs)
+  const inaccessible = context.checkSourceAccessibility("WhatsApp Personal DMs", []);
+  assert.equal(inaccessible.accessible, false);
+  assert.ok(inaccessible.alternatives.length >= 3);
+});
+
+test("Phase 3 6-Category Structured Memory: opt-in privacy guard, edit/delete, retention expiration & bounded cache", () => {
+  const now = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const memory = new StructuredMemoryManager({ maxEntries: 5, retentionDays: 30 });
+
+  // Private screen captures and DMs MUST NOT auto-save without explicit approval
+  const blockedScreen = memory.addEntry({
+    category: "reference",
+    title: "Screen dump",
+    content: "Private banking window",
+    source: "screen_capture",
+    approvedByUser: false,
+    nowMs: now,
+  });
+  assert.equal(blockedScreen.saved, false);
+
+  const blockedDm = memory.addEntry({
+    category: "preferences",
+    title: "Private DM",
+    content: "Personal secret",
+    source: "private_dm",
+    approvedByUser: false,
+    nowMs: now,
+  });
+  assert.equal(blockedDm.saved, false);
+
+  // Approved entries across categories save with secret redaction
+  const pref = memory.addEntry({
+    category: "preferences",
+    title: "Editor preference",
+    content: "Use VS Code with key=AIzaSySecret1234567890abcdefghij",
+    source: "user_explicit",
+    approvedByUser: true,
+    nowMs: now,
+  });
+  assert.equal(pref.saved, true);
+  assert.equal(pref.entry!.content.includes("AIzaSySecret"), false);
+  assert.ok(pref.entry!.content.includes("[REDACTED]"));
+
+  // Temporary context expires after TTL
+  memory.addEntry({
+    category: "temp_context",
+    title: "Temp note",
+    content: "Debugging build",
+    source: "conversation_temp",
+    approvedByUser: true,
+    ttlMinutes: 10,
+    nowMs: now,
+  });
+  assert.equal(memory.list(undefined, now + 5 * 60_000).length, 2);
+  assert.equal(memory.list(undefined, now + 15 * 60_000).length, 1);
+
+  // Edit & Delete work cleanly
+  const edited = memory.updateEntry(pref.entry!.id, { content: "Use VS Code Insiders" });
+  assert.equal(edited?.content, "Use VS Code Insiders");
+  assert.equal(memory.retrieveRelevant("VS Code", 3, now + 15 * 60_000).length, 1);
+  assert.equal(memory.deleteEntry(pref.entry!.id), true);
+  assert.equal(memory.list(undefined, now + 15 * 60_000).length, 0);
+
+  // Bounded cache enforces maxEntries=5
+  for (let i = 0; i < 8; i++) {
+    memory.addEntry({
+      category: "workflows",
+      title: `Flow ${i}`,
+      content: `Steps ${i}`,
+      source: "user_explicit",
+      approvedByUser: true,
+      nowMs: now,
+    });
+  }
+  assert.equal(memory.list(undefined, now).length, 5);
+});
+
+test("Phase 3 Multi-Provider Routing, Fallback, Secret Redaction & Authorized Message Approval Invalidation", async () => {
+  const providers = new MultiProviderManager();
+  providers.updateProviderStatuses([
+    { id: "gemini", configured: true, status: "configured" },
+    { id: "openai", configured: true, status: "configured" },
+    { id: "anthropic", configured: false, status: "not_configured" },
+  ]);
+
+  providers.selectProvider("gemini", "gemini-4-hydrogen");
+  providers.setFallbackProvider("openai", "gpt-4o-mini");
+
+  // Primary failure automatically routes to configured fallback & redacts leaked secret in error
+  let calledProviders: string[] = [];
+  const routed = await providers.executeWithFallback(async (provider, model) => {
+    calledProviders.push(`${provider}:${model}`);
+    if (provider === "gemini") {
+      throw new Error("Quota error for key AIzaSyLeak1234567890abcdefghij");
+    }
+    return { result: "Fallback succeeded", latencyMs: 142 };
+  });
+  assert.equal(routed.usedFallback, true);
+  assert.equal(routed.provider, "openai");
+  assert.equal(routed.result, "Fallback succeeded");
+  assert.deepEqual(calledProviders, ["gemini:gemini-4-hydrogen", "openai:gpt-4o-mini"]);
+  const geminiState = providers.listProviders().find((p) => p.id === "gemini")!;
+  assert.equal(geminiState.lastError?.includes("AIzaSyLeak"), false);
+  assert.ok(geminiState.lastError?.includes("[REDACTED]"));
+
+  // Authorized Message Intelligence: recipient or body edit MUST invalidate approval
+  const msgEngine = new AuthorizedMessageEngine();
+  const analysis = msgEngine.analyzeMessageText("Can we schedule a meeting tomorrow asap?", "Sarah");
+  assert.equal(analysis.tone, "urgent");
+  assert.equal(analysis.topic, "Scheduling & Coordination");
+  assert.ok(analysis.suggestedReplies.length >= 3);
+
+  const draft = msgEngine.createDraft("User-Provided Text & Screenshots", "Sarah", "Yes, 10 AM works great.");
+  assert.throws(() => msgEngine.executeApprovedSend(() => {}), "Must not send before explicit approval");
+
+  msgEngine.approveDraft(draft.payloadHash);
+  // Mutating recipient MUST invalidate approval
+  const mutatedRecipient = msgEngine.updateDraft({ recipient: "DifferentPerson" });
+  assert.equal(mutatedRecipient.approvedHash, null);
+  assert.throws(() => msgEngine.executeApprovedSend(() => {}), "Recipient change must invalidate approval");
+
+  // Re-approve, then mutate body -> MUST also invalidate approval
+  msgEngine.approveDraft(mutatedRecipient.payloadHash);
+  const mutatedBody = msgEngine.updateDraft({ body: "Actually let's move to 2 PM." });
+  assert.equal(mutatedBody.approvedHash, null);
+  assert.throws(() => msgEngine.executeApprovedSend(() => {}), "Body change must invalidate approval");
+
+  // Approve exact final draft -> single-use send succeeds
+  msgEngine.approveDraft(mutatedBody.payloadHash);
+  let sentTo = "";
+  const sendRes = msgEngine.executeApprovedSend((d) => {
+    sentTo = `${d.recipient}:${d.body}`;
+  });
+  assert.equal(sendRes.ok, true);
+  assert.equal(sentTo, "DifferentPerson:Actually let's move to 2 PM.");
+  assert.throws(() => msgEngine.executeApprovedSend(() => {}), "Approval must be single-use");
+
+  // Honest capability lists exist
+  assert.ok(MESSAGE_PLATFORM_CAPABILITIES.some((c) => c.integrationStatus === "user_controlled_only"));
+  assert.ok(DEVICE_INTEGRATION_REGISTRY.some((d) => d.status === "implemented"));
+  assert.ok(DEVICE_INTEGRATION_REGISTRY.some((d) => d.status === "planned"));
+});
+
+test("Phase 3 Proactive Rate Limits, Scheduled Tasks & Autonomy Context Integration", async () => {
+  // 1. Proactive Assistance respects quiet hours, daily cap, and NEVER auto-executes
+  const proactive = new ProactiveAssistanceEngine({
+    enabled: true,
+    maxNotificationsPerDay: 2,
+    quietHoursStart: 22,
+    quietHoursEnd: 7,
+  });
+
+  const quietTime = new Date(2026, 11, 10, 23, 30, 0).getTime();
+  assert.equal(
+    proactive.evaluate({
+      nowMs: quietTime,
+      overdueTodos: [{ id: "t1", title: "Submit report" }],
+    }).length,
+    0,
+    "Quiet hours must suppress proactive notices"
+  );
+
+  const daytime = new Date(2026, 11, 10, 14, 0, 0).getTime();
+  const emitted = proactive.evaluate({
+    nowMs: daytime,
+    overdueTodos: [
+      { id: "t1", title: "Task 1" },
+      { id: "t2", title: "Task 2" },
+      { id: "t3", title: "Task 3" },
+    ],
+  });
+  assert.equal(emitted.length, 2, "Daily cap of 2 must be enforced");
+  assert.equal(emitted.every((s) => s.autoExecutable === false), true, "Suggestions must never auto-execute");
+  assert.equal(
+    proactive.evaluate({ nowMs: daytime, overdueTodos: [{ id: "t4", title: "Task 4" }] }).length,
+    0,
+    "Further suggestions on same day must be blocked once daily cap is reached"
+  );
+
+  // 2. Scheduled Tasks integrate with NovaAutonomyEngine & advance recurrence cleanly
+  const schedules = new ScheduledTaskManager();
+  const dueAt = new Date(Date.UTC(2026, 11, 10, 9, 0, 0));
+  const sched = schedules.create({
+    title: "Morning PC Check",
+    goal: "Check my PC status",
+    recurrence: "daily",
+    nextRunAtIso: dueAt.toISOString(),
+  });
+  assert.equal(schedules.getDueTasks(dueAt.getTime() + 1000).length, 1);
+
+  const engine = new NovaAutonomyEngine({
+    executor: async () => ({ success: true, output: "Healthy." }),
+  });
+  const taskRes = await engine.runGoal(sched.goal, "Profile 1", {
+    contextSummary: "Privacy Mode: ASSISTANT · Active App: VS Code",
+    memoryHints: ["[preferences] IDE: VS Code"],
+  });
+  assert.equal(taskRes.status, "Completed");
+  assert.ok(taskRes.contextSummary?.includes("ASSISTANT"));
+  assert.equal(taskRes.memoryHints?.length, 1);
+
+  const updated = schedules.recordRun(sched.id, "Completed", taskRes.finalReport, dueAt.getTime() + 1000);
+  assert.equal(updated?.history.length, 1);
+  assert.ok(Date.parse(updated!.nextRunAtIso) > dueAt.getTime(), "Daily recurrence must advance nextRunAtIso");
+});
+
+test("Phase 3 dual-app native WPF parity, zero duplicate C# public types, and server Phase 3 routes", () => {
+  const repoRoot = process.cwd();
+
+  // Check zero duplicate public C# types in BOTH WindowsNotch/Services and WindowsNotchPro/Services
+  for (const appDir of ["WindowsNotch", "WindowsNotchPro"]) {
+    const servicesDir = path.join(repoRoot, appDir, "Services");
+    const seen = new Map<string, string>();
+    for (const file of fs.readdirSync(servicesDir)) {
+      if (!file.endsWith(".cs")) continue;
+      const src = fs.readFileSync(path.join(servicesDir, file), "utf8");
+      for (const m of src.matchAll(/\bpublic\s+(?:sealed\s+|static\s+)?(?:class|enum|record)\s+([A-Za-z0-9_]+)/g)) {
+        const typeName = m[1];
+        assert.equal(
+          seen.has(typeName),
+          false,
+          `Duplicate public C# type '${typeName}' in ${appDir}/Services/${file} and ${seen.get(typeName)}`
+        );
+        seen.set(typeName, file);
+      }
+    }
+  }
+
+  // Verify WindowsNotch Phase 3 services
+  const wnPhase3 = fs.readFileSync(path.join(repoRoot, "WindowsNotch/Services/NovaPhase3IntelligenceService.cs"), "utf8");
+  const wnScreen = fs.readFileSync(path.join(repoRoot, "WindowsNotch/Services/ScreenWatcherService.cs"), "utf8");
+  const wnProfile = fs.readFileSync(path.join(repoRoot, "WindowsNotch/Services/ProfileAndMemoryService.cs"), "utf8");
+  assert.ok(wnScreen.includes("enum PrivacyOperatingMode"));
+  assert.ok(wnScreen.includes("StoreScreenshotsPermanently => false"));
+  assert.ok(wnProfile.includes("enum StructuredMemoryCategory"));
+  assert.ok(wnProfile.includes("AddStructuredMemory"));
+  assert.ok(wnPhase3.includes("AskMultiProviderAsync"));
+  assert.ok(wnPhase3.includes("TestProviderConnectionAsync"));
+  assert.ok(wnPhase3.includes("ApproveActiveMessageDraft"));
+  assert.ok(wnPhase3.includes("EvaluateProactiveSuggestions"));
+  assert.ok(wnPhase3.includes("AddScheduledTask"));
+
+  // Verify WindowsNotchPro Phase 3 services
+  const proPhase3 = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/Services/NovaContextIntelligenceService.cs"), "utf8");
+  const proBrain = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/Services/AiBrainService.cs"), "utf8");
+  assert.ok(proPhase3.includes("enum PrivacyOperatingMode"));
+  assert.ok(proPhase3.includes("enum StructuredMemoryCategory"));
+  assert.ok(proPhase3.includes("AuthorizeWindowCapture"));
+  assert.ok(proPhase3.includes("ApproveMessageDraft"));
+  assert.ok(proPhase3.includes("CanEmitProactiveSuggestion"));
+  assert.ok(proBrain.includes("TestConnectionAsync"));
+  assert.ok(proBrain.includes("CallAnthropicAsync"));
+  assert.ok(proBrain.includes("CallOpenAiCompatibleAsync"));
+  assert.ok(proBrain.includes("FallbackAiProvider"));
+
+  // Verify server.ts Phase 3 routes & no browser API key input in NovaWorkspacePanel.tsx
+  const serverTs = fs.readFileSync(path.join(repoRoot, "server.ts"), "utf8");
+  assert.ok(serverTs.includes('app.get("/api/providers/status"'));
+  assert.ok(serverTs.includes('app.post("/api/providers/test"'));
+  assert.ok(serverTs.includes('app.post("/api/phase3/context-assist"'));
+  assert.ok(serverTs.includes('app.post("/api/phase3/document-analyze"'));
+  assert.ok(serverTs.includes('version: "4.1.0"'));
+
+  const workspaceTsx = fs.readFileSync(path.join(repoRoot, "src/components/NovaWorkspacePanel.tsx"), "utf8");
+  assert.equal(workspaceTsx.includes('type="password"'), false, "Web UI must never render API key password inputs");
+  assert.ok(workspaceTsx.includes("NovaWorkspacePanel"));
+});
+
+test("AI Provider Manager v4.1.0: Google Gemini first-class defaults, deprecated model filtering, error classification & secret redaction", () => {
+  // 1. Google Gemini is the first-class primary provider in registry
+  assert.equal(DEFAULT_AI_PROVIDERS[0].id, "gemini");
+  assert.equal(DEFAULT_AI_PROVIDERS[0].label, "Google Gemini");
+  assert.equal(DEFAULT_AI_PROVIDERS[0].defaultModel, "gemini-4-hydrogen");
+
+  // 2. Deprecated Gemini models are rejected, active defaults & discovered models preserved
+  assert.equal(isDeprecatedGeminiModel("gemini-1.5-flash"), true);
+  assert.equal(isDeprecatedGeminiModel("gemini-2.0-flash"), true);
+  assert.equal(isDeprecatedGeminiModel("gemini-pro"), true);
+  assert.equal(isDeprecatedGeminiModel("gemini-4-hydrogen"), false);
+  assert.equal(isDeprecatedGeminiModel("gemini-3.5-flash-lite"), false);
+
+  const filtered = filterActiveGeminiModels([
+    "gemini-1.5-flash",
+    "gemini-2.0-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+  ]);
+  assert.equal(filtered.includes("gemini-1.5-flash"), false);
+  assert.equal(filtered.includes("gemini-2.0-flash"), false);
+  assert.ok(filtered.includes("gemini-4-hydrogen"));
+  assert.ok(filtered.includes("gemini-3.5-flash-lite"));
+  assert.ok(filtered.includes("gemini-2.5-flash"));
+
+  // 3. MultiProviderManager preserves dynamic Gemini models & blocks deprecated Gemini selection
+  const mgr = new MultiProviderManager();
+  mgr.updateProviderStatuses([
+    {
+      id: "gemini",
+      configured: true,
+      status: "configured",
+      models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-2.5-flash"],
+      modelsSource: "live",
+    },
+  ]);
+  const gem = mgr.listProviders().find((p) => p.id === "gemini")!;
+  assert.equal(gem.modelsSource, "live");
+  assert.ok(gem.models.includes("gemini-2.5-flash"));
+  const normalizedDep = mgr.selectProvider("gemini", "gemini-1.5-flash");
+  assert.equal(normalizedDep.model, "gemini-4-hydrogen");
+  mgr.selectProvider("gemini", "gemini-3.5-flash-lite");
+  assert.equal(mgr.getActiveConfig().activeModel, "gemini-3.5-flash-lite");
+
+  // 4. Error classification covers invalid key, unavailable model, quota limit, network, missing key & redacts secrets
+  const invalidKey = classifyProviderErrorMessage("gemini", "HTTP 401 API_KEY_INVALID for AIzaSySecretKey1234567890abcdef");
+  assert.equal(invalidKey.code, "invalid_api_key");
+  assert.equal(invalidKey.message.includes("AIzaSySecretKey"), false);
+
+  const missingModel = classifyProviderErrorMessage("gemini", "404 NOT_FOUND: model gemini-1.5-flash is not found");
+  assert.equal(missingModel.code, "model_unavailable");
+
+  const quotaErr = classifyProviderErrorMessage("gemini", "429 RESOURCE_EXHAUSTED quota exceeded");
+  assert.equal(quotaErr.code, "quota_exceeded");
+
+  const netErr = classifyProviderErrorMessage("gemini", "fetch failed: ECONNREFUSED");
+  assert.equal(netErr.code, "network_error");
+});
+
+test("AI Provider Manager v4.1.0 cross-target parity: Server SDK, Web UI, WindowsNotch & WindowsNotchPro XAML/C# bindings", () => {
+  const repoRoot = process.cwd();
+
+  // 1. Server uses official @google/genai SDK, dynamic ai.models.list(), classified errors, and no deprecated temperature on Gemini 4
+  const serverTs = fs.readFileSync(path.join(repoRoot, "server.ts"), "utf8");
+  assert.ok(serverTs.includes('from "@google/genai"'));
+  assert.ok(serverTs.includes("ai.models.list("));
+  assert.ok(serverTs.includes('app.get("/api/providers/gemini/models"'));
+  assert.ok(serverTs.includes("classifyProviderError"));
+  assert.ok(serverTs.includes('"User-Agent": "aistudio-build"'));
+
+  // 2. Web UI exposes provider dropdown with Google Gemini, dynamic refresh, and Test Connection (no browser API key password input)
+  const workspaceTsx = fs.readFileSync(path.join(repoRoot, "src/components/NovaWorkspacePanel.tsx"), "utf8");
+  assert.ok(workspaceTsx.includes("Active AI Provider &amp; Model"));
+  assert.ok(workspaceTsx.includes("Refresh Gemini Models"));
+  assert.ok(workspaceTsx.includes("Test Connection"));
+  assert.equal(workspaceTsx.includes('type="password"'), false);
+
+  // 3. WindowsNotch native WPF AI Provider Manager & XAML SelectionChanged/Click handlers
+  const wnXaml = fs.readFileSync(path.join(repoRoot, "WindowsNotch/MainWindow.xaml"), "utf8");
+  const wnTabs = fs.readFileSync(path.join(repoRoot, "WindowsNotch/MainWindow.Tabs.cs"), "utf8");
+  const wnPhase3 = fs.readFileSync(path.join(repoRoot, "WindowsNotch/Services/NovaPhase3IntelligenceService.cs"), "utf8");
+  assert.ok(wnXaml.includes('x:Name="AiProviderCombo"'));
+  assert.ok(wnXaml.includes('Tag="Gemini"'));
+  assert.ok(wnXaml.includes('x:Name="AiModelCombo"'));
+  assert.ok(wnXaml.includes('Click="RefreshAiModels_Click"'));
+  assert.ok(wnXaml.includes('Click="TestAiConnection_Click"'));
+  assert.ok(wnTabs.includes("AiProviderCombo_SelectionChanged"));
+  assert.ok(wnTabs.includes("AiModelCombo_SelectionChanged"));
+  assert.ok(wnTabs.includes("RefreshAiModels_Click"));
+  assert.ok(wnTabs.includes("TestAiConnection_Click"));
+  assert.ok(wnTabs.includes("_phase3Service.AskMultiProviderAsync"));
+  assert.ok(wnPhase3.includes("ListGeminiModelsAsync"));
+  assert.ok(wnPhase3.includes("ClassifyProviderHttpError"));
+
+  // 4. WindowsNotchPro native WPF AI Provider Manager, DPAPI key storage, dynamic models & every XAML handler exists
+  const proXaml = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml"), "utf8");
+  const proCs = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml.cs"), "utf8");
+  const proBrain = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/Services/AiBrainService.cs"), "utf8");
+  const proSettings = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/Services/SettingsStore.cs"), "utf8");
+  assert.ok(proSettings.includes('AiProvider { get; set; } = "Gemini"'));
+  assert.ok(proBrain.includes("ListGeminiModelsAsync"));
+  assert.ok(proBrain.includes("ClassifyHttpError"));
+  assert.ok(proXaml.includes('x:Name="AiProviderPanel"'));
+  assert.ok(proXaml.includes('x:Name="ProAiProviderCombo"'));
+  assert.ok(proXaml.includes('x:Name="ProAiModelCombo"'));
+  assert.ok(proXaml.includes('Click="ProRefreshModels_Click"'));
+  assert.ok(proXaml.includes('Click="ProSaveKey_Click"'));
+  assert.ok(proXaml.includes('Click="ProTestConnection_Click"'));
+  assert.ok(proCs.includes("ExecuteAiToolAsync"));
+  assert.ok(proCs.includes("_aiBrain.AskAsync"));
+
+  // Verify every Click & SelectionChanged handler in WindowsNotchPro/MainWindow.xaml exists in MainWindow.xaml.cs
+  const handlerRegex = /\b(?:Click|SelectionChanged)="([A-Za-z0-9_]+)"/g;
+  for (const m of proXaml.matchAll(handlerRegex)) {
+    const handler = m[1];
+    assert.ok(
+      new RegExp(`\\bvoid\\s+${handler}\\s*\\(`).test(proCs),
+      `Missing C# handler '${handler}' in WindowsNotchPro/MainWindow.xaml.cs`
+    );
+  }
+  // Verify SelectionChanged handlers in WindowsNotch/MainWindow.xaml exist in MainWindow.Tabs.cs
+  for (const m of wnXaml.matchAll(/\bSelectionChanged="([A-Za-z0-9_]+)"/g)) {
+    const handler = m[1];
+    assert.ok(
+      new RegExp(`\\bvoid\\s+${handler}\\s*\\(`).test(wnTabs),
+      `Missing C# SelectionChanged handler '${handler}' in WindowsNotch/MainWindow.Tabs.cs`
+    );
+  }
+});
+
+// =============================================================================
+// NOVA-AI 4.1.0 — BUILT-IN INTELLIGENT UPDATE SYSTEM (ALL 16 SCENARIOS + PARITY)
+// =============================================================================
+
+const TEST_SHA256_WN = "a".repeat(64);
+const TEST_SHA256_PRO = "b".repeat(64);
+
+function makeValidReleaseManifest(
+  version = "4.2.0",
+  channel: "stable" | "prerelease" = "stable",
+  overrides?: Partial<ReleaseManifest>
+): ReleaseManifest {
+  const tag = `v${version}`;
+  return {
+    schemaVersion: 1,
+    repository: "fatim250/NOVA-AI",
+    tagName: tag,
+    version,
+    channel,
+    publishedAt: "2026-12-10T12:00:00Z",
+    releaseNotes: `NOVA-AI ${tag} release notes.\n- Improved autonomy\n<script>alert('xss')</script>`,
+    products: {
+      WindowsNotch: {
+        product: "WindowsNotch",
+        version,
+        channel,
+        architecture: "win-x64",
+        assetName: buildExpectedAssetName("WindowsNotch", version),
+        executableName: "WindowsNotch.exe",
+        downloadUrl: `https://github.com/fatim250/NOVA-AI/releases/download/${tag}/${buildExpectedAssetName("WindowsNotch", version)}`,
+        fileSize: 45_000_000,
+        sha256: TEST_SHA256_WN,
+        minSupportedVersion: "3.8.0",
+        authenticodeSigned: true,
+        updaterIncluded: true,
+      },
+      WindowsNotchPro: {
+        product: "WindowsNotchPro",
+        version,
+        channel,
+        architecture: "win-x64",
+        assetName: buildExpectedAssetName("WindowsNotchPro", version),
+        executableName: "NOVA.exe",
+        downloadUrl: `https://github.com/fatim250/NOVA-AI/releases/download/${tag}/${buildExpectedAssetName("WindowsNotchPro", version)}`,
+        fileSize: 38_000_000,
+        sha256: TEST_SHA256_PRO,
+        minSupportedVersion: "3.8.0",
+        authenticodeSigned: true,
+        updaterIncluded: true,
+      },
+    },
+    ...(overrides ?? {}),
+  };
+}
+
+function makeDefaultUpdateHooks(
+  manifest: ReleaseManifest | null,
+  overrides?: Partial<UpdateOrchestratorHooks>
+): UpdateOrchestratorHooks {
+  return {
+    fetchReleaseManifest: async () => ({
+      manifest,
+      cached: false,
+      rateLimitRemaining: 58,
+      rateLimitResetIso: "2026-12-10T13:00:00Z",
+    }),
+    getAvailableDiskBytes: async () => 5 * 1024 * 1024 * 1024, // 5 GB
+    downloadPackage: async (artifact, onProgress) => {
+      onProgress(Math.floor(artifact.fileSize / 2), artifact.fileSize);
+      onProgress(artifact.fileSize, artifact.fileSize);
+      return {
+        ok: true,
+        bytesDownloaded: artifact.fileSize,
+        actualSha256: artifact.sha256,
+        archiveEntries: [
+          `${artifact.assetName.replace(/\.zip$/i, "")}/${artifact.executableName}`,
+          `${artifact.assetName.replace(/\.zip$/i, "")}/NovaUpdater.exe`,
+          `${artifact.assetName.replace(/\.zip$/i, "")}/icon.ico`,
+        ],
+        stagedExecutableName: artifact.executableName,
+        signatureResult: "valid_trusted",
+      };
+    },
+    createBackupAndSwap: async () => ({
+      ok: true,
+      backupCreated: true,
+      gracefulShutdownCompleted: true,
+      startupVerified: true,
+      userDataPreserved: true,
+    }),
+    performRollback: async ({ restoreVersion }) => ({
+      ok: true,
+      restoredVersion: restoreVersion,
+      userDataPreserved: true,
+    }),
+    ...(overrides ?? {}),
+  };
+}
+
+test("Update System Security & SemVer Primitives: SemVer, HTTPS allowlist, Zip-Slip, SHA-256, Authenticode & disk space", () => {
+  // SemVer parsing & stable vs prerelease ordering
+  assert.ok(parseSemVer("v4.1.0"));
+  assert.equal(parseSemVer("not-a-version"), null);
+  assert.ok(compareSemVer("4.2.0", "4.1.0") > 0);
+  assert.ok(compareSemVer("4.2.0", "4.2.0-beta.1") > 0);
+  assert.ok(compareSemVer("4.2.0-beta.2", "4.2.0-beta.1") > 0);
+  assert.equal(compareSemVer("v4.1.0", "4.1.0"), 0);
+  assert.equal(isPrereleaseVersion("4.2.0-beta.1"), true);
+  assert.equal(isPrereleaseVersion("4.2.0"), false);
+
+  // Strict HTTPS GitHub allowlist
+  assert.equal(
+    isTrustedReleaseDownloadUrl("https://github.com/fatim250/NOVA-AI/releases/download/v4.2.0/NOVA-WindowsNotch-v4.2.0-win-x64.zip"),
+    true
+  );
+  assert.equal(
+    isTrustedReleaseDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset-2e65be/asset.zip"),
+    true
+  );
+  assert.equal(isTrustedReleaseDownloadUrl("http://github.com/fatim250/NOVA-AI/releases/download/v4.2.0/a.zip"), false);
+  assert.equal(isTrustedReleaseDownloadUrl("https://evil.example.com/NOVA-WindowsNotch-v4.2.0-win-x64.zip"), false);
+  assert.equal(isTrustedReleaseDownloadUrl("https://github.com/otheruser/NOVA-AI/releases/download/v4.2.0/a.zip"), false);
+  assert.equal(isTrustedReleaseDownloadUrl("file:///C:/Windows/System32/calc.exe"), false);
+
+  // Zip-Slip / path traversal protection
+  assert.equal(isSafeArchiveEntryPath("NOVA-WindowsNotch-v4.2.0-win-x64/WindowsNotch.exe"), true);
+  assert.equal(isSafeArchiveEntryPath("../../Windows/System32/evil.dll"), false);
+  assert.equal(isSafeArchiveEntryPath("/etc/passwd"), false);
+  assert.equal(isSafeArchiveEntryPath("C:\\Windows\\evil.exe"), false);
+  assert.equal(isSafeArchiveEntryPath("file.exe:stream"), false);
+
+  // Constant-time SHA-256 & release notes sanitization
+  assert.equal(verifySha256Match(TEST_SHA256_WN, TEST_SHA256_WN.toUpperCase()), true);
+  assert.equal(verifySha256Match(TEST_SHA256_WN, TEST_SHA256_PRO), false);
+  assert.equal(verifySha256Match("short", TEST_SHA256_WN), false);
+  assert.equal(sanitizeReleaseNotes("Hello <script>evil()</script> world").includes("<script>"), false);
+
+  // Authenticode trust policy (invalid signatures ALWAYS blocked)
+  assert.equal(evaluateAuthenticodeTrust("invalid_signature", false).allowed, false);
+  assert.equal(evaluateAuthenticodeTrust("invalid_signature", true).status, "InvalidSignature");
+  assert.equal(evaluateAuthenticodeTrust("unsigned", true).allowed, false);
+  assert.equal(evaluateAuthenticodeTrust("unsigned", true).status, "UnsignedBlocked");
+  assert.equal(evaluateAuthenticodeTrust("unsigned", false).allowed, true);
+  assert.equal(evaluateAuthenticodeTrust("unsigned", false).status, "UnsignedAllowedByPolicy");
+  assert.equal(evaluateAuthenticodeTrust("valid_trusted", true).status, "SignedTrusted");
+
+  // Disk space guard (3x package + 50 MB)
+  assert.equal(hasSufficientDiskSpace(500 * 1024 * 1024, 50 * 1024 * 1024), true);
+  assert.equal(hasSufficientDiskSpace(80 * 1024 * 1024, 50 * 1024 * 1024), false);
+});
+
+test("Update System Scenarios 1-8: UpToDate, UpdateAvailable, Invalid Metadata, Network Error, Truncated Download, Corrupted SHA-256, Invalid Signature & Low Disk Space", async () => {
+  // Scenario 1: No update available
+  const mSame = makeValidReleaseManifest("4.1.0", "stable");
+  const upToDateOrch = new NovaUpdateOrchestrator("WindowsNotch", "4.1.0", makeDefaultUpdateHooks(mSame));
+  const s1 = await upToDateOrch.checkForUpdates(true);
+  assert.equal(s1.state, "UpToDate");
+  assert.equal(s1.availableVersion, "4.1.0");
+
+  // Scenario 2: Update available (with sanitized release notes)
+  const mNew = makeValidReleaseManifest("4.2.0", "stable");
+  const availOrch = new NovaUpdateOrchestrator("WindowsNotch", "4.1.0", makeDefaultUpdateHooks(mNew));
+  const s2 = await availOrch.checkForUpdates(true);
+  assert.equal(s2.state, "UpdateAvailable");
+  assert.equal(s2.availableVersion, "4.2.0");
+  assert.equal(s2.releaseNotes.includes("<script>"), false);
+
+  // Scenario 3: Invalid release metadata (untrusted URL, wrong repo, minSupportedVersion)
+  const badUrlManifest = makeValidReleaseManifest("4.2.0", "stable");
+  badUrlManifest.products.WindowsNotch.downloadUrl = "https://attacker.example/evil.zip";
+  const s3a = await new NovaUpdateOrchestrator("WindowsNotch", "4.1.0", makeDefaultUpdateHooks(badUrlManifest)).checkForUpdates(true);
+  assert.equal(s3a.state, "Failed");
+  assert.ok(s3a.errorMessage?.includes("Blocked untrusted download URL"));
+
+  const badMinVer = makeValidReleaseManifest("4.2.0", "stable");
+  badMinVer.products.WindowsNotch.minSupportedVersion = "4.1.5";
+  const s3b = await new NovaUpdateOrchestrator("WindowsNotch", "4.1.0", makeDefaultUpdateHooks(badMinVer)).checkForUpdates(true);
+  assert.equal(s3b.state, "Failed");
+  assert.ok(s3b.errorMessage?.includes("minimum supported version"));
+
+  assert.equal(validateReleaseManifestForProduct({ schemaVersion: 99 }, "WindowsNotch", "4.1.0").valid, false);
+
+  // Scenario 4: Network unavailable
+  const netOrch = new NovaUpdateOrchestrator(
+    "WindowsNotch",
+    "4.1.0",
+    makeDefaultUpdateHooks(null, {
+      fetchReleaseManifest: async () => {
+        throw new Error("ENOTFOUND api.github.com");
+      },
+    })
+  );
+  const s4 = await netOrch.checkForUpdates(true);
+  assert.equal(s4.state, "Failed");
+  assert.ok(s4.errorMessage?.includes("ENOTFOUND"));
+
+  // Scenario 5: Interrupted / truncated download
+  const truncOrch = new NovaUpdateOrchestrator(
+    "WindowsNotch",
+    "4.1.0",
+    makeDefaultUpdateHooks(mNew, {
+      downloadPackage: async (artifact) => ({
+        ok: true,
+        bytesDownloaded: Math.floor(artifact.fileSize / 2),
+        actualSha256: artifact.sha256,
+        archiveEntries: ["WindowsNotch.exe"],
+        stagedExecutableName: "WindowsNotch.exe",
+        signatureResult: "valid_trusted",
+      }),
+    })
+  );
+  await truncOrch.checkForUpdates(true);
+  const s5 = await truncOrch.downloadAndVerify();
+  assert.equal(s5.state, "Failed");
+  assert.ok(s5.errorMessage?.includes("interrupted or incomplete"));
+
+  // Scenario 6: Corrupted package (SHA-256 mismatch)
+  const corruptOrch = new NovaUpdateOrchestrator(
+    "WindowsNotch",
+    "4.1.0",
+    makeDefaultUpdateHooks(mNew, {
+      downloadPackage: async (artifact) => ({
+        ok: true,
+        bytesDownloaded: artifact.fileSize,
+        actualSha256: "f".repeat(64),
+        archiveEntries: ["WindowsNotch.exe"],
+        stagedExecutableName: "WindowsNotch.exe",
+        signatureResult: "valid_trusted",
+      }),
+    })
+  );
+  await corruptOrch.checkForUpdates(true);
+  const s6 = await corruptOrch.downloadAndVerify();
+  assert.equal(s6.state, "Failed");
+  assert.equal(s6.sha256Verified, false);
+  assert.ok(s6.errorMessage?.includes("SHA-256 checksum mismatch"));
+
+  // Scenario 7: Invalid Authenticode signature (ALWAYS blocked even when requireAuthenticodeSignature=false)
+  const badSigOrch = new NovaUpdateOrchestrator(
+    "WindowsNotch",
+    "4.1.0",
+    makeDefaultUpdateHooks(mNew, {
+      downloadPackage: async (artifact) => ({
+        ok: true,
+        bytesDownloaded: artifact.fileSize,
+        actualSha256: artifact.sha256,
+        archiveEntries: ["WindowsNotch.exe"],
+        stagedExecutableName: "WindowsNotch.exe",
+        signatureResult: "invalid_signature",
+      }),
+    }),
+    { requireAuthenticodeSignature: false }
+  );
+  await badSigOrch.checkForUpdates(true);
+  const s7 = await badSigOrch.downloadAndVerify();
+  assert.equal(s7.state, "Failed");
+  assert.equal(s7.authenticodeStatus, "InvalidSignature");
+
+  // Scenario 8: Insufficient disk space
+  const lowDiskOrch = new NovaUpdateOrchestrator(
+    "WindowsNotch",
+    "4.1.0",
+    makeDefaultUpdateHooks(mNew, {
+      getAvailableDiskBytes: async () => 20 * 1024 * 1024, // 20 MB
+    })
+  );
+  await lowDiskOrch.checkForUpdates(true);
+  const s8 = await lowDiskOrch.downloadAndVerify();
+  assert.equal(s8.state, "Failed");
+  assert.ok(s8.errorMessage?.includes("Insufficient disk space"));
+});
+
+test("Update System Scenarios 9-16: Running App, Full Install, Rollback, User Data Preservation, Product Isolation, Channels & Cache", async () => {
+  const mNew = makeValidReleaseManifest("4.2.0", "stable");
+
+  // Scenario 9 & 10 & 13: App running during install + explicit user confirmation + full lifecycle + user data preserved
+  let receivedRunningFlag = false;
+  let preservedOnSuccess = false;
+  const okOrch = new NovaUpdateOrchestrator(
+    "WindowsNotch",
+    "4.1.0",
+    makeDefaultUpdateHooks(mNew, {
+      createBackupAndSwap: async (input) => {
+        receivedRunningFlag = input.isAppRunning;
+        preservedOnSuccess = true;
+        return {
+          ok: true,
+          backupCreated: true,
+          gracefulShutdownCompleted: input.isAppRunning,
+          startupVerified: true,
+          userDataPreserved: true,
+        };
+      },
+    }),
+    { askBeforeInstall: true }
+  );
+  okOrch.setAppRunning(true);
+  assert.equal((await okOrch.checkForUpdates(true)).state, "UpdateAvailable");
+  const staged = await okOrch.downloadAndVerify();
+  assert.equal(staged.state, "AwaitingInstallation");
+  assert.equal(staged.sha256Verified, true);
+  assert.equal(staged.verificationProgress, 100);
+
+  // Without user confirmation, installation MUST stay in AwaitingInstallation
+  const unconfirmed = await okOrch.installStagedUpdate(false);
+  assert.equal(unconfirmed.state, "AwaitingInstallation");
+  assert.equal(receivedRunningFlag, false);
+
+  // With explicit user confirmation, completes cleanly and preserves user data
+  const completed = await okOrch.installStagedUpdate(true);
+  assert.equal(receivedRunningFlag, true);
+  assert.equal(preservedOnSuccess, true);
+  assert.equal(completed.state, "Completed");
+  assert.equal(completed.installedVersion, "4.2.0");
+  assert.equal(completed.installProgress, 100);
+
+  // Scenarios 11, 12, 13: Failed update triggers RollingBack -> restores previous version -> preserves user data
+  let rollbackCalled = false;
+  let rollbackUserDataPreserved = false;
+  const failInstallOrch = new NovaUpdateOrchestrator(
+    "WindowsNotchPro",
+    "4.1.0",
+    makeDefaultUpdateHooks(mNew, {
+      createBackupAndSwap: async () => ({
+        ok: false,
+        backupCreated: true,
+        gracefulShutdownCompleted: true,
+        startupVerified: false,
+        userDataPreserved: true,
+        error: "New binary exited with code -1 during startup verification",
+      }),
+      performRollback: async ({ restoreVersion }) => {
+        rollbackCalled = true;
+        rollbackUserDataPreserved = true;
+        return { ok: true, restoredVersion: restoreVersion, userDataPreserved: true };
+      },
+    })
+  );
+  await failInstallOrch.checkForUpdates(true);
+  await failInstallOrch.downloadAndVerify();
+  const rolledBack = await failInstallOrch.installStagedUpdate(true);
+  assert.equal(rollbackCalled, true);
+  assert.equal(rollbackUserDataPreserved, true);
+  assert.equal(rolledBack.state, "Failed");
+  assert.equal(rolledBack.installedVersion, "4.1.0");
+  assert.ok(rolledBack.rollbackReason?.includes("startup verification"));
+  assert.ok(rolledBack.errorMessage?.includes("Rolled back safely to v4.1.0"));
+
+  // Scenario 14: Both application identities strictly isolated (WindowsNotch vs WindowsNotchPro) + Zip-Slip blocked
+  const crossInstallManifest = makeValidReleaseManifest("4.2.0", "stable");
+  crossInstallManifest.products.WindowsNotch.executableName = "NOVA.exe";
+  assert.equal(
+    validateReleaseManifestForProduct(crossInstallManifest, "WindowsNotch", "4.1.0").valid,
+    false,
+    "WindowsNotch must reject NOVA.exe executable"
+  );
+  const crossAssetManifest = makeValidReleaseManifest("4.2.0", "stable");
+  crossAssetManifest.products.WindowsNotch.assetName = "NOVA-WindowsNotchPro-v4.2.0-win-x64.zip";
+  assert.equal(
+    validateReleaseManifestForProduct(crossAssetManifest, "WindowsNotch", "4.1.0").valid,
+    false,
+    "WindowsNotch must reject WindowsNotchPro asset name"
+  );
+
+  // Staged package mismatch & Zip-Slip blocked during downloadAndVerify
+  const zipSlipOrch = new NovaUpdateOrchestrator(
+    "WindowsNotchPro",
+    "4.1.0",
+    makeDefaultUpdateHooks(mNew, {
+      downloadPackage: async (artifact) => ({
+        ok: true,
+        bytesDownloaded: artifact.fileSize,
+        actualSha256: artifact.sha256,
+        archiveEntries: ["../evil.dll", "NOVA.exe"],
+        stagedExecutableName: "NOVA.exe",
+        signatureResult: "valid_trusted",
+      }),
+    })
+  );
+  await zipSlipOrch.checkForUpdates(true);
+  const zipSlipRes = await zipSlipOrch.downloadAndVerify();
+  assert.equal(zipSlipRes.state, "Failed");
+  assert.ok(zipSlipRes.errorMessage?.includes("path traversal"));
+
+  // Verify WindowsNotchPro installs cleanly independently
+  const proOrch = new NovaUpdateOrchestrator("WindowsNotchPro", "4.1.0", makeDefaultUpdateHooks(mNew));
+  assert.equal((await proOrch.checkForUpdates(true)).artifact?.executableName, "NOVA.exe");
+  assert.equal((await proOrch.downloadAndVerify()).state, "AwaitingInstallation");
+  assert.equal((await proOrch.installStagedUpdate(true)).state, "Completed");
+
+  // Scenario 15: Stable channel ignores prereleases; prerelease channel accepts them
+  const mBeta = makeValidReleaseManifest("4.2.0-beta.1", "prerelease");
+  const stableChannelOrch = new NovaUpdateOrchestrator("WindowsNotch", "4.1.0", makeDefaultUpdateHooks(mBeta), {
+    channel: "stable",
+  });
+  assert.equal((await stableChannelOrch.checkForUpdates(true)).state, "UpToDate");
+
+  const betaChannelOrch = new NovaUpdateOrchestrator("WindowsNotch", "4.1.0", makeDefaultUpdateHooks(mBeta), {
+    channel: "prerelease",
+  });
+  const betaSnap = await betaChannelOrch.checkForUpdates(true);
+  assert.equal(betaSnap.state, "UpdateAvailable");
+  assert.equal(betaSnap.availableVersion, "4.2.0-beta.1");
+  assert.equal(betaSnap.availableChannel, "prerelease");
+
+  // Scenario 16: Repeated update checks use 5-minute TTL cache until forced or expired
+  let fetchCount = 0;
+  const cachedOrch = new NovaUpdateOrchestrator(
+    "WindowsNotch",
+    "4.1.0",
+    makeDefaultUpdateHooks(mNew, {
+      fetchReleaseManifest: async () => {
+        fetchCount += 1;
+        return { manifest: mNew, cached: false, rateLimitRemaining: 55, rateLimitResetIso: null };
+      },
+    }),
+    {},
+    5 * 60_000
+  );
+  const t0 = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const c1 = await cachedOrch.checkForUpdates(false, t0);
+  assert.equal(fetchCount, 1);
+  assert.equal(c1.cachedResult, false);
+
+  const c2 = await cachedOrch.checkForUpdates(false, t0 + 60_000);
+  assert.equal(fetchCount, 1, "Second check within 5 minutes must hit cache");
+  assert.equal(c2.cachedResult, true);
+
+  const c3 = await cachedOrch.checkForUpdates(true, t0 + 61_000);
+  assert.equal(fetchCount, 2, "Forced check must bypass cache");
+  assert.equal(c3.cachedResult, false);
+});
+
+test("Built-In Update System cross-target parity: NovaUpdater, WindowsNotch, WindowsNotchPro, Server API, Web Simulator & GitHub Actions", () => {
+  const repoRoot = process.cwd();
+
+  // 1. Standalone NovaUpdater bootstrapper (zero-NuGet, asInvoker, backup/swap/verify/rollback)
+  const updaterCsproj = fs.readFileSync(path.join(repoRoot, "NovaUpdater/NovaUpdater.csproj"), "utf8");
+  const updaterManifest = fs.readFileSync(path.join(repoRoot, "NovaUpdater/app.manifest"), "utf8");
+  const updaterCs = fs.readFileSync(path.join(repoRoot, "NovaUpdater/Program.cs"), "utf8");
+  assert.equal(updaterCsproj.includes("<PackageReference"), false, "NovaUpdater.csproj must stay zero-NuGet");
+  assert.ok(updaterCsproj.includes("<AssemblyName>NovaUpdater</AssemblyName>"));
+  assert.ok(updaterManifest.includes('level="asInvoker"'));
+  assert.ok(updaterCs.includes("--plan"));
+  assert.ok(updaterCs.includes("--post-update-verify"));
+  assert.ok(updaterCs.includes("--post-update-rollback"));
+  assert.ok(updaterCs.includes("RestoreBackup"));
+  assert.ok(updaterCs.includes("CopyDirectoryConfined"));
+  assert.ok(updaterCs.includes("FixedTimeHexEquals"));
+
+  // 2. Both native WPF apps have isolated NovaUpdateService with WinVerifyTrust, IncrementalHash, Zip-Slip & NovaUpdater launch
+  for (const [dir, expectedProduct, expectedExe, forbiddenExe] of [
+    ["WindowsNotch", "WindowsNotch", "WindowsNotch.exe", "NOVA.exe"],
+    ["WindowsNotchPro", "WindowsNotchPro", "NOVA.exe", "WindowsNotch.exe"],
+  ] as [string, NovaProductId, string, string][]) {
+    const svc = fs.readFileSync(path.join(repoRoot, dir, "Services/NovaUpdateService.cs"), "utf8");
+    assert.ok(svc.includes(`ProductId = "${expectedProduct}"`), `${dir} must lock ProductId to ${expectedProduct}`);
+    assert.ok(svc.includes(`ExpectedExecutableName = "${expectedExe}"`), `${dir} must lock ExpectedExecutableName to ${expectedExe}`);
+    assert.ok(svc.includes(forbiddenExe), `${dir} must explicitly reject ${forbiddenExe}`);
+    assert.ok(svc.includes("WinVerifyTrust"), `${dir} must verify Authenticode via WinVerifyTrust`);
+    assert.ok(svc.includes("IncrementalHash"), `${dir} must stream SHA-256 verification`);
+    assert.ok(svc.includes("ExtractZipSafely"), `${dir} must guard against Zip-Slip`);
+    assert.ok(svc.includes("IsTrustedReleaseUrl"), `${dir} must enforce HTTPS GitHub URL allowlist`);
+    assert.ok(svc.includes("ConfirmStartupVerificationIfPending"), `${dir} must support post-update startup verification`);
+    assert.ok(svc.includes("NovaUpdater.exe"), `${dir} must launch temp-copied NovaUpdater.exe`);
+  }
+
+  // 3. WindowsNotch & WindowsNotchPro Update Center XAML panels + handlers
+  const wnXaml = fs.readFileSync(path.join(repoRoot, "WindowsNotch/MainWindow.xaml"), "utf8");
+  const wnTabs = fs.readFileSync(path.join(repoRoot, "WindowsNotch/MainWindow.Tabs.cs"), "utf8");
+  assert.ok(wnXaml.includes('x:Name="UpdateCenterPanel"'));
+  assert.ok(wnXaml.includes('Click="UpdateCheckNow_Click"'));
+  assert.ok(wnXaml.includes('Click="UpdateDownload_Click"'));
+  assert.ok(wnXaml.includes('Click="UpdateInstallRestart_Click"'));
+  assert.ok(wnTabs.includes("RenderUpdateCenterUi"));
+
+  const proXaml = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml"), "utf8");
+  const proCs = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml.cs"), "utf8");
+  assert.ok(proXaml.includes('x:Name="ProUpdateCenterPanel"'));
+  assert.ok(proXaml.includes('Click="ProUpdateCheck_Click"'));
+  assert.ok(proXaml.includes('Click="ProUpdateDownload_Click"'));
+  assert.ok(proXaml.includes('Click="ProUpdateInstall_Click"'));
+  assert.ok(proCs.includes("RenderProUpdateCenterUi"));
+
+  // 4. Server API, Web Simulator, CI Pipeline & Release Guide
+  const serverTs = fs.readFileSync(path.join(repoRoot, "server.ts"), "utf8");
+  assert.ok(serverTs.includes('app.get("/api/updates/check"'));
+  assert.ok(serverTs.includes("GITHUB_LATEST_RELEASE_URL"));
+  assert.ok(serverTs.includes("release-manifest.json"));
+
+  const workspaceTsx = fs.readFileSync(path.join(repoRoot, "src/components/NovaWorkspacePanel.tsx"), "utf8");
+  assert.ok(workspaceTsx.includes("NOVA Update Center"));
+  assert.ok(workspaceTsx.includes("/api/updates/check"));
+
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
+  assert.ok(workflow.includes("dotnet publish NovaUpdater\\NovaUpdater.csproj"));
+  assert.ok(workflow.includes("NOVA-WindowsNotch-v"));
+  assert.ok(workflow.includes("NOVA-WindowsNotchPro-v"));
+  assert.ok(workflow.includes("release-manifest.json"));
+  assert.ok(workflow.includes("NovaUpdater.exe"));
+  assert.ok(workflow.includes("SIGNING_CERT_BASE64"));
+
+  assert.equal(fs.existsSync(path.join(repoRoot, "UPDATES_AND_RELEASE_GUIDE.md")), true);
+});
+
+
+
