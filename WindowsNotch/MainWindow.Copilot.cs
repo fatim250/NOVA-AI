@@ -606,4 +606,300 @@ public partial class MainWindow
         RefreshQuickUndoUi();
         ShowSpeechBubble(msg, ok ? JangoMood.Happy : JangoMood.Neutral, speak: false);
     }
+
+    // ========================================================================
+    // 5. PHASE 2 NOVA TASK CENTER — ACTIVE TASK, PLAN, APPROVAL & HISTORY
+    // ========================================================================
+    private string? _activeApprovalPayloadHash;
+    private bool _showingAutonomyHistory;
+
+    private async Task RunAutonomousWorkflowAsync(string goal)
+    {
+        if (_autonomyEngine is null) return;
+        Dispatcher.Invoke(() =>
+        {
+            _showingAutonomyHistory = false;
+            WritingFixCardBorder.Visibility = Visibility.Collapsed;
+            ChatCopilotCardBorder.Visibility = Visibility.Collapsed;
+            AutonomyTaskCardBorder.Visibility = Visibility.Visible;
+            SyncWindowBounds();
+        });
+
+        var result = await _autonomyEngine.RunWorkflowAsync(goal, _settingsStore.Current.DefaultChromeProfile);
+        Dispatcher.Invoke(() =>
+        {
+            RenderAutonomyTaskCard(result);
+            if (!string.IsNullOrWhiteSpace(result.FinalReport))
+            {
+                var mood = result.Status == AutonomyTaskStatus.Completed
+                    ? JangoMood.Happy
+                    : result.Status == AutonomyTaskStatus.Failed
+                        ? JangoMood.Sad
+                        : JangoMood.Neutral;
+                ShowSpeechBubble(result.FinalReport, mood, speak: false);
+            }
+        });
+    }
+
+    private void RenderAutonomyTaskCard(AutonomyTaskRecord task)
+    {
+        if (AutonomyTaskCardBorder is null) return;
+
+        AutonomyTaskCardBorder.Visibility = Visibility.Visible;
+        AutonomyGoalText.Text = task.Goal;
+
+        int completedCount = task.Steps.Count(s => s.State == AutonomyStepState.Completed);
+        double pct = task.Steps.Count == 0 ? (task.Status == AutonomyTaskStatus.Completed ? 100 : 0) : (completedCount * 100.0 / task.Steps.Count);
+        AutonomyProgressBar.Value = Math.Clamp(pct, 0, 100);
+
+        var elapsed = (task.CompletedAtUtc ?? DateTimeOffset.UtcNow) - task.StartedAtUtc;
+        AutonomyMetaText.Text = $"{task.TaskId} · rev {task.PlanRevision} · {completedCount}/{task.Steps.Count} verified · {Math.Max(0, (int)elapsed.TotalSeconds)}s";
+        AutonomyStatusText.Text = NovaPermissionPolicy.FormatStatusBadge(task.Status);
+
+        AutonomyStepsPanel.Visibility = _showingAutonomyHistory ? Visibility.Collapsed : Visibility.Visible;
+        AutonomyHistoryPanel.Visibility = _showingAutonomyHistory ? Visibility.Visible : Visibility.Collapsed;
+        AutonomyHistoryToggleBtn.Content = _showingAutonomyHistory ? "Plan" : $"History ({_autonomyEngine?.History.Count ?? 0})";
+
+        if (_showingAutonomyHistory)
+        {
+            RenderAutonomyHistoryPanel();
+        }
+        else
+        {
+            AutonomyStepsPanel.Children.Clear();
+            foreach (var step in task.Steps)
+            {
+                var icon = step.State switch
+                {
+                    AutonomyStepState.Completed => "✓",
+                    AutonomyStepState.Running => "▶",
+                    AutonomyStepState.Verifying => "◎",
+                    AutonomyStepState.Recovering => "↻",
+                    AutonomyStepState.AwaitingApproval => "!",
+                    AutonomyStepState.Failed => "✕",
+                    AutonomyStepState.Cancelled => "–",
+                    AutonomyStepState.Skipped => "↷",
+                    _ => "○",
+                };
+
+                var row = new Border
+                {
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(18, 255, 255, 255)),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(9, 5, 9, 5),
+                    Margin = new Thickness(0, 0, 0, 4),
+                };
+
+                var verifyTag = step.VerificationStatus.HasValue ? $" · {step.VerificationStatus.Value}" : string.Empty;
+                var recoveryTag = step.RecoveryAttempts.Count > 0 ? $" · {step.RecoveryAttempts.Count} recovery" : string.Empty;
+                var depsTag = step.Dependencies.Count > 0 ? $" · deps:{string.Join(",", step.Dependencies)}" : string.Empty;
+
+                var detail = !string.IsNullOrWhiteSpace(step.ErrorMessage)
+                    ? step.ErrorMessage
+                    : !string.IsNullOrWhiteSpace(step.ResultOutput)
+                        ? $"{step.ResultOutput}{(string.IsNullOrWhiteSpace(step.VerificationNote) ? "" : $" ({step.VerificationNote})")}"
+                        : step.PreviewSummary;
+
+                var stack = new StackPanel();
+                stack.Children.Add(new TextBlock
+                {
+                    Text = $"{icon}  {step.Index}. {step.Title}  [L{(int)step.Permission}{verifyTag}{recoveryTag}]",
+                    Foreground = (System.Windows.Media.Brush)Application.Current.Resources["PrimaryInkBrush"],
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+                if (!string.IsNullOrWhiteSpace(detail))
+                {
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = detail + depsTag,
+                        Foreground = (System.Windows.Media.Brush)Application.Current.Resources["MutedInkBrush"],
+                        FontSize = 9.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(16, 1, 0, 0),
+                    });
+                }
+
+                row.Child = stack;
+                AutonomyStepsPanel.Children.Add(row);
+            }
+        }
+
+        if (task.PendingApproval is not null && task.Status == AutonomyTaskStatus.AwaitingApproval)
+        {
+            _activeApprovalPayloadHash = task.PendingApproval.PayloadHash;
+            var argsText = task.PendingApproval.Args.Count == 0
+                ? "none"
+                : string.Join(", ", task.PendingApproval.Args.Select(kv => $"{kv.Key}={kv.Value}"));
+            var remainingSec = Math.Max(0, (int)(task.PendingApproval.ExpiresAtUtc - DateTimeOffset.UtcNow).TotalSeconds);
+            AutonomyApprovalHeaderText.Text = $"Approval required (Level 3 · expires in {remainingSec}s)";
+            AutonomyApprovalPreviewText.Text = task.PendingApproval.PreviewSummary;
+            AutonomyApprovalDetailsText.Text = $"Tool: {task.PendingApproval.ToolName} · Target: {task.PendingApproval.Target} · Args: {argsText}";
+            AutonomyApprovalBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _activeApprovalPayloadHash = null;
+            AutonomyApprovalBar.Visibility = Visibility.Collapsed;
+        }
+
+        bool isTerminal = NovaPermissionPolicy.IsTerminalStatus(task.Status);
+        AutonomyResumeBtn.Visibility = isTerminal && task.Resumable ? Visibility.Visible : Visibility.Collapsed;
+        AutonomyCancelBtn.Content = isTerminal ? "Dismiss" : "Cancel";
+        AutonomyReportText.Text = task.FinalReport;
+        SyncWindowBounds();
+    }
+
+    private void RenderAutonomyHistoryPanel()
+    {
+        AutonomyHistoryPanel.Children.Clear();
+        var items = _autonomyEngine?.History.Take(6).ToList() ?? new List<AutonomyTaskRecord>();
+        if (items.Count == 0)
+        {
+            AutonomyHistoryPanel.Children.Add(new TextBlock
+            {
+                Text = "No recorded autonomous tasks yet.",
+                Foreground = (System.Windows.Media.Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 10.5,
+                Margin = new Thickness(4, 4, 4, 4),
+            });
+            return;
+        }
+
+        foreach (var rec in items)
+        {
+            var card = new Border
+            {
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(18, 255, 255, 255)),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 6, 9, 6),
+                Margin = new Thickness(0, 0, 0, 4),
+            };
+            var dock = new DockPanel();
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(actions, Dock.Right);
+
+            if (rec.Resumable && NovaPermissionPolicy.IsTerminalStatus(rec.Status))
+            {
+                var resumeBtn = new Button
+                {
+                    Content = "Resume",
+                    Style = (Style)Application.Current.Resources["GlassButtonStyle"],
+                    Padding = new Thickness(7, 2, 7, 2),
+                    FontSize = 9.5,
+                    Margin = new Thickness(0, 0, 4, 0),
+                };
+                var capturedId = rec.TaskId;
+                resumeBtn.Click += async (_, args) =>
+                {
+                    args.Handled = true;
+                    _showingAutonomyHistory = false;
+                    if (_autonomyEngine is not null)
+                    {
+                        var resumed = await _autonomyEngine.ResumeTaskAsync(capturedId);
+                        Dispatcher.Invoke(() => RenderAutonomyTaskCard(resumed));
+                    }
+                };
+                actions.Children.Add(resumeBtn);
+            }
+
+            if (NovaPermissionPolicy.IsTerminalStatus(rec.Status))
+            {
+                var discardBtn = new Button
+                {
+                    Content = "Discard",
+                    Style = (Style)Application.Current.Resources["GlassButtonStyle"],
+                    Padding = new Thickness(7, 2, 7, 2),
+                    FontSize = 9.5,
+                };
+                var capturedId = rec.TaskId;
+                discardBtn.Click += (_, args) =>
+                {
+                    args.Handled = true;
+                    _autonomyEngine?.DiscardTask(capturedId);
+                    RenderAutonomyHistoryPanel();
+                    SyncWindowBounds();
+                };
+                actions.Children.Add(discardBtn);
+            }
+
+            dock.Children.Add(actions);
+
+            var info = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
+            int verifiedCount = rec.Steps.Count(s => s.VerificationStatus == AutonomyVerificationStatus.Verified);
+            info.Children.Add(new TextBlock
+            {
+                Text = $"{rec.Goal} · {NovaPermissionPolicy.FormatStatusBadge(rec.Status)}",
+                Foreground = (System.Windows.Media.Brush)Application.Current.Resources["PrimaryInkBrush"],
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            info.Children.Add(new TextBlock
+            {
+                Text = $"{rec.StartedAtUtc.ToLocalTime():HH:mm} · {verifiedCount}/{rec.Steps.Count} verified · {rec.FinalReport}",
+                Foreground = (System.Windows.Media.Brush)Application.Current.Resources["MutedInkBrush"],
+                FontSize = 9.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            dock.Children.Add(info);
+            card.Child = dock;
+            AutonomyHistoryPanel.Children.Add(card);
+        }
+    }
+
+    private void AutonomyHistoryToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _showingAutonomyHistory = !_showingAutonomyHistory;
+        var current = _autonomyEngine?.CurrentTask ?? _autonomyEngine?.History.FirstOrDefault();
+        if (current is not null)
+        {
+            RenderAutonomyTaskCard(current);
+        }
+        else
+        {
+            AutonomyStepsPanel.Visibility = Visibility.Collapsed;
+            AutonomyHistoryPanel.Visibility = Visibility.Visible;
+            RenderAutonomyHistoryPanel();
+            SyncWindowBounds();
+        }
+    }
+
+    private async void AutonomyResume_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var current = _autonomyEngine?.CurrentTask;
+        if (_autonomyEngine is null || current is null) return;
+        _showingAutonomyHistory = false;
+        var resumed = await _autonomyEngine.ResumeTaskAsync(current.TaskId);
+        Dispatcher.Invoke(() => RenderAutonomyTaskCard(resumed));
+    }
+
+    private void AutonomyApprove_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _autonomyEngine?.RespondToPendingApproval(approve: true, expectedPayloadHash: _activeApprovalPayloadHash);
+    }
+
+    private void AutonomyDecline_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _autonomyEngine?.RespondToPendingApproval(approve: false, expectedPayloadHash: _activeApprovalPayloadHash);
+    }
+
+    private void AutonomyCancel_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var current = _autonomyEngine?.CurrentTask;
+        bool isTerminal = current is null || NovaPermissionPolicy.IsTerminalStatus(current.Status);
+        if (isTerminal)
+        {
+            AutonomyTaskCardBorder.Visibility = Visibility.Collapsed;
+            SyncWindowBounds();
+            return;
+        }
+        _autonomyEngine?.CancelActiveTask();
+    }
 }

@@ -56,7 +56,7 @@ public sealed class AuditAndUndoService
         var rec = new AuditRecord
         {
             Category = string.IsNullOrWhiteSpace(category) ? "app_action" : category.Trim(),
-            Summary = (summary ?? string.Empty).Trim(),
+            Summary = NovaAuditRedactor.Redact((summary ?? string.Empty).Trim()),
             Undoable = undoable && !string.IsNullOrEmpty(undoKind),
             UndoKind = undoKind,
             PreviousValue = previousValue,

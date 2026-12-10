@@ -59,6 +59,7 @@ public partial class MainWindow : Window
     private AuditAndUndoService _auditService = null!;
     private ContactsAndMessagingService _contactsService = null!;
     private ProfileAndMemoryService _profileMemoryService = null!;
+    private NovaAutonomyEngine _autonomyEngine = null!;
     private DateTimeOffset _lastProactiveCheckUtc = DateTimeOffset.UtcNow.AddMinutes(-20);
 
     private readonly DispatcherTimer _systemTick = new();
@@ -139,6 +140,29 @@ public partial class MainWindow : Window
         _auditService = new AuditAndUndoService(_settingsStore.DataDirectory);
         _contactsService = new ContactsAndMessagingService(_settingsStore.DataDirectory);
         _profileMemoryService = new ProfileAndMemoryService(_settingsStore.DataDirectory);
+        _autonomyEngine = new NovaAutonomyEngine(
+            _appManager,
+            _auditService,
+            _batteryService,
+            startFocusOrTodoCallback: (label, minutes) =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    var due = DateTimeOffset.Now.AddMinutes(minutes);
+                    _settingsStore.Todos.Insert(0, new TodoItemRecord
+                    {
+                        Title = label,
+                        DueAt = due,
+                        DueLabel = $"In {minutes} min",
+                        Reminded = false,
+                    });
+                    _settingsStore.SaveTodos();
+                    RenderTodoList();
+                });
+                return System.Threading.Tasks.Task.FromResult(true);
+            },
+            dataDirectory: _settingsStore.DataDirectory);
+        _autonomyEngine.TaskUpdated += task => Dispatcher.BeginInvoke(() => RenderAutonomyTaskCard(task));
 
         ApplyCurrentSurfaceTint();
         SyncWindowBounds();
@@ -405,6 +429,11 @@ public partial class MainWindow : Window
         {
             baseH += 310;
             baseW = Math.Max(baseW, 490);
+        }
+        if (AutonomyTaskCardBorder.Visibility == Visibility.Visible)
+        {
+            baseH += AutonomyApprovalBar.Visibility == Visibility.Visible ? 380 : 300;
+            baseW = Math.Max(baseW, 496);
         }
 
         Width = baseW;
@@ -1335,6 +1364,7 @@ public partial class MainWindow : Window
             try { _companionWindow.Close(); } catch { }
             _companionWindow = null;
         }
+        _autonomyEngine?.CancelActiveTask();
         _gestureService.Dispose();
         _clapService.Dispose();
         _voiceService.Dispose();

@@ -93,6 +93,90 @@
                         </Grid>
                     </Border>
 
+                    <!-- PHASE 2: NOVA TASK CENTER BANNER (PROGRESS, APPROVAL, RESUME & HISTORY) -->
+                    <Border x:Name="AutonomyTaskBanner"
+                            DockPanel.Dock="Top"
+                            Visibility="Collapsed"
+                            Margin="10,4,10,2"
+                            Padding="10,7"
+                            CornerRadius="12"
+                            Background="#DD141821"
+                            BorderBrush="#33FFFFFF"
+                            BorderThickness="1">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock x:Name="AutonomyStatusText"
+                                               Text="Autonomy · Planning"
+                                               Foreground="#F8FAFC"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="AutonomyStepSummaryText"
+                                               Text=""
+                                               Foreground="#CBD5E1"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                                               FontSize="10.5"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="AutonomyApproveBtn"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Approve"
+                                            Padding="8,3"
+                                            FontSize="10"
+                                            Margin="0,0,4,0"
+                                            Click="AutonomyApprove_Click" />
+                                    <Button x:Name="AutonomyDeclineBtn"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Decline"
+                                            Padding="8,3"
+                                            FontSize="10"
+                                            Margin="0,0,4,0"
+                                            Click="AutonomyDecline_Click" />
+                                    <Button x:Name="AutonomyResumeBtn"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Resume"
+                                            Padding="8,3"
+                                            FontSize="10"
+                                            Margin="0,0,4,0"
+                                            Click="AutonomyResume_Click" />
+                                    <Button x:Name="AutonomyHistoryBtn"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="History"
+                                            Padding="8,3"
+                                            FontSize="10"
+                                            Margin="0,0,4,0"
+                                            Click="AutonomyHistoryToggle_Click" />
+                                    <Button x:Name="AutonomyCancelBtn"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Cancel"
+                                            Padding="8,3"
+                                            FontSize="10"
+                                            Click="AutonomyCancel_Click" />
+                                </StackPanel>
+                            </Grid>
+                            <ProgressBar x:Name="AutonomyProgressBar"
+                                         Height="3"
+                                         Minimum="0"
+                                         Maximum="100"
+                                         Value="0"
+                                         Margin="0,6,0,0"
+                                         Foreground="#60A5FA"
+                                         Background="#22FFFFFF"
+                                         BorderThickness="0" />
+                            <StackPanel x:Name="AutonomyHistoryListPanel" Visibility="Collapsed" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </Border>
+
                     <Grid>
                         <!-- 1. COLLAPSED IDLE PILL (248x48) -->
                         <Grid x:Name="CollapsedPillView"

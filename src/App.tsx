@@ -20,6 +20,14 @@ import { DropletNotifications } from "./components/DropletNotifications";
 import { HealthyBreakOverlay } from "./components/HealthyBreakOverlay";
 import { PrivacyStandbyOverlay } from "./components/PrivacyStandbyOverlay";
 import { NativeArchitectureDrawer } from "./components/NativeArchitectureDrawer";
+import { AutonomyTaskCard } from "./components/AutonomyTaskCard";
+import {
+  canPlanAutonomousWorkflow,
+  isTerminalTaskStatus,
+  LocalStorageTaskStore,
+  NovaAutonomyEngine,
+  type AutonomyTaskRecord,
+} from "./utils/novaAutonomyEngine";
 import { LiveVoiceSession, mergeTranscriptSegment } from "./utils/liveVoiceClient";
 import { LocalMicrophoneClapMonitor } from "./utils/clapDetector";
 import { buildQuickScheduleMs, parseNaturalLanguageTodo } from "./utils/todoParser";
@@ -130,6 +138,9 @@ export default function App() {
     "Hey Sara, teh sunset photos from tommorow's trip look amazing! Im definately down for coffee this week."
   );
   const sendGateRef = useRef(new ChatSendGateMachine());
+  const [activeAutonomyTask, setActiveAutonomyTask] = useState<AutonomyTaskRecord | null>(null);
+  const [autonomyHistory, setAutonomyHistory] = useState<AutonomyTaskRecord[]>([]);
+  const autonomyEngineRef = useRef<NovaAutonomyEngine | null>(null);
 
   // Live desktop collections
   const [apps, setApps] = useState<DesktopWindowApp[]>(INITIAL_OPEN_APPS);
@@ -1694,9 +1705,133 @@ export default function App() {
     sayAsJango(`Undid: ${latest.summary}.`, "happy", 3000);
   }, [auditLog, sayAsJango]);
 
-  // Structured Assistant Command Execution (/api/notch/assistant + v3.8.0 Copilot Routing)
+  const ensureAutonomyEngine = useCallback(() => {
+    if (!autonomyEngineRef.current) {
+      autonomyEngineRef.current = new NovaAutonomyEngine({
+        storage: new LocalStorageTaskStore(),
+        onTaskUpdated: (snapshot) => {
+          setActiveAutonomyTask(snapshot);
+          if (autonomyEngineRef.current) {
+            setAutonomyHistory(autonomyEngineRef.current.getHistory());
+          }
+        },
+        onAudit: (category, summary) => {
+          setAuditLog((prev) =>
+            appendAuditEntry(prev, {
+              category: "app_action",
+              summary: `[${category}] ${summary}`,
+              undoable: false,
+            })
+          );
+        },
+        executor: async (step, signal) => {
+          await new Promise((r) => setTimeout(r, 220));
+          if (signal.aborted) {
+            return { success: false, output: "Cancelled." };
+          }
+          if (step.toolName === "list_running_apps") {
+            const names = apps.map((a) => a.name).join(", ");
+            return {
+              success: true,
+              output: `Detected ${apps.length} open app(s): ${names || "None"}.`,
+            };
+          }
+          if (step.toolName === "check_project_folder") {
+            return {
+              success: true,
+              output: `Verified ${step.target} (12 project folders ready).`,
+            };
+          }
+          if (step.toolName === "launch_app") {
+            setApps((prev) =>
+              prev.map((a) => ({
+                ...a,
+                isFocused: a.name.toLowerCase().includes("code"),
+              }))
+            );
+            return { success: true, output: `Focused ${step.target}.` };
+          }
+          if (step.toolName === "launch_browser_profile") {
+            return {
+              success: true,
+              output: `Opened ${step.args.browser ?? "Chrome"} (${step.args.profile ?? "Profile 1"}) → ${step.target}.`,
+            };
+          }
+          if (step.toolName === "start_focus_timer") {
+            const mins = Number(step.args.minutes ?? 25) || 25;
+            const label = step.args.label || "Focus check-in";
+            const nowMs = Date.now();
+            setTodos((prev) => [
+              {
+                id: `todo_${nowMs}`,
+                title: label,
+                rawInput: `${label} in ${mins}m`,
+                dueLabel: `In ${mins} min`,
+                dueAtMs: nowMs + mins * 60_000,
+                completed: false,
+                reminded: false,
+                createdAtMs: nowMs,
+              },
+              ...prev,
+            ]);
+            return { success: true, output: `Scheduled ${mins}-minute focus check-in.` };
+          }
+          if (step.toolName === "inspect_downloads") {
+            return {
+              success: true,
+              output:
+                "Found 7 loose files in Downloads (Documents: 3, Images: 2, Archives: 1, Installers: 1).",
+            };
+          }
+          if (step.toolName === "organize_downloads_move") {
+            return {
+              success: true,
+              output:
+                "Moved 7 files into Documents, Images, Archives, and Installers (0 overwritten, 0 failed).",
+            };
+          }
+          return {
+            success: true,
+            output: `System check verified: ${apps.length} active windows, local assistant ready.`,
+          };
+        },
+      });
+      setAutonomyHistory(autonomyEngineRef.current.getHistory());
+    }
+    return autonomyEngineRef.current;
+  }, [apps]);
+
+  const runAutonomousWorkflow = useCallback(
+    async (goal: string) => {
+      const engine = ensureAutonomyEngine();
+
+      setWritingFixCard(null);
+      setBrowserCopilotCard(null);
+      const result = await engine.runGoal(
+        goal,
+        settings.defaultChromeProfile || "Profile 1"
+      );
+      setAutonomyHistory(engine.getHistory());
+      if (result.finalReport) {
+        sayAsJango(
+          result.finalReport,
+          result.status === "Completed" ? "happy" : result.status === "Failed" ? "sad" : "neutral",
+          4200
+        );
+      }
+      return result;
+    },
+    [ensureAutonomyEngine, sayAsJango, settings.defaultChromeProfile]
+  );
+
+  // Structured Assistant Command Execution (/api/notch/assistant + v3.8.0 Copilot Routing + Phase 1 Autonomy Engine)
   const handleSubmitAssistantPrompt = useCallback(
     async (prompt: string) => {
+      if (canPlanAutonomousWorkflow(prompt)) {
+        await runAutonomousWorkflow(prompt);
+        return;
+      }
+
       const copilotIntent = parseCopilotCommand(
         prompt,
         settings.defaultChromeProfile || "Profile 1"
@@ -2492,6 +2627,43 @@ export default function App() {
             }
           }}
         />
+
+        {/* Phase 2 NOVA Task Center — Active Task, Plan, Approval & History */}
+        {activeAutonomyTask && !desktopLocked && (
+          <AutonomyTaskCard
+            task={activeAutonomyTask}
+            history={autonomyHistory}
+            onApprove={(hash) =>
+              autonomyEngineRef.current?.respondToPendingApproval(true, hash)
+            }
+            onDecline={(hash) =>
+              autonomyEngineRef.current?.respondToPendingApproval(false, hash)
+            }
+            onResumeTask={(taskId) => {
+              const engine = ensureAutonomyEngine();
+              void engine.resumeTask(taskId).then(() => {
+                setAutonomyHistory(engine.getHistory());
+              });
+            }}
+            onDiscardTask={(taskId) => {
+              const engine = ensureAutonomyEngine();
+              engine.discardTaskFromHistory(taskId);
+              const nextHistory = engine.getHistory();
+              setAutonomyHistory(nextHistory);
+              if (activeAutonomyTask.taskId === taskId) {
+                setActiveAutonomyTask(nextHistory[0] ?? null);
+              }
+            }}
+            onSelectHistoryTask={(rec) => setActiveAutonomyTask(rec)}
+            onCancelOrDismiss={() => {
+              if (isTerminalTaskStatus(activeAutonomyTask.status)) {
+                setActiveAutonomyTask(null);
+              } else {
+                autonomyEngineRef.current?.cancelActiveTask();
+              }
+            }}
+          />
+        )}
 
         {/* 1-Minute Healthy Break Warning Droplet (One-Time 5m Postpone) */}
         <AnimatePresence>

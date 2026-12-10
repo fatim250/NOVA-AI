@@ -2435,6 +2435,13 @@ public partial class MainWindow
         CommandInputBox.Clear();
         var lower = text.ToLowerInvariant();
 
+        // Phase 1: Multi-step controlled autonomy workflows ("Prepare my programming workspace", "Organize my Downloads", etc.)
+        if (NovaAutonomyEngine.CanPlanWorkflow(text))
+        {
+            await RunAutonomousWorkflowAsync(text);
+            return;
+        }
+
         // v3.9.0: Multi-step chained action plan routing (LaunchApp, LaunchBrowserProfile, OpenAndAnalyzeChat, SendApprovedReply, WritingFix, UndoLast)
         var actionPlan = CommandParser.ParseActionPlan(text, _settingsStore.Current.DefaultChromeProfile);
         if (actionPlan.HasActionSteps)

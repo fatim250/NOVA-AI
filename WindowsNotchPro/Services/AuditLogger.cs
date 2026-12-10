@@ -25,10 +25,11 @@ public sealed class AuditLogger
 
     public void Log(string category, string eventName, string status, string detail, string actor = "nova")
     {
+        var safeDetail = NovaAuditRedactor.Redact(detail);
         lock (_writeLock)
         {
             var timestamp = DateTimeOffset.UtcNow.ToString("O");
-            var hashInput = $"{_prevHash}|{timestamp}|{category}|{eventName}|{status}|{detail}|{actor}";
+            var hashInput = $"{_prevHash}|{timestamp}|{category}|{eventName}|{status}|{safeDetail}|{actor}";
             var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(hashInput));
             var entryHash = Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
 
@@ -38,7 +39,7 @@ public sealed class AuditLogger
                 category,
                 @event = eventName,
                 status,
-                detail,
+                detail = safeDetail,
                 actor,
                 prevHash = _prevHash,
                 entryHash

@@ -37,7 +37,12 @@ public partial class MainWindow : Window
     private readonly MediaController _mediaController;
     private readonly NotificationService _notificationService;
     private readonly CommandParser _commandParser;
+    private readonly SystemControlService _systemControl;
+    private readonly SystemTelemetryService _telemetryService;
+    private readonly NovaAutonomyEngine _autonomyEngine;
     private readonly CompanionServer _companionServer;
+    private string? _activeApprovalHash;
+    private bool _showingAutonomyHistory;
 
     private NotchSettings _settings;
     private IntPtr _hwnd;
@@ -81,6 +86,26 @@ public partial class MainWindow : Window
         _mediaController = new MediaController(AuditLogger.Instance);
         _notificationService = new NotificationService(Dispatcher, _settings.NotificationsEnabled);
         _commandParser = new CommandParser(_fileManager, _appManager, _securityVault, _mediaController, AuditLogger.Instance);
+        _systemControl = new SystemControlService(AuditLogger.Instance);
+        _telemetryService = new SystemTelemetryService();
+        _autonomyEngine = new NovaAutonomyEngine(
+            _appManager,
+            _fileManager,
+            _mediaController,
+            _systemControl,
+            AuditLogger.Instance,
+            startFocusMinutes: mins =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    _focusSecondsRemaining = Math.Clamp(mins, 1, 180) * 60;
+                    _focusRunning = true;
+                    FocusTimerToggleBtn.Content = "Pause";
+                    FocusTimerText.Text = TimeSpan.FromSeconds(_focusSecondsRemaining).ToString(@"mm\:ss");
+                });
+            },
+            telemetry: _telemetryService);
+        _autonomyEngine.TaskUpdated += task => Dispatcher.BeginInvoke(() => UpdateAutonomyBanner(task));
         _companionServer = new CompanionServer(
             _commandParser,
             _securityVault,
@@ -179,6 +204,7 @@ public partial class MainWindow : Window
     {
         SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
         StopKeepAwakePatrol();
+        _autonomyEngine.CancelActiveTask();
         _clockTimer.Stop();
         _auroraTimer.Stop();
         _focusTimer.Stop();
@@ -213,13 +239,25 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    private double GetTargetWidth() =>
-        _isExpanded ? ExpandedWidth : (_notificationService.HasActive ? CollapsedNotifyWidth : CollapsedWidth);
+    private double GetTargetWidth()
+    {
+        bool bannerVisible = AutonomyTaskBanner?.Visibility == Visibility.Visible;
+        if (_isExpanded) return ExpandedWidth;
+        if (bannerVisible) return Math.Max(CollapsedNotifyWidth, 460);
+        return _notificationService.HasActive ? CollapsedNotifyWidth : CollapsedWidth;
+    }
 
-    private double GetTargetHeight() =>
-        _isExpanded
+    private double GetTargetHeight()
+    {
+        double height = _isExpanded
             ? (_notificationService.HasActive ? ExpandedNotifyHeight : ExpandedHeight)
             : (_notificationService.HasActive ? CollapsedNotifyHeight : CollapsedHeight);
+        if (AutonomyTaskBanner?.Visibility == Visibility.Visible)
+        {
+            height += AutonomyHistoryListPanel?.Visibility == Visibility.Visible ? 176 : 86;
+        }
+        return height;
+    }
 
     private void AnchorTopCenter(double targetWidth)
     {
@@ -478,6 +516,16 @@ public partial class MainWindow : Window
         }
 
         VoiceStateSubtitle.Text = "Processing...";
+
+        if (NovaAutonomyEngine.CanPlanWorkflow(prompt))
+        {
+            var taskResult = await _autonomyEngine.RunWorkflowAsync(prompt);
+            AssistantReplyText.Text = taskResult.FinalReport;
+            VoiceStateSubtitle.Text = $"Autonomy · {NovaPermissionPolicy.FormatStatusBadge(taskResult.Status)}";
+            SpeakReply(taskResult.FinalReport);
+            return;
+        }
+
         var result = await _commandParser.ExecuteAsync(prompt);
 
         AssistantNameText.Text = _commandParser.AssistantName;
@@ -733,5 +781,146 @@ public partial class MainWindow : Window
         StopKeepAwakePatrol();
         AuditLogger.Instance.Log("security", "lock_workstation", "allowed", "Manual LockWorkStation()");
         NativeInterop.LockWorkstation();
+    }
+
+    private void UpdateAutonomyBanner(AutonomyTaskRecord task)
+    {
+        AutonomyTaskBanner.Visibility = Visibility.Visible;
+        var badge = NovaPermissionPolicy.FormatStatusBadge(task.Status);
+        int done = task.Steps.FindAll(s => s.State == AutonomyStepState.Completed).Count;
+        AutonomyProgressBar.Value = task.Steps.Count == 0
+            ? (task.Status == AutonomyTaskStatus.Completed ? 100 : 0)
+            : Math.Clamp(done * 100.0 / task.Steps.Count, 0, 100);
+        AutonomyStatusText.Text = $"{badge} · {task.Goal} ({done}/{task.Steps.Count})";
+
+        if (task.PendingApproval is not null && task.Status == AutonomyTaskStatus.AwaitingApproval)
+        {
+            _activeApprovalHash = task.PendingApproval.PayloadHash;
+            AutonomyStepSummaryText.Text =
+                $"Approval required (L3 · {task.PendingApproval.ToolName} -> {task.PendingApproval.Target}): {task.PendingApproval.PreviewSummary}";
+            AutonomyApproveBtn.Visibility = Visibility.Visible;
+            AutonomyDeclineBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _activeApprovalHash = null;
+            AutonomyApproveBtn.Visibility = Visibility.Collapsed;
+            AutonomyDeclineBtn.Visibility = Visibility.Collapsed;
+            var activeStep = task.Steps.Find(s => s.State is AutonomyStepState.Running or AutonomyStepState.Verifying or AutonomyStepState.Recovering);
+            AutonomyStepSummaryText.Text = activeStep is not null
+                ? $"Step {activeStep.Index}/{task.Steps.Count} ({activeStep.State}): {activeStep.Title}"
+                : task.FinalReport;
+        }
+
+        bool isTerminal = NovaPermissionPolicy.IsTerminalStatus(task.Status);
+        AutonomyResumeBtn.Visibility = isTerminal && task.Resumable ? Visibility.Visible : Visibility.Collapsed;
+        AutonomyHistoryBtn.Content = _showingAutonomyHistory ? "Hide History" : $"History ({_autonomyEngine.History.Count})";
+        AutonomyCancelBtn.Content = isTerminal ? "Dismiss" : "Cancel";
+        if (_showingAutonomyHistory) RenderAutonomyHistory();
+        AnimateWindowBounds();
+    }
+
+    private void RenderAutonomyHistory()
+    {
+        AutonomyHistoryListPanel.Children.Clear();
+        var items = _autonomyEngine.History;
+        int shown = 0;
+        foreach (var rec in items)
+        {
+            if (shown++ >= 5) break;
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var btns = new StackPanel { Orientation = Orientation.Horizontal };
+            DockPanel.SetDock(btns, Dock.Right);
+
+            if (rec.Resumable && NovaPermissionPolicy.IsTerminalStatus(rec.Status))
+            {
+                var rBtn = new Button
+                {
+                    Content = "Resume",
+                    Style = (Style)FindResource("NotchIconButtonStyle"),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    FontSize = 9.5,
+                    Margin = new Thickness(0, 0, 4, 0),
+                };
+                var id = rec.TaskId;
+                rBtn.Click += async (_, _) =>
+                {
+                    _showingAutonomyHistory = false;
+                    AutonomyHistoryListPanel.Visibility = Visibility.Collapsed;
+                    var resumed = await _autonomyEngine.ResumeTaskAsync(id);
+                    Dispatcher.Invoke(() => UpdateAutonomyBanner(resumed));
+                };
+                btns.Children.Add(rBtn);
+            }
+
+            if (NovaPermissionPolicy.IsTerminalStatus(rec.Status))
+            {
+                var dBtn = new Button
+                {
+                    Content = "Discard",
+                    Style = (Style)FindResource("NotchIconButtonStyle"),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    FontSize = 9.5,
+                };
+                var id = rec.TaskId;
+                dBtn.Click += (_, _) =>
+                {
+                    _autonomyEngine.DiscardTask(id);
+                    RenderAutonomyHistory();
+                };
+                btns.Children.Add(dBtn);
+            }
+
+            row.Children.Add(btns);
+            row.Children.Add(new TextBlock
+            {
+                Text = $"{rec.StartedAtUtc.ToLocalTime():HH:mm} · {rec.Goal} [{NovaPermissionPolicy.FormatStatusBadge(rec.Status)}]",
+                Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                FontSize = 10,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            AutonomyHistoryListPanel.Children.Add(row);
+        }
+    }
+
+    private void AutonomyHistoryToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _showingAutonomyHistory = !_showingAutonomyHistory;
+        AutonomyHistoryListPanel.Visibility = _showingAutonomyHistory ? Visibility.Visible : Visibility.Collapsed;
+        AutonomyHistoryBtn.Content = _showingAutonomyHistory ? "Hide History" : $"History ({_autonomyEngine.History.Count})";
+        if (_showingAutonomyHistory) RenderAutonomyHistory();
+        AnimateWindowBounds();
+    }
+
+    private async void AutonomyResume_Click(object sender, RoutedEventArgs e)
+    {
+        var cur = _autonomyEngine.CurrentTask;
+        if (cur is null) return;
+        var resumed = await _autonomyEngine.ResumeTaskAsync(cur.TaskId);
+        Dispatcher.Invoke(() => UpdateAutonomyBanner(resumed));
+    }
+
+    private void AutonomyApprove_Click(object sender, RoutedEventArgs e)
+    {
+        _autonomyEngine.RespondToPendingApproval(approve: true, expectedPayloadHash: _activeApprovalHash);
+    }
+
+    private void AutonomyDecline_Click(object sender, RoutedEventArgs e)
+    {
+        _autonomyEngine.RespondToPendingApproval(approve: false, expectedPayloadHash: _activeApprovalHash);
+    }
+
+    private void AutonomyCancel_Click(object sender, RoutedEventArgs e)
+    {
+        var cur = _autonomyEngine.CurrentTask;
+        bool isTerminal = cur is null || NovaPermissionPolicy.IsTerminalStatus(cur.Status);
+        if (isTerminal)
+        {
+            AutonomyTaskBanner.Visibility = Visibility.Collapsed;
+            AnimateWindowBounds();
+            return;
+        }
+        _autonomyEngine.CancelActiveTask();
     }
 }

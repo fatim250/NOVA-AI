@@ -38,6 +38,21 @@ import {
   sanitizeBrowserProfileName,
   validateSafeHttpsUrl,
 } from "../src/utils/writingAndCopilot";
+import {
+  MemoryTaskStore,
+  NovaAutonomyEngine,
+  REGISTERED_TOOLS,
+  buildAutonomousPlan,
+  canPlanAutonomousWorkflow,
+  canTransitionTaskStatus,
+  computeCanonicalPayloadHash,
+  evaluateToolPermission,
+  isStepApprovalValid,
+  isTerminalTaskStatus,
+  redactAuditText,
+  validateExecutionPlan,
+  validateToolArguments,
+} from "../src/utils/novaAutonomyEngine";
 
 test("settingsStore: defines all 4 required glass finishes with surface styles", () => {
   assert.deepEqual([...VALID_GLASS_FINISHES], [
@@ -1094,7 +1109,588 @@ test("v3.9.0 Chrome Local State resolution & multi-step CommandParser action pla
   assert.equal(delivered, "Looking forward to catching up!");
 });
 
+test("Phase 1 Autonomy Engine: workflow planning, 3-level permission policy, shell blocking, and secret redaction", () => {
+  assert.equal(canPlanAutonomousWorkflow("Prepare my programming workspace"), true);
+  assert.equal(canPlanAutonomousWorkflow("Help me organize my Downloads folder"), true);
+  assert.equal(canPlanAutonomousWorkflow("Check my PC status"), true);
+  assert.equal(canPlanAutonomousWorkflow("hello there"), false);
 
+  const devPlan = buildAutonomousPlan("Prepare my programming workspace", "Profile 1");
+  assert.equal(devPlan.steps.length, 5);
+  assert.equal(devPlan.steps[0].toolName, "list_running_apps");
+  assert.equal(devPlan.steps[0].permission, 1);
+  assert.equal(devPlan.steps[2].toolName, "launch_app");
+  assert.equal(devPlan.steps[2].permission, 2);
 
+  const downloadsPlan = buildAutonomousPlan("Help me organize my Downloads folder");
+  assert.equal(downloadsPlan.steps.length, 2);
+  assert.equal(downloadsPlan.steps[0].toolName, "inspect_downloads");
+  assert.equal(downloadsPlan.steps[0].permission, 1);
+  assert.equal(downloadsPlan.steps[1].toolName, "organize_downloads_move");
+  assert.equal(downloadsPlan.steps[1].permission, 3);
 
+  // Permission policy strictly blocks unrestricted shell tools, unknown tools, and path traversal
+  assert.equal(evaluateToolPermission("inspect_downloads", "Downloads", { path: "Downloads" }).allowed, true);
+  assert.equal(evaluateToolPermission("inspect_downloads", "Downloads", { path: "Downloads" }).level, 1);
+  assert.equal(evaluateToolPermission("launch_app", "VS Code", { app: "VS Code" }).level, 2);
+  assert.equal(
+    evaluateToolPermission("organize_downloads_move", "Downloads", {
+      path: "Downloads",
+      mode: "non_overwriting_categories",
+    }).level,
+    3
+  );
 
+  assert.equal(evaluateToolPermission("powershell", "rm -rf", {}).allowed, false);
+  assert.equal(evaluateToolPermission("run_shell", "whoami", {}).allowed, false);
+  assert.equal(evaluateToolPermission("cmd", "del *", {}).allowed, false);
+  assert.equal(evaluateToolPermission("unregistered_tool", "x", {}).allowed, false);
+  assert.equal(evaluateToolPermission("inspect_downloads", "Downloads", { path: "..\\Windows" }).allowed, false);
+
+  // Secret redaction removes API keys, bearer tokens, and passwords
+  const scrubbed = redactAuditText(
+    "Called Gemini key=AIzaSyA1234567890abcdefghijklmno password=MySecret123 Bearer eyJhbGciOiJIUzI1NiJ9.abc"
+  );
+  assert.equal(scrubbed.includes("AIzaSy"), false);
+  assert.equal(scrubbed.includes("MySecret123"), false);
+  assert.equal(scrubbed.includes("eyJhbGci"), false);
+  assert.ok(scrubbed.includes("[REDACTED]"));
+});
+
+test("Phase 1 Autonomy Engine: Level 3 approval binding/invalidation, decline, cancellation, loop/step guards, retry & honest failure", async () => {
+  // 1. Multi-step workspace workflow runs Planning -> Running -> Verifying -> Completed
+  const audits: string[] = [];
+  const statuses: string[] = [];
+  const devEngine = new NovaAutonomyEngine({
+    onTaskUpdated: (snap) => statuses.push(snap.status),
+    onAudit: (cat, summary) => audits.push(`${cat}:${summary}`),
+    executor: async (step) => ({
+      success: true,
+      output: `Executed ${step.toolName} on ${step.target}`,
+    }),
+  });
+
+  const devRes = await devEngine.runGoal("Prepare my programming workspace");
+  assert.equal(devRes.status, "Completed");
+  assert.equal(devRes.steps.every((s) => s.state === "Completed"), true);
+  assert.ok(statuses.includes("Planning"));
+  assert.ok(statuses.includes("Running"));
+  assert.ok(statuses.includes("Verifying"));
+  assert.ok(audits.length >= 4);
+
+  // 2. Downloads workflow pauses at Awaiting Approval for Level 3 and rejects wrong hash
+  let movedCalled = false;
+  let capturedHash = "";
+  const dlEngine = new NovaAutonomyEngine({
+    onApprovalRequested: (req) => {
+      capturedHash = req.payloadHash;
+      assert.equal(dlEngine.respondToPendingApproval(true, "wrong_hash"), false);
+      assert.equal(dlEngine.respondToPendingApproval(true, req.payloadHash), true);
+    },
+    executor: async (step) => {
+      if (step.toolName === "organize_downloads_move") movedCalled = true;
+      return { success: true, output: `Ran ${step.toolName}` };
+    },
+  });
+
+  const dlApproved = await dlEngine.runGoal("Help me organize my Downloads folder");
+  assert.equal(dlApproved.status, "Completed");
+  assert.equal(movedCalled, true);
+  assert.ok(capturedHash.length > 8);
+
+  // 3. Declining Level 3 cancels cleanly and never executes consequential step
+  let declinedMoveExecuted = false;
+  const declineEngine = new NovaAutonomyEngine({
+    onApprovalRequested: (req) => {
+      declineEngine.respondToPendingApproval(false, req.payloadHash);
+    },
+    executor: async (step) => {
+      if (step.toolName === "organize_downloads_move") declinedMoveExecuted = true;
+      return { success: true, output: `Ran ${step.toolName}` };
+    },
+  });
+  const dlDeclined = await declineEngine.runGoal("Help me organize my Downloads folder");
+  assert.equal(dlDeclined.status, "Cancelled");
+  assert.equal(declinedMoveExecuted, false);
+
+  // 4. Mutating target/args invalidates prior approval hash
+  const l3Step = buildAutonomousPlan("Help me organize my Downloads folder").steps[1];
+  l3Step.approvedHash = computeCanonicalPayloadHash(l3Step.toolName, l3Step.target, l3Step.args);
+  assert.equal(isStepApprovalValid(l3Step), true);
+  l3Step.target = "Desktop";
+  assert.equal(isStepApprovalValid(l3Step), false);
+
+  // 5. Duplicate-call guard prevents repeated identical tool calls in one plan
+  const dupPlan = buildAutonomousPlan("Check my PC status");
+  dupPlan.steps.push({ ...dupPlan.steps[0], stepId: "step_dup", index: 2 });
+  let execCount = 0;
+  const dupEngine = new NovaAutonomyEngine({
+    executor: async () => {
+      execCount += 1;
+      return { success: true, output: "ok" };
+    },
+  });
+  const dupRes = await dupEngine.runPlan(dupPlan);
+  assert.equal(dupRes.status, "Completed");
+  assert.equal(execCount, 1);
+  assert.equal(dupRes.steps[1].state, "Skipped");
+
+  // 6. Step-limit enforcement stops oversized plan safely
+  const bigPlan = buildAutonomousPlan("Prepare my programming workspace", "Profile 1", 10);
+  const cappedEngine = new NovaAutonomyEngine({
+    policy: { maxStepsPerTask: 2 },
+    executor: async () => ({ success: true, output: "ok" }),
+  });
+  const cappedRes = await cappedEngine.runPlan(bigPlan);
+  assert.equal(cappedRes.status, "Failed");
+  assert.ok(cappedRes.finalReport.includes("Step limit (2)"));
+
+  // 7. Failed tool execution reports honest Failed status (never fake success)
+  const failEngine = new NovaAutonomyEngine({
+    executor: async () => ({ success: false, output: "VS Code executable missing", recoverable: false }),
+  });
+  const failRes = await failEngine.runGoal("Prepare my programming workspace");
+  assert.equal(failRes.status, "Failed");
+  assert.ok(failRes.finalReport.includes("VS Code executable missing"));
+
+  // 8. Recoverable error retries once and succeeds on second attempt
+  let attempts = 0;
+  const retryEngine = new NovaAutonomyEngine({
+    executor: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return { success: false, output: "Transient busy handle", recoverable: true };
+      }
+      return { success: true, output: "Recovered cleanly on retry" };
+    },
+  });
+  const retryRes = await retryEngine.runGoal("Check my PC status");
+  assert.equal(retryRes.status, "Completed");
+  assert.equal(attempts, 2);
+
+  // 9. Mid-task cancellation transitions cleanly to Cancelled
+  const cancelEngine = new NovaAutonomyEngine({
+    executor: async (_step, signal) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ success: true, output: "done" }), 300);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve({ success: false, output: "aborted" });
+        });
+      }),
+  });
+  const runningPromise = cancelEngine.runGoal("Prepare my programming workspace");
+  setTimeout(() => cancelEngine.cancelActiveTask(), 20);
+  const cancelRes = await runningPromise;
+  assert.equal(cancelRes.status, "Cancelled");
+});
+
+test("Phase 1 dual-app native parity: WindowsNotch & WindowsNotchPro share Autonomy Engine, zero-NuGet, XAML bindings & secret redaction", () => {
+  const repoRoot = process.cwd();
+  const wnEngine = fs.readFileSync(path.join(repoRoot, "WindowsNotch/Services/NovaAutonomyEngine.cs"), "utf8");
+  const proEngine = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/Services/NovaAutonomyEngine.cs"), "utf8");
+
+  for (const [label, src] of [
+    ["WindowsNotch", wnEngine],
+    ["WindowsNotchPro", proEngine],
+  ]) {
+    assert.ok(src.includes("enum AutonomyTaskStatus"), `${label}: missing AutonomyTaskStatus`);
+    assert.ok(src.includes("enum PermissionLevel"), `${label}: missing PermissionLevel`);
+    assert.ok(src.includes("ComputePayloadHash"), `${label}: missing SHA-256 payload hash`);
+    assert.ok(src.includes("BlockedShellTools"), `${label}: missing shell-tool blocklist`);
+    assert.ok(src.includes("NovaAuditRedactor"), `${label}: missing secret redactor`);
+    assert.ok(src.includes("CancelActiveTask"), `${label}: missing task cancellation`);
+    assert.ok(src.includes("RespondToPendingApproval"), `${label}: missing approval response handler`);
+  }
+
+  // Verify secret redaction wired into both native audit loggers
+  const wnAudit = fs.readFileSync(path.join(repoRoot, "WindowsNotch/Services/AuditAndUndoService.cs"), "utf8");
+  const proAudit = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/Services/AuditLogger.cs"), "utf8");
+  assert.ok(wnAudit.includes("NovaAuditRedactor.Redact"));
+  assert.ok(proAudit.includes("NovaAuditRedactor.Redact"));
+
+  // Verify WindowsNotchPro XAML handlers exist for all newly bound autonomy buttons
+  const proXaml = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml"), "utf8");
+  const proCs = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml.cs"), "utf8");
+  for (const name of ["AutonomyTaskBanner", "AutonomyStatusText", "AutonomyStepSummaryText", "AutonomyApproveBtn", "AutonomyDeclineBtn", "AutonomyCancelBtn"]) {
+    assert.ok(proXaml.includes(`x:Name="${name}"`), `WindowsNotchPro/MainWindow.xaml missing ${name}`);
+  }
+  for (const handler of ["AutonomyApprove_Click", "AutonomyDecline_Click", "AutonomyCancel_Click"]) {
+    assert.ok(proCs.includes(`void ${handler}(`), `WindowsNotchPro/MainWindow.xaml.cs missing ${handler}`);
+  }
+
+  // Verify WindowsNotch XAML Autonomy card elements exist
+  const wnXaml = fs.readFileSync(path.join(repoRoot, "WindowsNotch/MainWindow.xaml"), "utf8");
+  for (const name of [
+    "AutonomyTaskCardBorder",
+    "AutonomyStatusText",
+    "AutonomyGoalText",
+    "AutonomyStepsPanel",
+    "AutonomyHistoryPanel",
+    "AutonomyHistoryToggleBtn",
+    "AutonomyProgressBar",
+    "AutonomyApprovalBar",
+    "AutonomyApprovalDetailsText",
+    "AutonomyApproveBtn",
+    "AutonomyDeclineBtn",
+    "AutonomyResumeBtn",
+    "AutonomyCancelBtn",
+  ]) {
+    assert.ok(wnXaml.includes(`x:Name="${name}"`), `WindowsNotch/MainWindow.xaml missing ${name}`);
+  }
+
+  // Verify Phase 2 C# parity across both WindowsNotch and WindowsNotchPro
+  for (const [label, src] of [
+    ["WindowsNotch", wnEngine],
+    ["WindowsNotchPro", proEngine],
+  ]) {
+    assert.ok(src.includes("enum AutonomyVerificationStatus"), `${label}: missing AutonomyVerificationStatus`);
+    assert.ok(src.includes("class NovaToolRegistry"), `${label}: missing NovaToolRegistry`);
+    assert.ok(src.includes("class AutonomyTaskHistoryStore"), `${label}: missing AutonomyTaskHistoryStore`);
+    assert.ok(src.includes("ResumeTaskAsync"), `${label}: missing ResumeTaskAsync`);
+    assert.ok(src.includes("DiscardTask"), `${label}: missing DiscardTask`);
+    assert.ok(src.includes("PartiallyCompleted"), `${label}: missing PartiallyCompleted status`);
+    assert.ok(src.includes("AutonomyTaskStatus.Recovering"), `${label}: missing Recovering state`);
+    assert.ok(src.includes("ValidatePlan("), `${label}: missing ValidatePlan`);
+    assert.ok(src.includes("APPROVAL_EXPIRED"), `${label}: missing approval expiration handling`);
+    assert.ok(src.includes("CONCURRENT_TASK_LIMIT"), `${label}: missing concurrent task limit`);
+  }
+
+  // Verify WindowsNotchPro Phase 2 XAML names and handlers
+  for (const name of ["AutonomyProgressBar", "AutonomyResumeBtn", "AutonomyHistoryBtn", "AutonomyHistoryListPanel"]) {
+    assert.ok(proXaml.includes(`x:Name="${name}"`), `WindowsNotchPro/MainWindow.xaml missing ${name}`);
+  }
+  for (const handler of ["AutonomyHistoryToggle_Click", "AutonomyResume_Click"]) {
+    assert.ok(proCs.includes(`void ${handler}(`), `WindowsNotchPro/MainWindow.xaml.cs missing ${handler}`);
+  }
+
+  // Verify WindowsNotchPro uses RefreshStartMenuIndex during APP_NOT_FOUND recovery
+  assert.ok(proEngine.includes("RefreshStartMenuIndex"), "WindowsNotchPro must refresh Start Menu index on APP_NOT_FOUND recovery");
+});
+
+test("Phase 2 Autonomy: multi-step planning, missing-info clarification, tool registry & strict argument validation", () => {
+  // 1. Multi-step planning for development environment
+  const plan = buildAutonomousPlan("Prepare my development environment", "Profile 1");
+  assert.equal(plan.interpretedIntent.category, "dev_environment");
+  assert.equal(plan.steps.length, 5);
+  assert.deepEqual(plan.steps[2].dependencies, ["step_1", "step_2"]);
+  assert.deepEqual(plan.steps[3].dependencies, ["step_1"]);
+  assert.equal(validateExecutionPlan(plan, 8).valid, true);
+
+  // Missing information asks one clear question instead of guessing
+  const unclear = buildAutonomousPlan("Send a message");
+  assert.equal(unclear.interpretedIntent.category, "clarification_needed");
+  assert.equal(unclear.steps.length, 0);
+  assert.ok(unclear.interpretedIntent.missingInfoQuestion && unclear.interpretedIntent.missingInfoQuestion.length > 10);
+
+  // 2. Tool registry validation blocks invented/unregistered & shell tools
+  assert.ok(REGISTERED_TOOLS["launch_app"]);
+  assert.equal(evaluateToolPermission("invented_magic_tool", "x", {}).allowed, false);
+  assert.equal(evaluateToolPermission("bash", "ls", {}).allowed, false);
+  assert.equal(evaluateToolPermission("exec", "whoami", {}).allowed, false);
+
+  // 3. Invalid tool arguments: missing required, unexpected extra arg, out-of-range int, non-HTTPS URL, system path
+  assert.equal(validateToolArguments("start_focus_timer", "Focus", { minutes: "25" }).valid, true);
+  assert.equal(validateToolArguments("start_focus_timer", "Focus", {}).valid, false);
+  assert.equal(validateToolArguments("start_focus_timer", "Focus", { minutes: "999" }).valid, false);
+  assert.equal(validateToolArguments("start_focus_timer", "Focus", { minutes: "not_a_num" }).valid, false);
+  assert.equal(validateToolArguments("start_focus_timer", "Focus", { minutes: "25", injected: "1" }).valid, false);
+  assert.equal(
+    validateToolArguments("launch_browser_profile", "http://insecure.example.com", {
+      browser: "Chrome",
+      profile: "Profile 1",
+      url: "http://insecure.example.com",
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateToolArguments("check_project_folder", "C:\\Windows\\System32", {
+      path: "C:\\Windows\\System32",
+    }).valid,
+    false
+  );
+});
+
+test("Phase 2 Autonomy: dependency ordering, state transitions, verification failures, recovery & retry limits", async () => {
+  // 4. Dependency ordering validation rejects unknown or cyclic/out-of-order dependencies
+  const badDepsPlan = buildAutonomousPlan("Prepare my development environment");
+  badDepsPlan.steps[0].dependencies = ["step_3"];
+  const depCheck = validateExecutionPlan(badDepsPlan, 8);
+  assert.equal(depCheck.valid, false);
+  assert.ok(depCheck.errors.some((e) => e.includes("cyclic or out-of-order")));
+
+  // 5. Task state machine transitions & terminal-state lock
+  assert.equal(canTransitionTaskStatus("Created", "Understanding"), true);
+  assert.equal(canTransitionTaskStatus("Planning", "Validating"), true);
+  assert.equal(canTransitionTaskStatus("Executing", "Verifying"), true);
+  assert.equal(canTransitionTaskStatus("Verifying", "Recovering"), true);
+  assert.equal(canTransitionTaskStatus("Completed", "Executing"), false);
+  assert.equal(canTransitionTaskStatus("Failed", "Ready"), false);
+  assert.equal(isTerminalTaskStatus("PartiallyCompleted"), true);
+
+  // 6. Verification failure stops execution cleanly and skips dependent steps (never silently succeeds)
+  let step3Ran = false;
+  const verifyFailEngine = new NovaAutonomyEngine({
+    executor: async (step) => {
+      if (step.stepId === "step_3") step3Ran = true;
+      return { success: true, output: `Invoked ${step.toolName}` };
+    },
+    verifier: async (step) => {
+      if (step.stepId === "step_2") {
+        return { status: "Failed", note: "Workspace directory does not exist on disk." };
+      }
+      return { status: "Verified", note: "Verified." };
+    },
+  });
+  const vfRes = await verifyFailEngine.runGoal("Prepare my development environment");
+  assert.equal(vfRes.status, "PartiallyCompleted");
+  assert.equal(vfRes.steps[0].verificationStatus, "Verified");
+  assert.equal(vfRes.steps[1].state, "Failed");
+  assert.equal(vfRes.steps[1].verificationStatus, "Failed");
+  assert.equal(vfRes.steps[2].state, "Skipped");
+  assert.equal(step3Ran, false, "Dependent step must not run after prerequisite verification failure");
+
+  // Re-running a terminal task directly is blocked
+  await assert.rejects(() => verifyFailEngine.runPlan(vfRes), /terminal state/i);
+
+  // 7. Controlled error recovery records RecoveryAttemptRecord and enforces retry limits
+  let transientAttempts = 0;
+  const recoveryHookCalls: string[] = [];
+  const recoverEngine = new NovaAutonomyEngine({
+    policy: { maxRetriesPerRecoverableStep: 2 },
+    recoveryHook: async (step, code) => {
+      recoveryHookCalls.push(`${step.toolName}:${code}`);
+      return true;
+    },
+    executor: async (step) => {
+      if (step.toolName === "launch_app") {
+        transientAttempts += 1;
+        if (transientAttempts <= 1) {
+          return { success: false, output: "App not indexed yet", recoverable: true, errorCode: "APP_NOT_FOUND" };
+        }
+      }
+      return { success: true, output: `OK ${step.toolName}` };
+    },
+  });
+  const recRes = await recoverEngine.runGoal("Prepare my development environment");
+  assert.equal(recRes.status, "Completed");
+  assert.equal(transientAttempts, 2);
+  assert.equal(recoveryHookCalls.length, 1);
+  assert.equal(recRes.steps[2].recoveryAttempts?.length, 1);
+  assert.equal(recRes.steps[2].recoveryAttempts?.[0].succeeded, true);
+
+  // Retry limit stops infinite retries
+  let stuckAttempts = 0;
+  const limitEngine = new NovaAutonomyEngine({
+    policy: { maxRetriesPerRecoverableStep: 1 },
+    executor: async () => {
+      stuckAttempts += 1;
+      return { success: false, output: "Persistent network failure", recoverable: true, errorCode: "NETWORK_ERROR" };
+    },
+  });
+  const limitRes = await limitEngine.runGoal("Check my PC status");
+  assert.equal(limitRes.status, "Failed");
+  assert.equal(stuckAttempts, 2, "1 initial attempt + 1 bounded retry = 2 max attempts");
+});
+
+test("Phase 2 Autonomy: timeouts, non-idempotent guard, approval expiration/mutation, concurrency, partial completion & history persistence", async () => {
+  // 8. Per-step timeout cancels slow step & retries idempotent tool; never retries non-idempotent Level 3 tool
+  let slowCalls = 0;
+  const timeoutEngine = new NovaAutonomyEngine({
+    policy: { maxToolDurationMs: 45, maxRetriesPerRecoverableStep: 1 },
+    executor: async (_step, signal) => {
+      slowCalls += 1;
+      if (slowCalls === 1) {
+        return new Promise((resolve) => {
+          const t = setTimeout(() => resolve({ success: true, output: "too late" }), 400);
+          signal.addEventListener("abort", () => {
+            clearTimeout(t);
+            resolve({ success: false, output: "timed out" });
+          });
+        });
+      }
+      return { success: true, output: "Succeeded on retry after timeout" };
+    },
+  });
+  const toRes = await timeoutEngine.runGoal("Check my PC status");
+  assert.equal(toRes.status, "Completed");
+  assert.equal(slowCalls, 2);
+
+  // 9. Non-idempotent Level 3 step is NEVER blindly retried on failure
+  let moveAttempts = 0;
+  const noRetryL3Engine = new NovaAutonomyEngine({
+    policy: { maxRetriesPerRecoverableStep: 3 },
+    onApprovalRequested: (req) => {
+      noRetryL3Engine.respondToPendingApproval(true, req.payloadHash);
+    },
+    executor: async (step) => {
+      if (step.toolName === "organize_downloads_move") {
+        moveAttempts += 1;
+        return { success: false, output: "Disk busy", recoverable: true, errorCode: "IO_BUSY" };
+      }
+      return { success: true, output: "Inspected 5 files" };
+    },
+  });
+  const l3Fail = await noRetryL3Engine.runGoal("Help me organize my Downloads folder");
+  assert.equal(l3Fail.status, "PartiallyCompleted");
+  assert.equal(moveAttempts, 1, "Non-idempotent Level 3 action must never be blindly retried");
+
+  // 10. Approval expiration & planRevision mutation invalidation
+  const expireEngine = new NovaAutonomyEngine({
+    policy: { approvalTimeoutMs: 40 },
+    executor: async (step) => ({ success: true, output: `Ran ${step.toolName}` }),
+  });
+  const expiredRes = await expireEngine.runGoal("Help me organize my Downloads folder");
+  assert.equal(expiredRes.status, "PartiallyCompleted");
+  assert.ok(expiredRes.failureReason?.toLowerCase().includes("expired"));
+
+  const mutatedPlan = buildAutonomousPlan("Help me organize my Downloads folder");
+  const stepL3 = mutatedPlan.steps[1];
+  stepL3.approvedHash = computeCanonicalPayloadHash(stepL3.toolName, stepL3.target, stepL3.args, {
+    taskId: mutatedPlan.taskId,
+    stepId: stepL3.stepId,
+    planRevision: mutatedPlan.planRevision,
+  });
+  stepL3.approvalPlanRevision = mutatedPlan.planRevision;
+  assert.equal(
+    isStepApprovalValid(stepL3, { taskId: mutatedPlan.taskId, planRevision: mutatedPlan.planRevision }),
+    true
+  );
+  // Bumping planRevision invalidates prior approval
+  assert.equal(
+    isStepApprovalValid(stepL3, { taskId: mutatedPlan.taskId, planRevision: mutatedPlan.planRevision + 1 }),
+    false
+  );
+
+  // 11. Partial completion when optional step fails (steps 1-3 succeed, optional step 4 fails)
+  const partialEngine = new NovaAutonomyEngine({
+    policy: { maxRetriesPerRecoverableStep: 0 },
+    executor: async (step) => {
+      if (step.stepId === "step_4") {
+        return { success: false, output: "Chrome profile locked", recoverable: false };
+      }
+      return { success: true, output: `Done ${step.toolName}` };
+    },
+  });
+  const partialRes = await partialEngine.runGoal("Prepare my development environment");
+  assert.equal(partialRes.status, "PartiallyCompleted");
+  assert.equal(partialRes.steps[0].state, "Completed");
+  assert.equal(partialRes.steps[2].state, "Completed");
+  assert.equal(partialRes.steps[3].state, "Failed");
+  assert.equal(partialRes.steps[4].state, "Completed");
+
+  // 12. Concurrent task limit blocks overlapping second task
+  const concurrentEngine = new NovaAutonomyEngine({
+    policy: { maxConcurrentTasks: 1 },
+    executor: async () => {
+      await new Promise((r) => setTimeout(r, 60));
+      return { success: true, output: "ok" };
+    },
+  });
+  const firstRun = concurrentEngine.runGoal("Check my PC status");
+  const secondRun = await concurrentEngine.runGoal("Check my PC status");
+  assert.equal(secondRun.status, "Failed");
+  assert.ok(secondRun.failureReason?.includes("Concurrent task limit"));
+  const firstResult = await firstRun;
+  assert.equal(firstResult.status, "Completed");
+
+  // 13. Task history persistence (bounded, secret-redacted, strips Level 3 approvals) + safe Resume & Discard
+  const store = new MemoryTaskStore();
+  const resumeExecutions: string[] = [];
+  let approvalRequestsOnResume = 0;
+
+  const persistEngine1 = new NovaAutonomyEngine({
+    storage: store,
+    policy: { approvalTimeoutMs: 40, maxHistoryEntries: 5 },
+    executor: async (step) => {
+      resumeExecutions.push(`run1:${step.stepId}`);
+      return { success: true, output: `Inspected token=AIzaSySecret1234567890abcdefghij` };
+    },
+  });
+
+  // First run: step_1 completes, step_2 approval expires -> PartiallyCompleted & resumable
+  const interrupted = await persistEngine1.runGoal("Help me organize my Downloads folder");
+  assert.equal(interrupted.status, "PartiallyCompleted");
+  assert.equal(interrupted.resumable, true);
+
+  // Verify persisted storage redacted secrets and stripped Level 3 approvals
+  const savedRecords = store.load();
+  assert.equal(savedRecords.length, 1);
+  assert.equal(JSON.stringify(savedRecords).includes("AIzaSySecret"), false);
+  assert.equal(savedRecords[0].steps[1].approvedHash, undefined);
+
+  // Reload in a fresh engine instance -> resumeTask skips already-completed step_1 and STILL requires Level 3 approval for step_2
+  const persistEngine2 = new NovaAutonomyEngine({
+    storage: store,
+    onApprovalRequested: (req) => {
+      approvalRequestsOnResume += 1;
+      persistEngine2.respondToPendingApproval(true, req.payloadHash);
+    },
+    executor: async (step) => {
+      resumeExecutions.push(`run2:${step.stepId}`);
+      return { success: true, output: `Resumed ${step.toolName}` };
+    },
+  });
+
+  const resumed = await persistEngine2.resumeTask(interrupted.taskId);
+  assert.equal(resumed.status, "Completed");
+  assert.equal(approvalRequestsOnResume, 1, "Resuming MUST require fresh approval for Level 3 step");
+  assert.equal(resumeExecutions.includes("run2:step_1"), false, "Already-completed step_1 must not re-run on resume");
+  assert.equal(resumeExecutions.includes("run2:step_2"), true, "Pending step_2 must execute on resume");
+
+  // Discard removes task from history and storage
+  assert.equal(persistEngine2.discardTaskFromHistory(resumed.taskId), true);
+  assert.equal(persistEngine2.getHistory().length, 0);
+  assert.equal(store.load().length, 0);
+});
+
+test("Phase 2 native C#/XAML/CI compilation guards: Win32Native IntPtr, TodoItemRecord.DueAt, WindowsNotchPro XAML handlers, and dual-app Release workflow", () => {
+  const repoRoot = process.cwd();
+  const wnEngine = fs.readFileSync(path.join(repoRoot, "WindowsNotch/Services/NovaAutonomyEngine.cs"), "utf8");
+  const wnMainCs = fs.readFileSync(path.join(repoRoot, "WindowsNotch/MainWindow.xaml.cs"), "utf8");
+  const proXaml = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml"), "utf8");
+  const proAppXaml = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/App.xaml"), "utf8");
+  const proMainCs = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml.cs"), "utf8");
+  const workflowYml = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
+
+  // Guard against CS1503: Win32Native.GetOpenDesktopWindows expects IntPtr, never an int literal
+  assert.equal(
+    /Win32Native\.GetOpenDesktopWindows\(\s*\d+\s*\)/.test(wnEngine),
+    false,
+    "Win32Native.GetOpenDesktopWindows must receive IntPtr (e.g., IntPtr.Zero), not an int"
+  );
+  assert.ok(wnEngine.includes("Win32Native.GetOpenDesktopWindows(IntPtr.Zero)"));
+
+  // Guard against CS0117: TodoItemRecord uses DueAt (DateTimeOffset?), not DueAtIso, and SaveTodos()
+  assert.equal(wnMainCs.includes("DueAtIso"), false, "TodoItemRecord does not define DueAtIso; use DueAt");
+  assert.ok(wnMainCs.includes("DueAt = due"));
+  assert.ok(wnMainCs.includes("_settingsStore.SaveTodos()"));
+
+  // Guard WindowsNotchPro MainWindow.xaml: every event handler and StaticResource must exist
+  const eventAttrRegex = /\b(?:Click|KeyDown|PreviewKeyDown|TextChanged|ValueChanged|MouseEnter|MouseLeave|MouseLeftButtonUp|MouseLeftButtonDown|Loaded|Closing)="([A-Za-z0-9_]+)"/g;
+  const proHandlers = new Set([...proXaml.matchAll(eventAttrRegex)].map((m) => m[1]));
+  assert.ok(proHandlers.size >= 15, "Expected full set of WindowsNotchPro MainWindow.xaml event handlers");
+  for (const handler of proHandlers) {
+    assert.equal(
+      new RegExp(`\\bvoid\\s+${handler}\\s*\\(`).test(proMainCs),
+      true,
+      `Missing C# event handler in WindowsNotchPro/MainWindow.xaml.cs: ${handler}`
+    );
+  }
+
+  const proDefinedKeys = new Set([
+    ...[...proAppXaml.matchAll(/x:Key="([^"]+)"/g)].map((m) => m[1]),
+    ...[...proXaml.matchAll(/x:Key="([^"]+)"/g)].map((m) => m[1]),
+  ]);
+  const proUsedKeys = new Set([...proXaml.matchAll(/\{StaticResource\s+([^}]+)\}/g)].map((m) => m[1].trim()));
+  for (const key of proUsedKeys) {
+    assert.equal(proDefinedKeys.has(key), true, `Missing StaticResource in WindowsNotchPro: ${key}`);
+  }
+
+  // Guard WindowsNotchPro layout sizing accounts for AutonomyTaskBanner
+  assert.ok(proMainCs.includes("AutonomyTaskBanner?.Visibility == Visibility.Visible"));
+
+  // Guard CI Release workflow builds BOTH WindowsNotch and WindowsNotchPro in Release mode
+  assert.ok(workflowYml.includes("dotnet build WindowsNotchPro\\WindowsNotchPro.csproj"));
+  assert.ok(workflowYml.includes("dotnet publish WindowsNotch\\WindowsNotch.csproj"));
+});
