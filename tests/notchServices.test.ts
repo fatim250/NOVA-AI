@@ -2655,6 +2655,16 @@ test("Built-In Update System cross-target parity: NovaUpdater, WindowsNotch, Win
   assert.ok(updaterCs.includes("RestoreBackup"));
   assert.ok(updaterCs.includes("CopyDirectoryConfined"));
   assert.ok(updaterCs.includes("FixedTimeHexEquals"));
+  // Guard against CS0165: never short-circuit || before out var validationError
+  assert.equal(updaterCs.includes("plan is null || !ValidatePlan"), false, "NovaUpdater must check plan is null before ValidatePlan out var (prevents CS0165)");
+
+  // Guard against CS1061: AuditAndUndoService must expose Record(string, string)
+  const wnAudit = fs.readFileSync(path.join(repoRoot, "WindowsNotch/Services/AuditAndUndoService.cs"), "utf8");
+  assert.ok(wnAudit.includes("public AuditRecord Record(string category, string summary)"), "AuditAndUndoService must define Record(string, string)");
+
+  // Guard WindowsNotchPro SettingsStore.Normalize preserves update policy fields
+  const proSettingsStore = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/Services/SettingsStore.cs"), "utf8");
+  assert.ok(proSettingsStore.includes("LastUpdateCheckUtc = raw.LastUpdateCheckUtc"), "WindowsNotchPro SettingsStore.Normalize must preserve update policy fields");
 
   // 2. Both native WPF apps have isolated NovaUpdateService with WinVerifyTrust, IncrementalHash, Zip-Slip & NovaUpdater launch
   for (const [dir, expectedProduct, expectedExe, forbiddenExe] of [

@@ -188,6 +188,16 @@ public sealed class SettingsStore
             StartWithWindows = raw.StartWithWindows,
             FocusMinutes = Math.Clamp(raw.FocusMinutes <= 0 ? 25 : raw.FocusMinutes, 1, 180),
             KeepAwakeUseMousePatrol = raw.KeepAwakeUseMousePatrol,
+            UpdateChannel = string.Equals(raw.UpdateChannel?.Trim(), "prerelease", StringComparison.OrdinalIgnoreCase)
+                ? "prerelease"
+                : "stable",
+            AutoUpdatesEnabled = raw.AutoUpdatesEnabled,
+            ManualUpdatesOnly = raw.ManualUpdatesOnly,
+            NotifyOnUpdateAvailable = raw.NotifyOnUpdateAvailable,
+            AskBeforeDownloadUpdate = raw.AskBeforeDownloadUpdate,
+            AskBeforeInstallUpdate = raw.AskBeforeInstallUpdate,
+            RequireSignedUpdates = raw.RequireSignedUpdates,
+            LastUpdateCheckUtc = raw.LastUpdateCheckUtc ?? string.Empty,
         };
     }
 }

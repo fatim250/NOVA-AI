@@ -84,6 +84,9 @@ public sealed class AuditAndUndoService
         return rec;
     }
 
+    public AuditRecord Record(string category, string summary) =>
+        Append(category, summary, undoable: false);
+
     public IReadOnlyList<AuditRecord> GetRecent(int maxCount = 20)
     {
         lock (_sync)

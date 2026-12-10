@@ -75,9 +75,14 @@ internal static class Program
             return 3;
         }
 
-        if (plan is null || !ValidatePlan(plan, out var validationError))
+        if (plan is null)
         {
-            if (plan is not null && !string.IsNullOrWhiteSpace(plan.StatusFilePath))
+            return 4;
+        }
+
+        if (!ValidatePlan(plan, out var validationError))
+        {
+            if (!string.IsNullOrWhiteSpace(plan.StatusFilePath))
             {
                 WriteStatus(plan.StatusFilePath, new UpdaterStatusRecord
                 {
