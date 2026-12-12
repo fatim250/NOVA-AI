@@ -151,8 +151,8 @@ export default function App() {
       });
       memoryManagerRef.current.addEntry({
         category: "projects",
-        title: "NOVA-AI v4.1.0",
-        content: "Windows desktop assistant with dual WPF builds (WindowsNotch & WindowsNotchPro) and Phase 3 context intelligence.",
+        title: "NOVA-AI v4.2.0",
+        content: "Windows desktop assistant with dual WPF builds (WindowsNotch & WindowsNotchPro), context intelligence, and Personal Messaging Intelligence.",
         source: "user_explicit",
         approvedByUser: true,
       });
@@ -3069,7 +3069,7 @@ export default function App() {
                 <p className="text-sm text-slate-300/90 leading-relaxed max-w-xl">
                   Press <span className="font-mono text-sky-200">Ctrl+Shift+G</span> to fix typos in
                   the scratchpad on the right, open the{" "}
-                  <span className="font-mono text-sky-200">NOVA 4.1.0 Workspace</span> for Privacy
+                  <span className="font-mono text-sky-200">NOVA 4.2.0 Workspace</span> for Privacy
                   Modes, 6-Category Memory &amp; Multi-Provider AI, or press{" "}
                   <span className="font-mono text-sky-200">Ctrl+Alt+P</span> for Weather &amp;
                   Christmas Standby.

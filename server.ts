@@ -800,6 +800,7 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
+      "RELEASE_NOTES_v4.2.0.md",
       "RELEASE_NOTES_v4.1.0.md",
       "WindowsNotch/WindowsNotch.csproj",
       "WindowsNotch/app.manifest",
@@ -833,10 +834,12 @@ async function startServer() {
       "WindowsNotch/Services/AuditAndUndoService.cs",
       "WindowsNotch/Services/NovaAutonomyEngine.cs",
       "WindowsNotch/Services/NovaPhase3IntelligenceService.cs",
+      "WindowsNotch/Services/NovaMessagingIntelligenceService.cs",
       "WindowsNotchPro/WindowsNotchPro.csproj",
       "WindowsNotchPro/Services/AiBrainService.cs",
       "WindowsNotchPro/Services/NovaAutonomyEngine.cs",
       "WindowsNotchPro/Services/NovaContextIntelligenceService.cs",
+      "WindowsNotchPro/Services/NovaMessagingIntelligenceService.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
     for (const relPath of allowlistedFiles) {
@@ -848,15 +851,15 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "4.1.0", files });
+    res.json({ version: "4.2.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "4.1.0",
-      latestVersion: "4.1.0",
+      currentVersion: "4.2.0",
+      latestVersion: "4.2.0",
       upToDate: true,
-      releaseName: "NOVA-AI 4.1.0 — Context Intelligence, Privacy Modes, 6-Category Memory & Multi-Provider AI",
+      releaseName: "NOVA-AI 4.2.0 — Personal Messaging Intelligence, Official Meta Connectors & Reply Assistant",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
@@ -1366,7 +1369,7 @@ async function startServer() {
   app.get("/api/providers/status", async (_req, res) => {
     const geminiDiscovery = await fetchDynamicGeminiModels(false);
     res.json({
-      version: "4.1.0",
+      version: "4.2.0",
       providers: getServerProviderCatalog(geminiDiscovery.models, geminiDiscovery.source),
       checkedAt: new Date().toISOString(),
     });
@@ -1472,7 +1475,7 @@ async function startServer() {
 
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "NOVA-AI-Updater/4.1.0",
+      "User-Agent": "NOVA-AI-Updater/4.2.0",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     const ghToken = process.env.GITHUB_TOKEN?.trim();
@@ -1633,7 +1636,7 @@ async function startServer() {
     const installedVersion =
       typeof req.query.installedVersion === "string" && parseSemVer(req.query.installedVersion)
         ? req.query.installedVersion.trim().replace(/^v/i, "")
-        : "4.1.0";
+        : "4.2.0";
     const force = req.query.force === "1" || req.query.force === "true";
 
     const cachedEntry = updateCache.get(channel);
@@ -2594,7 +2597,7 @@ Live desktop state: ${contextSummary}`;
     const ai = getGeminiClient();
     res.json({
       brand: "NOVA-AI — Your computer. Your assistant. Your control.",
-      version: "4.1.0",
+      version: "4.2.0",
       runtimeRole: "web_simulator_and_api_backend",
       nativeWindowsExecution: false,
       sdk: "@google/genai",
