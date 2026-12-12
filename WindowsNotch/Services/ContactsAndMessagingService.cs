@@ -249,8 +249,10 @@ public sealed class ContactsAndMessagingService
 
         try
         {
-            var url = $"https://graph.instagram.com/v21.0/me/conversations?platform=instagram&fields=id,participants,messages.limit(3){{message,from,created_time}}&access_token={Uri.EscapeDataString(accessToken.Trim())}";
-            using var resp = await Http.GetAsync(url);
+            const string url = "https://graph.instagram.com/v21.0/me/conversations?platform=instagram&fields=id,participants,messages.limit(5){message,from,created_time}";
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken.Trim());
+            using var resp = await Http.SendAsync(req);
             if (!resp.IsSuccessStatusCode) return results;
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
@@ -276,7 +278,10 @@ public sealed class ContactsAndMessagingService
                         senderName = fromEl.TryGetProperty("username", out var fun) ? fun.GetString() ?? senderName
                             : (fromEl.TryGetProperty("name", out var fn) ? fn.GetString() ?? senderName : senderName);
                     }
-                    string ts = DateTime.Now.ToString("HH:mm");
+                    string rawCreated = m.TryGetProperty("created_time", out var ctEl) ? ctEl.GetString() ?? "" : "";
+                    string ts = DateTimeOffset.TryParse(rawCreated, out var parsedTs)
+                        ? parsedTs.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                        : "Unknown time";
                     results.Add(new InstagramDmMessage(convId, senderId, senderName, text, ts));
                 }
             }
@@ -296,11 +301,12 @@ public sealed class ContactsAndMessagingService
                 ["recipient"] = new JsonObject { ["id"] = recipientId },
                 ["message"] = new JsonObject { ["text"] = text }
             };
-            var url = $"https://graph.instagram.com/v21.0/me/messages?access_token={Uri.EscapeDataString(accessToken.Trim())}";
+            const string url = "https://graph.instagram.com/v21.0/me/messages";
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
             {
                 Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
             };
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken.Trim());
             using var resp = await Http.SendAsync(req);
             if (resp.IsSuccessStatusCode)
             {

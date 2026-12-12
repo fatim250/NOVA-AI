@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { NovaNextGenTab } from "./NovaNextGenTab";
+import { NovaMessagingCenter } from "./NovaMessagingCenter";
 import type { AutonomyTaskRecord } from "../utils/novaAutonomyEngine";
 import {
   DEVICE_INTEGRATION_REGISTRY,
@@ -1117,10 +1118,15 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
             {/* TAB 4: AUTHORIZED MESSAGES & DOCUMENTS */}
             {tab === "messages" && (
               <div className="space-y-6">
-                <div>
-                  <h2 className="text-base font-semibold text-white">Authorized Message & Document Intelligence</h2>
+                <NovaMessagingCenter
+                  privacyMode={privacyState.mode}
+                  authorizedMessagesEnabled={privacyState.scopes.authorizedMessages}
+                />
+
+                <div className="pt-4 border-t border-white/10">
+                  <h2 className="text-base font-semibold text-white">Quick Shared Text & Document Intelligence</h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    Works with official APIs, authorized notification previews, or content you explicitly paste or upload. Sending always requires exact recipient + body approval.
+                    Fast single-message rewrite/translation tool and ephemeral document or image analysis.
                   </p>
                 </div>
 
