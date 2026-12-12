@@ -19,11 +19,13 @@ import {
   Send,
   Shield,
   Smartphone,
+  Sparkles,
   Square,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
+import { NovaNextGenTab } from "./NovaNextGenTab";
 import type { AutonomyTaskRecord } from "../utils/novaAutonomyEngine";
 import {
   DEVICE_INTEGRATION_REGISTRY,
@@ -63,6 +65,7 @@ type WorkspaceTab =
   | "messages"
   | "providers"
   | "proactive"
+  | "nextgen"
   | "updates"
   | "about";
 
@@ -387,6 +390,7 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
     { id: "messages", label: "Messages & Docs", icon: <MessageSquare className="w-4 h-4" /> },
     { id: "providers", label: "AI Providers", icon: <Cpu className="w-4 h-4" /> },
     { id: "proactive", label: "Proactive & Devices", icon: <Bell className="w-4 h-4" /> },
+    { id: "nextgen", label: "Next-Gen Agent", icon: <Sparkles className="w-4 h-4" /> },
     { id: "updates", label: "Updates", icon: <Download className="w-4 h-4" /> },
     { id: "about", label: `About ${NOVA_APP_VERSION}`, icon: <Info className="w-4 h-4" /> },
   ];
@@ -1990,6 +1994,9 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
                 </div>
               </div>
             )}
+
+            {/* TAB: NEXT-GEN AGENT, SKILLS & MCP */}
+            {tab === "nextgen" && <NovaNextGenTab />}
 
             {/* TAB 8: ABOUT 4.1.0 */}
             {tab === "about" && (

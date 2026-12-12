@@ -342,7 +342,7 @@ public sealed class AiBrainService
         {
             throw new InvalidOperationException($"Google Gemini model '{model}' is deprecated or unsupported. Choose gemini-4-hydrogen or gemini-3.5-flash-lite.");
         }
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent";
 
         var contents = _history
             .Where(h => h.Role is "user" or "assistant")
@@ -375,7 +375,7 @@ public sealed class AiBrainService
             payload["generationConfig"] = new { maxOutputTokens = 360 };
         }
 
-        using var doc = await PostJsonAsync(url, payload, bearerToken: null, providerLabel: "Google Gemini", model: model);
+        using var doc = await PostJsonAsync(url, payload, bearerToken: null, providerLabel: "Google Gemini", model: model, apiKeyHeaderName: "x-goog-api-key", apiKeyHeaderValue: apiKey);
         var (text, fnName, fnArgs) = ParseGeminiResponse(doc.RootElement);
 
         if (!string.IsNullOrEmpty(fnName))
@@ -425,7 +425,7 @@ public sealed class AiBrainService
                 followUpPayload["generationConfig"] = new { maxOutputTokens = 240 };
             }
 
-            using var followDoc = await PostJsonAsync(url, followUpPayload, bearerToken: null, providerLabel: "Google Gemini", model: model);
+            using var followDoc = await PostJsonAsync(url, followUpPayload, bearerToken: null, providerLabel: "Google Gemini", model: model, apiKeyHeaderName: "x-goog-api-key", apiKeyHeaderValue: apiKey);
             var (finalText, _, _) = ParseGeminiResponse(followDoc.RootElement);
             return (string.IsNullOrWhiteSpace(finalText) ? toolResult : finalText, trace);
         }
@@ -545,13 +545,24 @@ public sealed class AiBrainService
         return ("No response from Anthropic.", null);
     }
 
-    private static async Task<JsonDocument> PostJsonAsync(string url, object payload, string? bearerToken, string providerLabel, string model)
+    private static async Task<JsonDocument> PostJsonAsync(
+        string url,
+        object payload,
+        string? bearerToken,
+        string providerLabel,
+        string model,
+        string? apiKeyHeaderName = null,
+        string? apiKeyHeaderValue = null)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, url);
         req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         if (!string.IsNullOrWhiteSpace(bearerToken))
         {
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        }
+        if (!string.IsNullOrWhiteSpace(apiKeyHeaderName) && !string.IsNullOrWhiteSpace(apiKeyHeaderValue))
+        {
+            req.Headers.TryAddWithoutValidation(apiKeyHeaderName, apiKeyHeaderValue.Trim());
         }
 
         using var resp = await Http.SendAsync(req);

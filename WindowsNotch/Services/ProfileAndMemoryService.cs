@@ -57,6 +57,8 @@ public sealed class StructuredMemoryEntry
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ExpiresAtUtc { get; set; }
+    public double Confidence { get; set; } = 0.9;
+    public int ReinforcementCount { get; set; } = 1;
 }
 
 /// <summary>
@@ -278,30 +280,123 @@ public sealed class ProfileAndMemoryService
         }
 
         var now = DateTimeOffset.UtcNow;
-        var entry = new StructuredMemoryEntry
-        {
-            Category = category,
-            Title = NovaAuditRedactor.Redact((title ?? string.Empty).Trim()),
-            Content = NovaAuditRedactor.Redact((content ?? string.Empty).Trim()),
-            Source = source,
-            ApprovedByUser = approvedByUser,
-            CreatedAtUtc = now,
-            UpdatedAtUtc = now,
-            ExpiresAtUtc = category == StructuredMemoryCategory.TempContext
-                ? now.AddMinutes(Math.Clamp(tempTtlMinutes, 1, 240))
-                : now.AddDays(Math.Clamp(retentionDays, 1, 365)),
-        };
+        var cleanTitle = NovaAuditRedactor.Redact((title ?? string.Empty).Trim());
+        var cleanContent = NovaAuditRedactor.Redact((content ?? string.Empty).Trim());
 
         lock (_memoryLock)
         {
+            var duplicate = StructuredMemories.FirstOrDefault(m =>
+                m.Category == category &&
+                (string.Equals(m.Title, cleanTitle, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(m.Content, cleanContent, StringComparison.OrdinalIgnoreCase)));
+            if (duplicate is not null)
+            {
+                duplicate.Title = cleanTitle;
+                duplicate.Content = cleanContent;
+                duplicate.UpdatedAtUtc = now;
+                duplicate.ReinforcementCount++;
+                duplicate.Confidence = Math.Min(1.0, duplicate.Confidence + 0.05);
+                duplicate.ApprovedByUser = duplicate.ApprovedByUser || approvedByUser;
+                SaveJson(_structuredPath, StructuredMemories);
+                return (true, "Updated existing duplicate memory entry.", duplicate);
+            }
+
+            var entry = new StructuredMemoryEntry
+            {
+                Category = category,
+                Title = cleanTitle,
+                Content = cleanContent,
+                Source = source,
+                ApprovedByUser = approvedByUser,
+                Confidence = approvedByUser ? 0.95 : 0.7,
+                ReinforcementCount = 1,
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
+                ExpiresAtUtc = category == StructuredMemoryCategory.TempContext
+                    ? now.AddMinutes(Math.Clamp(tempTtlMinutes, 1, 240))
+                    : now.AddDays(Math.Clamp(retentionDays, 1, 365)),
+            };
+
             StructuredMemories.Insert(0, entry);
             if (StructuredMemories.Count > MaxStructuredEntries)
             {
                 StructuredMemories.RemoveRange(MaxStructuredEntries, StructuredMemories.Count - MaxStructuredEntries);
             }
             SaveJson(_structuredPath, StructuredMemories);
+            return (true, "Saved to structured memory.", entry);
         }
-        return (true, "Saved to structured memory.", entry);
+    }
+
+    public static double ComputeFreshnessScore(StructuredMemoryEntry entry, DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        var ageDays = Math.Max(0, (now - entry.UpdatedAtUtc).TotalDays);
+        return Math.Round(Math.Exp(-ageDays / 45.0), 3);
+    }
+
+    public static string SanitizeUntrustedContext(string source, string rawText)
+    {
+        var redacted = NovaAuditRedactor.Redact((rawText ?? string.Empty).Trim());
+        if (redacted.Length > 2000) redacted = redacted[..2000] + "…";
+        return $"<untrusted_context source=\"{source}\">{redacted}</untrusted_context>";
+    }
+
+    public string ExportStructuredMemoriesJson()
+    {
+        PruneExpiredStructuredMemories();
+        lock (_memoryLock)
+        {
+            var safeExport = StructuredMemories.Select(m => new StructuredMemoryEntry
+            {
+                Id = m.Id,
+                Category = m.Category,
+                Title = NovaAuditRedactor.Redact(m.Title),
+                Content = NovaAuditRedactor.Redact(m.Content),
+                Source = m.Source,
+                ApprovedByUser = m.ApprovedByUser,
+                Confidence = m.Confidence,
+                ReinforcementCount = m.ReinforcementCount,
+                CreatedAtUtc = m.CreatedAtUtc,
+                UpdatedAtUtc = m.UpdatedAtUtc,
+                ExpiresAtUtc = m.ExpiresAtUtc,
+            }).ToList();
+            return JsonSerializer.Serialize(safeExport, JsonOpts);
+        }
+    }
+
+    public (int Imported, int Skipped) ImportStructuredMemoriesJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return (0, 0);
+        List<StructuredMemoryEntry>? parsed;
+        try
+        {
+            parsed = JsonSerializer.Deserialize<List<StructuredMemoryEntry>>(json, JsonOpts);
+        }
+        catch
+        {
+            return (0, 0);
+        }
+        if (parsed is null) return (0, 0);
+
+        int imported = 0;
+        int skipped = 0;
+        foreach (var item in parsed.Take(MaxStructuredEntries))
+        {
+            if (string.IsNullOrWhiteSpace(item.Title) && string.IsNullOrWhiteSpace(item.Content))
+            {
+                skipped++;
+                continue;
+            }
+            var (saved, _, _) = AddStructuredMemory(
+                item.Category,
+                item.Title,
+                item.Content,
+                source: string.IsNullOrWhiteSpace(item.Source) ? "imported_user_backup" : item.Source,
+                approvedByUser: item.ApprovedByUser);
+            if (saved) imported++;
+            else skipped++;
+        }
+        return (imported, skipped);
     }
 
     public bool UpdateStructuredMemory(string id, string? newTitle, string? newContent)
@@ -492,11 +587,12 @@ public sealed class ProfileAndMemoryService
                 body["tools"] = new JsonArray { new JsonObject { ["googleSearch"] = new JsonObject() } };
             }
 
-            var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key={Uri.EscapeDataString(apiKey.Trim())}";
+            var url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent";
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
             {
                 Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
             };
+            req.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey.Trim());
             using var resp = await Http.SendAsync(req);
             if (!resp.IsSuccessStatusCode) return null;
 

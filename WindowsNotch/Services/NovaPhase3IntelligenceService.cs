@@ -527,7 +527,7 @@ public sealed class NovaPhase3IntelligenceService : IDisposable
             {
                 throw new InvalidOperationException($"Google Gemini model '{chosen}' is deprecated or unsupported. Choose gemini-4-hydrogen or gemini-3.5-flash-lite.");
             }
-            var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(chosen)}:generateContent?key={Uri.EscapeDataString(key)}";
+            var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(chosen)}:generateContent";
             object payload = Gemini4Models.Contains(chosen)
                 ? new
                 {
@@ -540,8 +540,12 @@ public sealed class NovaPhase3IntelligenceService : IDisposable
                     contents = new[] { new { role = "user", parts = new[] { new { text = userPrompt } } } },
                     generationConfig = new { maxOutputTokens = 700 },
                 };
-            using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-            using var resp = await Http.PostAsync(url, content, ct);
+            using var req = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
+            };
+            req.Headers.TryAddWithoutValidation("x-goog-api-key", key.Trim());
+            using var resp = await Http.SendAsync(req, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
             {
