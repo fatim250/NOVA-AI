@@ -3,19 +3,21 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnMainWindowClose">
   <Application.Resources>
-    <SolidColorBrush x:Key="SmokedGlassBrush" Color="#EE0C0F14"/>
-    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#14FFFFFF"/>
-    <SolidColorBrush x:Key="CardSurfaceHoverBrush" Color="#24FFFFFF"/>
-    <SolidColorBrush x:Key="InputSurfaceBrush" Color="#6604060A"/>
-    <SolidColorBrush x:Key="GlassBorderBrush" Color="#28FFFFFF"/>
+    <SolidColorBrush x:Key="SmokedGlassBrush" Color="#F0080A0F"/>
+    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#16131823"/>
+    <SolidColorBrush x:Key="CardSurfaceHoverBrush" Color="#28171D2B"/>
+    <SolidColorBrush x:Key="InputSurfaceBrush" Color="#B0080A0F"/>
+    <SolidColorBrush x:Key="GlassBorderBrush" Color="#24FFFFFF"/>
     <SolidColorBrush x:Key="AccentBorderBrush" Color="#6638BDF8"/>
     <SolidColorBrush x:Key="PrimaryInkBrush" Color="#F8FAFC"/>
     <SolidColorBrush x:Key="SecondaryInkBrush" Color="#CBD5E1"/>
     <SolidColorBrush x:Key="MutedInkBrush" Color="#94A3B8"/>
     <SolidColorBrush x:Key="AccentCyanBrush" Color="#38BDF8"/>
-    <SolidColorBrush x:Key="AccentCyanBgBrush" Color="#3338BDF8"/>
-    <SolidColorBrush x:Key="AccentEmeraldBrush" Color="#4ADE80"/>
-    <SolidColorBrush x:Key="AccentEmeraldBgBrush" Color="#2E4ADE80"/>
+    <SolidColorBrush x:Key="AccentCyanBgBrush" Color="#2E38BDF8"/>
+    <SolidColorBrush x:Key="AccentVioletBrush" Color="#8B5CF6"/>
+    <SolidColorBrush x:Key="AccentVioletBgBrush" Color="#288B5CF6"/>
+    <SolidColorBrush x:Key="AccentEmeraldBrush" Color="#34D399"/>
+    <SolidColorBrush x:Key="AccentEmeraldBgBrush" Color="#2E34D399"/>
     <SolidColorBrush x:Key="AccentAmberBrush" Color="#FBBF24"/>
     <SolidColorBrush x:Key="AccentWarmCoralBrush" Color="#EFA070"/>
     <SolidColorBrush x:Key="AccentRoseBrush" Color="#FB7185"/>

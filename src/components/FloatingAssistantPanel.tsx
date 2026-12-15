@@ -46,10 +46,10 @@ export const FloatingAssistantPanel: React.FC<FloatingAssistantPanelProps> = ({
 
   return (
     <div
-      className="fixed bottom-5 right-5 z-40 w-[340px] rounded-xl bg-[#0E131D]/95 border border-white/12 shadow-2xl backdrop-blur-md text-slate-100 overflow-hidden"
+      className="fixed bottom-5 right-5 z-40 w-[340px] rounded-xl bg-[#0D1017]/96 border border-white/[0.12] shadow-[0_22px_54px_-12px_rgba(0,0,0,0.85)] backdrop-blur-xl text-slate-100 overflow-hidden nova-panel-enter"
       aria-label="NOVA Floating Assistant"
     >
-      <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between gap-2 bg-[#121826]">
+      <div className="px-3.5 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2 bg-[#131823]">
         <div className="flex items-center gap-2 min-w-0">
           <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
           <span className="text-xs font-semibold text-white truncate">NOVA Assistant</span>

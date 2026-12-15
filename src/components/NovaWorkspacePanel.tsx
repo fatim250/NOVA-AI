@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Settings,
   Shield,
   Smartphone,
   Sparkles,
@@ -30,8 +31,10 @@ import {
 import { NovaNextGenTab } from "./NovaNextGenTab";
 import { NovaMessagingCenter } from "./NovaMessagingCenter";
 import { NovaDeveloperAndAdaptiveTab } from "./NovaDeveloperAndAdaptiveTab";
+import { NovaSettingsSection } from "./NovaSettingsSection";
 import { NovaCoreOrchestrator, type AdaptiveModeId, type AdaptiveWorkspaceRecommendation } from "../utils/novaCoreArchitecture";
 import type { AutonomyTaskRecord } from "../utils/novaAutonomyEngine";
+import type { WindowsNotchSettings } from "../types/windowsNotch";
 import {
   DEVICE_INTEGRATION_REGISTRY,
   MEMORY_CATEGORY_LABELS,
@@ -63,7 +66,7 @@ import {
   type UpdateState,
 } from "../utils/novaUpdateEngine";
 
-type WorkspaceTab =
+export type WorkspaceTab =
   | "privacy"
   | "tasks"
   | "memory"
@@ -73,11 +76,15 @@ type WorkspaceTab =
   | "nextgen"
   | "dev_workspace"
   | "updates"
+  | "settings"
   | "about";
 
 interface NovaWorkspacePanelProps {
   open: boolean;
+  initialTab?: WorkspaceTab;
   onClose: () => void;
+  settings?: WindowsNotchSettings;
+  onUpdateSettings?: (patch: Partial<WindowsNotchSettings>) => void;
   privacyState: PrivacyControlState;
   contextSnapshot: ContextSnapshot;
   availableWindows: string[];
@@ -161,7 +168,10 @@ const MEMORY_CATEGORIES: StructuredMemoryCategory[] = [
 
 export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
   open,
+  initialTab,
   onClose,
+  settings,
+  onUpdateSettings,
   privacyState,
   contextSnapshot,
   availableWindows,
@@ -218,7 +228,7 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
   isMediaPlaying = false,
   mediaTitle,
 }) => {
-  const [tab, setTab] = useState<WorkspaceTab>("privacy");
+  const [tab, setTab] = useState<WorkspaceTab>(initialTab ?? "privacy");
   const [selectedWin, setSelectedWin] = useState(availableWindows[0] ?? "Visual Studio Code — App.tsx");
 
   // Schedule form
@@ -463,6 +473,12 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
   ]);
 
   useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
     if (open) {
       void onRefreshProviderStatus();
     }
@@ -470,17 +486,31 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
 
   if (!open) return null;
 
-  const navItems: Array<{ id: WorkspaceTab; label: string; icon: React.ReactNode }> = [
-    { id: "privacy", label: "Privacy & Context", icon: <Shield className="w-4 h-4" /> },
-    { id: "dev_workspace", label: "Dev & Adaptive", icon: <Code2 className="w-4 h-4" /> },
-    { id: "tasks", label: "Tasks & Schedule", icon: <CalendarClock className="w-4 h-4" /> },
-    { id: "memory", label: "Memory", icon: <Brain className="w-4 h-4" /> },
-    { id: "messages", label: "Messages & Docs", icon: <MessageSquare className="w-4 h-4" /> },
-    { id: "providers", label: "AI Providers", icon: <Cpu className="w-4 h-4" /> },
-    { id: "proactive", label: "Proactive & Devices", icon: <Bell className="w-4 h-4" /> },
-    { id: "nextgen", label: "Next-Gen Agent", icon: <Sparkles className="w-4 h-4" /> },
-    { id: "updates", label: "Updates", icon: <Download className="w-4 h-4" /> },
-    { id: "about", label: `About ${NOVA_APP_VERSION}`, icon: <Info className="w-4 h-4" /> },
+  const navGroups: Array<{
+    heading: string;
+    items: Array<{ id: WorkspaceTab; label: string; icon: React.ReactNode }>;
+  }> = [
+    {
+      heading: "Workspaces",
+      items: [
+        { id: "dev_workspace", label: "Dev & Adaptive", icon: <Code2 className="w-4 h-4" /> },
+        { id: "messages", label: "Messages & Docs", icon: <MessageSquare className="w-4 h-4" /> },
+        { id: "tasks", label: "Tasks & Schedule", icon: <CalendarClock className="w-4 h-4" /> },
+        { id: "memory", label: "Memory", icon: <Brain className="w-4 h-4" /> },
+        { id: "providers", label: "AI Providers", icon: <Cpu className="w-4 h-4" /> },
+        { id: "proactive", label: "Proactive & Devices", icon: <Bell className="w-4 h-4" /> },
+        { id: "nextgen", label: "Next-Gen Agent", icon: <Sparkles className="w-4 h-4" /> },
+      ],
+    },
+    {
+      heading: "System & Controls",
+      items: [
+        { id: "privacy", label: "Privacy & Context", icon: <Shield className="w-4 h-4" /> },
+        { id: "settings", label: "Settings", icon: <Settings className="w-4 h-4" /> },
+        { id: "updates", label: "Updates", icon: <Download className="w-4 h-4" /> },
+        { id: "about", label: `About ${NOVA_APP_VERSION}`, icon: <Info className="w-4 h-4" /> },
+      ],
+    },
   ];
 
   const handleRunContextAssist = async (action: "summarize" | "rewrite_professional" | "translate") => {
@@ -606,9 +636,9 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
       aria-modal="true"
       aria-label="NOVA-AI Independent Desktop Workspace"
     >
-      <div className="w-full max-w-5xl h-[84vh] bg-[#0B0E14] border border-white/10 rounded-xl shadow-2xl flex flex-col overflow-hidden text-slate-100">
+      <div className="w-full max-w-5xl h-[85vh] bg-[#080A0F] border border-white/[0.12] rounded-2xl shadow-[0_28px_72px_-12px_rgba(0,0,0,0.88)] flex flex-col overflow-hidden text-slate-100 nova-panel-enter">
         {/* Top Bar */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#101520]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08] bg-[#0D1017]">
           <div className="flex items-center gap-3 min-w-0">
             <span className="text-sm font-semibold tracking-tight text-white">NOVA Workspace</span>
             <span className="text-xs text-slate-400 font-mono tabular-nums">
@@ -620,7 +650,7 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
               <button
                 type="button"
                 onClick={() => setTab(adaptiveState.recommendation.recommendedWorkspaceTab)}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md bg-sky-500/15 text-sky-200 border border-sky-400/30 hover:bg-sky-500/25 whitespace-nowrap"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-lg bg-sky-500/15 text-sky-200 border border-sky-400/30 hover:bg-sky-500/25 whitespace-nowrap cursor-pointer"
                 title={adaptiveState.recommendation.adaptationReason}
               >
                 <Layers className="w-3 h-3" />
@@ -631,7 +661,7 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
               <button
                 type="button"
                 onClick={onStopCapture}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-rose-500/20 text-rose-200 border border-rose-400/30 hover:bg-rose-500/30 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-rose-500/20 text-rose-200 border border-rose-400/30 hover:bg-rose-500/30 whitespace-nowrap cursor-pointer"
               >
                 <Square className="w-3 h-3" />
                 Stop Capture
@@ -640,7 +670,7 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/5"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
               aria-label="Close workspace"
             >
               <X className="w-4 h-4" />
@@ -650,26 +680,35 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
 
         {/* Main Body: Left Rail + Content */}
         <div className="flex flex-1 min-h-0">
-          <aside className="w-52 shrink-0 border-r border-white/10 bg-[#0E121B] p-3 flex flex-col justify-between">
-            <nav className="space-y-1">
-              {navItems.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                      active
-                        ? "bg-sky-500/15 text-sky-200 border border-sky-400/25"
-                        : "text-slate-400 hover:text-slate-100 hover:bg-white/5 border border-transparent"
-                    }`}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+          <aside className="w-56 shrink-0 border-r border-white/[0.08] bg-[#0B0E14] p-3 flex flex-col justify-between overflow-y-auto">
+            <nav className="space-y-4">
+              {navGroups.map((group) => (
+                <div key={group.heading} className="space-y-1">
+                  <div className="px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                    {group.heading}
+                  </div>
+                  <div className="space-y-0.5">
+                    {group.items.map((item) => {
+                      const active = tab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setTab(item.id)}
+                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                            active
+                              ? "bg-sky-500/16 text-white border border-sky-400/30"
+                              : "text-slate-400 hover:text-slate-100 hover:bg-white/[0.04] border border-transparent"
+                          }`}
+                        >
+                          <span className={active ? "text-sky-300" : "text-slate-400"}>{item.icon}</span>
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </nav>
 
             <div className="pt-3 border-t border-white/10 space-y-2 text-[11px] text-slate-400">
@@ -2117,6 +2156,33 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
 
             {/* TAB: NEXT-GEN AGENT, SKILLS & MCP */}
             {tab === "nextgen" && <NovaNextGenTab />}
+
+            {/* TAB: UNIFIED SETTINGS & PERSONALIZATION */}
+            {tab === "settings" && settings && onUpdateSettings && (
+              <NovaSettingsSection
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                privacyState={privacyState}
+                onSetPrivacyMode={onSetPrivacyMode}
+                onSetPrivacyScope={onSetPrivacyScope}
+                providers={providers}
+                activeProvider={activeProvider}
+                activeModel={activeModel}
+                onOpenProvidersTab={() => setTab("providers")}
+                proactiveConfig={proactiveConfig}
+                onUpdateProactiveConfig={onUpdateProactiveConfig}
+                retentionDays={retentionDays}
+                memoryCount={memories.length}
+                onSetRetentionDays={onSetRetentionDays}
+                onOpenMemoryTab={() => setTab("memory")}
+                floatingAssistantEnabled={floatingAssistantEnabled}
+                onToggleFloatingAssistant={onToggleFloatingAssistant}
+                autoAdaptationEnabled={effectiveAutoAdapt}
+                onToggleAutoAdaptation={handleToggleAutoAdapt}
+                onOpenMessagesTab={() => setTab("messages")}
+                onOpenUpdatesTab={() => setTab("updates")}
+              />
+            )}
 
             {/* TAB 8: ABOUT */}
             {tab === "about" && (

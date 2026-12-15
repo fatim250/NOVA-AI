@@ -4,19 +4,19 @@
              StartupUri="MainWindow.xaml"
              ShutdownMode="OnMainWindowClose">
     <Application.Resources>
-        <!-- Obsidian Liquid-Glass Palette -->
-        <SolidColorBrush x:Key="ObsidianSurfaceBrush" Color="#F407090F" />
-        <SolidColorBrush x:Key="GlassSurfaceBrush" Color="#E012141C" />
-        <SolidColorBrush x:Key="GlassBorderBrush" Color="#34FFFFFF" />
-        <SolidColorBrush x:Key="RailSurfaceBrush" Color="#66000000" />
-        <SolidColorBrush x:Key="BentoCardBrush" Color="#11FFFFFF" />
-        <SolidColorBrush x:Key="BentoCardElevatedBrush" Color="#18FFFFFF" />
+        <!-- NOVA 4.3 Deep Graphite & Smoked Glass Palette -->
+        <SolidColorBrush x:Key="ObsidianSurfaceBrush" Color="#F5080A0F" />
+        <SolidColorBrush x:Key="GlassSurfaceBrush" Color="#EB0D1017" />
+        <SolidColorBrush x:Key="GlassBorderBrush" Color="#28FFFFFF" />
+        <SolidColorBrush x:Key="RailSurfaceBrush" Color="#88080A0F" />
+        <SolidColorBrush x:Key="BentoCardBrush" Color="#E6131823" />
+        <SolidColorBrush x:Key="BentoCardElevatedBrush" Color="#EB171D2B" />
         <SolidColorBrush x:Key="BentoBorderBrush" Color="#1EFFFFFF" />
         <SolidColorBrush x:Key="PrimaryTextBrush" Color="#F8FAFC" />
         <SolidColorBrush x:Key="SecondaryTextBrush" Color="#CBD5E1" />
-        <SolidColorBrush x:Key="MutedTextBrush" Color="#7C8BA1" />
+        <SolidColorBrush x:Key="MutedTextBrush" Color="#94A3B8" />
         <SolidColorBrush x:Key="AccentCyanBrush" Color="#38BDF8" />
-        <SolidColorBrush x:Key="AccentVioletBrush" Color="#A78BFA" />
+        <SolidColorBrush x:Key="AccentVioletBrush" Color="#8B5CF6" />
         <SolidColorBrush x:Key="AccentEmeraldBrush" Color="#34D399" />
         <SolidColorBrush x:Key="AccentRoseBrush" Color="#FB7185" />
         <SolidColorBrush x:Key="AccentAmberBrush" Color="#FBBF24" />

@@ -193,6 +193,7 @@ interface WindowsNotchIslandProps {
   adaptiveModeId?: AdaptiveModeId;
   adaptiveModeLabel?: string;
   adaptiveModeReason?: string;
+  activeTaskSummary?: string | null;
 
   // v3.8.0: Writing Copilot, Browser & Chat Copilot, Context Bar & Smart Undo
   writingFixCard: WritingCorrectionCardState | null;
@@ -399,7 +400,7 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
           duration: 0.34,
           ease: [0.16, 1, 0.3, 1],
         }}
-        className={`pointer-events-auto relative overflow-hidden bg-[#0A0D13]/92 backdrop-blur-2xl border shadow-[0_20px_54px_rgba(0,0,0,0.62)] transition-colors ${
+        className={`pointer-events-auto relative overflow-hidden bg-[#080A0F]/94 backdrop-blur-2xl border shadow-[0_22px_58px_rgba(0,0,0,0.7)] transition-colors ${
           pillDragOver
             ? "border-sky-400/80 ring-2 ring-sky-400/30"
             : adaptiveModeAccentBorder
@@ -543,9 +544,20 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                         </p>
                       )}
                     </div>
+                  ) : props.activeTaskSummary ? (
+                    <div className="min-w-0" title={props.activeTaskSummary}>
+                      <p className="text-xs font-medium text-sky-200 truncate">
+                        Task · {props.activeTaskSummary}
+                      </p>
+                      {isPeek && (
+                        <p className="text-[10px] text-slate-400 truncate">
+                          {props.adaptiveModeLabel || "Adaptive"} · Click to expand
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     <div className="min-w-0" title={props.adaptiveModeReason || "NOVA Adaptive Workspace"}>
-                      <p className="text-xs font-medium text-slate-200 truncate">
+                      <p className="text-xs font-medium text-slate-100 truncate">
                         NOVA · {props.adaptiveModeLabel || "Idle"}
                         <span className="text-slate-400 font-normal"> · Click to expand</span>
                       </p>

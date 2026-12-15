@@ -23,7 +23,8 @@ import { HealthyBreakOverlay } from "./components/HealthyBreakOverlay";
 import { PrivacyStandbyOverlay } from "./components/PrivacyStandbyOverlay";
 import { NativeArchitectureDrawer } from "./components/NativeArchitectureDrawer";
 import { AutonomyTaskCard } from "./components/AutonomyTaskCard";
-import { NovaWorkspacePanel } from "./components/NovaWorkspacePanel";
+import { NovaWorkspacePanel, type WorkspaceTab } from "./components/NovaWorkspacePanel";
+import { NovaCommandCenter } from "./components/NovaCommandCenter";
 import { FloatingAssistantPanel } from "./components/FloatingAssistantPanel";
 import {
   AuthorizedMessageEngine,
@@ -134,8 +135,13 @@ export default function App() {
     `Release ${NOVA_APP_VERSION} · Up to date (SHA-256 verified)`
   );
 
-  // Phase 3 Intelligence Controllers (v4.1.0)
+  // Phase 3 Intelligence Controllers (v4.1.0+)
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceInitialTab, setWorkspaceInitialTab] = useState<WorkspaceTab>("privacy");
+  const openWorkspaceTo = useCallback((targetTab: WorkspaceTab = "privacy") => {
+    setWorkspaceInitialTab(targetTab);
+    setWorkspaceOpen(true);
+  }, []);
   const [floatingAssistantEnabled, setFloatingAssistantEnabled] = useState(false);
   const privacyControllerRef = useRef<PrivacyModeController | null>(null);
   if (!privacyControllerRef.current) {
@@ -2914,6 +2920,12 @@ export default function App() {
           adaptiveModeId={adaptiveRecommendation.mode}
           adaptiveModeLabel={activeAdaptiveDescriptor?.label}
           adaptiveModeReason={adaptiveRecommendation.adaptationReason}
+          activeTaskSummary={
+            activeAutonomyTask &&
+            (!isTerminalTaskStatus(activeAutonomyTask.status) || activeAutonomyTask.status === "Paused")
+              ? `${activeAutonomyTask.status}: ${activeAutonomyTask.userRequest || activeAutonomyTask.goal}`
+              : null
+          }
           writingFixCard={writingFixCard}
           onChangeWritingTone={(tone) => {
             setSettings((s) => ({ ...s, preferredWritingTone: tone }));
@@ -3128,10 +3140,10 @@ export default function App() {
         {focusedApp && (
           <motion.section
             layout
-            className={`w-full overflow-hidden bg-[#0A0E16]/76 backdrop-blur-xl border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.55)] flex flex-col transition-all duration-300 ${
+            className={`w-full overflow-hidden bg-[#080A0F]/86 backdrop-blur-2xl border border-white/[0.11] shadow-[0_28px_84px_rgba(0,0,0,0.68)] flex flex-col transition-all duration-300 ${
               fullscreenAppActive
                 ? "min-h-screen rounded-none border-0"
-                : "max-w-4xl rounded-2xl"
+                : "max-w-5xl rounded-2xl"
             }`}
           >
             {/* Clean Desktop Window Titlebar */}
@@ -3166,93 +3178,58 @@ export default function App() {
               </div>
             </div>
 
-            {/* Minimal Realistic Workspace Interior */}
-            <div className="p-6 md:p-8 flex-1 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-              <div className="md:col-span-7 space-y-3">
-                <div className="text-[11px] font-mono text-sky-300/90">
-                  NOVA-AI · Release {NOVA_APP_VERSION} · {privacyState.mode} Mode · Context Intelligence · Multi-Provider AI · Weather &amp; Christmas
-                </div>
-                <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white leading-tight">
-                  Hover or click the floating pill above to explore all 9 tabs.
-                </h1>
-                <p className="text-sm text-slate-300/90 leading-relaxed max-w-xl">
-                  Press <span className="font-mono text-sky-200">Ctrl+Shift+G</span> to fix typos in
-                  the scratchpad on the right, open the{" "}
-                  <span className="font-mono text-sky-200">NOVA 4.2.0 Workspace</span> for Privacy
-                  Modes, 6-Category Memory &amp; Multi-Provider AI, or press{" "}
-                  <span className="font-mono text-sky-200">Ctrl+Alt+P</span> for Weather &amp;
-                  Christmas Standby.
-                </p>
-                <div className="pt-2 flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceOpen(true)}
-                    className="px-4 py-2 rounded-xl bg-sky-500/22 hover:bg-sky-500/32 border border-sky-400/35 text-xs font-medium text-white transition-colors whitespace-nowrap"
-                  >
-                    Open NOVA Workspace
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("media");
-                      setNotchState("expanded");
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/12 text-xs font-medium text-slate-100 transition-colors whitespace-nowrap"
-                  >
-                    Expand Notch
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void runWritingFix()}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/35 text-xs font-medium text-emerald-100 transition-colors whitespace-nowrap"
-                  >
-                    Fix Draft (Ctrl+Shift+G)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void runBrowserChatCopilot({
-                        browser: "chrome",
-                        profileName: settings.defaultChromeProfile || "Profile 1",
-                        platform: "Instagram",
-                        contactName: "Sara K.",
-                        goal: "flirt naturally",
-                      })
-                    }
-                    className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
-                  >
-                    Try Chat Copilot
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerOpen(true)}
-                    className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                  >
-                    <Code2 className="w-3.5 h-3.5 text-sky-300" />
-                    WPF C# Source
-                  </button>
-                </div>
-              </div>
-
-              {/* Interactive Writing Scratchpad for Ctrl+Shift+G & Undo */}
-              <div className="md:col-span-5 rounded-xl bg-black/45 border border-white/10 p-4 space-y-2">
-                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400 pb-1.5 border-b border-white/8">
-                  <span>Writing Scratchpad</span>
-                  <span className="text-sky-300">Ctrl+Shift+G</span>
-                </div>
-                <textarea
-                  rows={4}
-                  value={workspaceDraft}
-                  onChange={(e) => setWorkspaceDraft(e.target.value)}
-                  aria-label="Writing scratchpad for Ctrl+Shift+G typo correction"
-                  className="w-full bg-transparent text-xs text-slate-100 leading-relaxed focus:outline-none resize-none"
-                />
-                <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-white/8">
-                  <span>Select text or click Fix Draft</span>
-                  <span>Tone: {settings.preferredWritingTone || "Natural"}</span>
-                </div>
-              </div>
-            </div>
+            {/* NOVA 4.3 Command Center */}
+            <NovaCommandCenter
+              appVersion={NOVA_APP_VERSION}
+              userMemory={userMemory}
+              settings={settings}
+              privacyState={privacyState}
+              adaptiveRecommendation={adaptiveRecommendation}
+              interactionState={novaInteractionState}
+              voiceActive={voiceStatus !== "disconnected"}
+              aiBusy={aiBusy}
+              providers={providersList}
+              activeProvider={providerConfig.activeProvider}
+              activeModel={providerConfig.activeModel}
+              activeTask={activeAutonomyTask}
+              taskHistory={autonomyHistory}
+              proactiveSuggestions={proactiveSuggestions}
+              conversations={conversations}
+              activityJobs={activityJobs}
+              workspaceDraft={workspaceDraft}
+              onChangeWorkspaceDraft={setWorkspaceDraft}
+              onSubmitPrompt={(p) => void handleSubmitAssistantPrompt(p)}
+              onCancelPrompt={cancelActiveAssistantRequest}
+              onToggleVoice={handleToggleVoiceLive}
+              onExpandNotch={() => {
+                setActiveTab("media");
+                setNotchState("expanded");
+              }}
+              onOpenWorkspaceTab={(t) => openWorkspaceTo(t as WorkspaceTab)}
+              onRunAutonomyGoal={(goal) => void runAutonomousWorkflow(goal)}
+              onFixDraft={() => void runWritingFix()}
+              onLaunchCopilot={() =>
+                void runBrowserChatCopilot({
+                  browser: "chrome",
+                  profileName: settings.defaultChromeProfile || "Profile 1",
+                  platform: "Instagram",
+                  contactName: "Sara K.",
+                  goal: "flirt naturally",
+                })
+              }
+              onOpenNativeArchitecture={() => setDrawerOpen(true)}
+              onDismissSuggestion={(id) => {
+                proactiveEngineRef.current!.dismiss(id);
+                setProactiveSuggestions((prev) => prev.filter((s) => s.id !== id));
+              }}
+              onResumeTask={(taskId) => {
+                const engine = ensureAutonomyEngine();
+                void engine.resumeTask(taskId).then(() => {
+                  setAutonomyHistory(engine.getHistory());
+                });
+              }}
+              onInspectTask={(rec) => setActiveAutonomyTask(rec)}
+            />
           </motion.section>
         )}
       </main>
@@ -3427,10 +3404,13 @@ export default function App() {
       {/* NATIVE WPF ARCHITECTURE & CROSS-PLATFORM INSPECTOR DRAWER */}
       <NativeArchitectureDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
 
-      {/* NOVA-AI 4.1.0 PHASE 3 UNIFIED WORKSPACE */}
+      {/* NOVA-AI 4.3 UNIFIED WORKSPACE */}
       <NovaWorkspacePanel
         open={workspaceOpen}
+        initialTab={workspaceInitialTab}
         onClose={() => setWorkspaceOpen(false)}
+        settings={settings}
+        onUpdateSettings={(patch) => setSettings((s) => ({ ...s, ...patch }))}
         privacyState={privacyState}
         contextSnapshot={contextEngineRef.current!.buildContext({
           activeApp: apps.find((a) => a.isFocused)?.name ?? apps[0]?.name,

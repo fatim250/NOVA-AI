@@ -6,12 +6,31 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --nova-bg-base: #080a0f;
+  --nova-surface-1: #0d1017;
+  --nova-surface-2: #131823;
+  --nova-surface-elevated: #171d2b;
+  --nova-border-subtle: rgba(255, 255, 255, 0.08);
+  --nova-border-strong: rgba(255, 255, 255, 0.14);
+  --nova-accent-cyan: #38bdf8;
+  --nova-accent-violet: #8b5cf6;
+  --nova-accent-emerald: #34d399;
+  --nova-accent-amber: #fbbf24;
+  --nova-accent-rose: #fb7185;
+  --nova-text-primary: #f8fafc;
+  --nova-text-secondary: #cbd5e1;
+  --nova-text-muted: #94a3b8;
+}
+
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #0b0e14;
-    color: #f1f5f9;
+    background-color: var(--nova-bg-base);
+    color: var(--nova-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1,
@@ -23,7 +42,25 @@
   }
 }
 
-/* Precision Optical AI Iris Animations */
+/* NOVA 4.3 Unified Surface Hierarchy */
+.nova-surface-card {
+  background-color: var(--nova-surface-1);
+  border: 1px solid var(--nova-border-subtle);
+}
+
+.nova-surface-elevated {
+  background: linear-gradient(
+    180deg,
+    rgba(23, 29, 43, 0.94) 0%,
+    rgba(13, 16, 23, 0.96) 100%
+  );
+  border: 1px solid var(--nova-border-strong);
+  box-shadow:
+    0 20px 52px -14px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Precision Optical AI Iris & Compositor-Only Animations */
 @keyframes iris-breathe {
   0%,
   100% {
@@ -65,6 +102,21 @@
     transform: scaleY(1);
     opacity: 1;
   }
+}
+
+@keyframes nova-panel-fade-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nova-panel-enter {
+  animation: nova-panel-fade-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .iris-breathe {
@@ -114,21 +166,22 @@
   animation: nova-wave-bar 0.76s cubic-bezier(0.4, 0, 0.2, 1) 0.18s infinite;
 }
 
-/* Machined Obsidian Glass Shell */
+/* Machined Graphite-Obsidian Glass Shell */
 .notch-obsidian-shell {
   background: linear-gradient(
     180deg,
-    rgba(18, 22, 31, 0.92) 0%,
-    rgba(9, 11, 16, 0.96) 100%
+    rgba(19, 24, 35, 0.94) 0%,
+    rgba(8, 10, 15, 0.97) 100%
   );
   box-shadow:
-    0 24px 56px -12px rgba(0, 0, 0, 0.78),
-    0 8px 20px -6px rgba(0, 0, 0, 0.52),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+    0 24px 56px -12px rgba(0, 0, 0, 0.8),
+    0 8px 20px -6px rgba(0, 0, 0, 0.54),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 0 rgba(56, 189, 248, 0.06);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .nova-panel-enter,
   .iris-breathe,
   .iris-orbit,
   .iris-orbit-fast,
@@ -140,7 +193,7 @@
   .nova-wave-3,
   .nova-wave-4,
   .nova-wave-5 {
-    animation: none;
+    animation: none !important;
   }
 }
 

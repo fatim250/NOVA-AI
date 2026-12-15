@@ -225,16 +225,16 @@ export const AutonomyTaskCard: React.FC<AutonomyTaskCardProps> = ({
 
   return (
     <div
-      className="pointer-events-auto mt-2.5 w-[min(94vw,540px)] rounded-2xl bg-[#11151D]/96 backdrop-blur-xl border border-white/12 p-4 shadow-2xl text-slate-100"
+      className="pointer-events-auto mt-2.5 w-[min(94vw,560px)] rounded-2xl bg-[#0D1017]/96 backdrop-blur-2xl border border-white/[0.12] p-4 shadow-[0_22px_56px_-14px_rgba(0,0,0,0.85)] text-slate-100 nova-panel-enter"
       aria-label="NOVA Verified Autonomy Timeline"
     >
       {/* Header & Mode Switcher */}
-      <div className="flex items-start justify-between gap-3 mb-2">
+      <div className="flex items-start justify-between gap-3 mb-2.5 pb-2.5 border-b border-white/[0.07]">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-[10.5px] text-slate-400">
-            <span className="font-semibold text-slate-300">NOVA Task Center</span>
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
+            <span className="font-semibold text-sky-300">NOVA Verified Autonomy</span>
             <span aria-hidden="true">·</span>
-            <span className="tabular-nums">Rev {task.planRevision}</span>
+            <span className="font-mono tabular-nums">Rev {task.planRevision}</span>
             <span aria-hidden="true">·</span>
             <span>{formatPermissionLevel(maxPermission)}</span>
           </div>
@@ -252,10 +252,10 @@ export const AutonomyTaskCard: React.FC<AutonomyTaskCardProps> = ({
             <button
               type="button"
               onClick={handleToggleInspectAll}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10.5px] font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 inspectAll
                   ? "bg-sky-500/20 border-sky-400/35 text-sky-200"
-                  : "bg-white/6 hover:bg-white/12 border-white/10 text-slate-200"
+                  : "bg-white/[0.05] hover:bg-white/[0.11] border-white/10 text-slate-200"
               }`}
               title="Inspect full execution, verification & recovery evidence across all steps"
             >
@@ -266,7 +266,7 @@ export const AutonomyTaskCard: React.FC<AutonomyTaskCardProps> = ({
           <button
             type="button"
             onClick={() => setViewMode((m) => (m === "active" ? "history" : "active"))}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10.5px] font-medium bg-white/6 hover:bg-white/12 border border-white/10 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-medium bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Switch between Active Plan and Execution History"
           >
             <History className="w-3 h-3" />
@@ -341,13 +341,21 @@ export const AutonomyTaskCard: React.FC<AutonomyTaskCardProps> = ({
               const recoveryList = step.recoveryAttempts ?? stepRecord?.recoveryAttempts ?? [];
               const argsEntries = Object.entries(step.args || {});
 
+              const isVerifiedComplete =
+                step.state === "Completed" && verifyStatus === "Verified";
+              const isPlannedPending = step.state === "Pending";
+
               return (
                 <div
                   key={step.stepId}
-                  className={`rounded-lg border px-2.5 py-2 transition-colors ${
-                    isCurrent
-                      ? "bg-sky-500/[0.06] border-sky-400/30"
-                      : "bg-white/[0.03] border-white/[0.07]"
+                  className={`rounded-xl border px-3 py-2 transition-colors ${
+                    step.state === "Awaiting Approval"
+                      ? "bg-amber-500/[0.07] border-amber-400/35"
+                      : isCurrent
+                      ? "bg-sky-500/[0.08] border-sky-400/35"
+                      : isVerifiedComplete
+                      ? "bg-emerald-500/[0.04] border-emerald-400/20"
+                      : "bg-[#131823]/75 border-white/[0.07]"
                   }`}
                 >
                   <button
@@ -366,13 +374,17 @@ export const AutonomyTaskCard: React.FC<AutonomyTaskCardProps> = ({
                         {step.index}. {step.title}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0 text-[10px] tabular-nums">
+                    <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono tabular-nums">
                       <span className="text-slate-400">L{step.permission}</span>
                       <span aria-hidden="true" className="text-slate-600">
                         ·
                       </span>
                       <span className={verificationTextTone(verifyStatus)}>
-                        {verifyStatus ?? step.state}
+                        {isVerifiedComplete
+                          ? "Verified"
+                          : isPlannedPending
+                          ? "Planned"
+                          : verifyStatus ?? step.state}
                       </span>
                     </div>
                   </button>

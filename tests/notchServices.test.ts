@@ -3710,3 +3710,60 @@ test("NOVA 4.3 Milestones 3 & 4: Interaction states, compositor wave, cancellati
   assert.ok(read("WindowsNotchPro/Services/SettingsStore.cs").includes("AutoAdaptiveMode"));
   assert.ok(read("src/components/AutonomyTaskCard.tsx").includes("AI claims excluded"));
 });
+
+test("NOVA 4.3 UI/UX Transformation: Design System tokens, Command Center, Unified Settings, Verified Autonomy & WPF visual harmony", () => {
+  const repoRoot = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+
+  // 1. Unified design tokens & reduced-motion CSS
+  const css = read("src/index.css");
+  assert.ok(css.includes("--nova-bg-base: #080a0f"));
+  assert.ok(css.includes("--nova-accent-cyan: #38bdf8"));
+  assert.ok(css.includes("--nova-accent-violet: #8b5cf6"));
+  assert.ok(css.includes("prefers-reduced-motion: reduce"));
+
+  // 2. Command Center + primitives wired into App.tsx
+  const appTsx = read("src/App.tsx");
+  assert.ok(appTsx.includes("<NovaCommandCenter"));
+  assert.ok(appTsx.includes("initialTab={workspaceInitialTab}"));
+  assert.ok(appTsx.includes("activeTaskSummary="));
+
+  const cmdCenter = read("src/components/NovaCommandCenter.tsx");
+  assert.ok(cmdCenter.includes("Quick Actions"));
+  assert.ok(cmdCenter.includes("Active Task & Autonomy Timeline"));
+  assert.ok(cmdCenter.includes("Contextual Suggestions"));
+  assert.ok(cmdCenter.includes("Writing Scratchpad"));
+  assert.ok(cmdCenter.includes("Settings"));
+
+  // 3. Unified Settings & Personalization covers all 9 categories without fake inputs
+  const settingsSec = read("src/components/NovaSettingsSection.tsx");
+  for (const label of [
+    "Appearance",
+    "AI Providers",
+    "Voice",
+    "Notifications",
+    "Integrations",
+    "Memory",
+    "Privacy",
+    "Permissions",
+    "Performance",
+  ]) {
+    assert.ok(settingsSec.includes(label), `Settings section missing category: ${label}`);
+  }
+  assert.equal(settingsSec.includes('type="password"'), false);
+
+  const workspaceTsx = read("src/components/NovaWorkspacePanel.tsx");
+  assert.ok(workspaceTsx.includes("<NovaSettingsSection"));
+  assert.ok(workspaceTsx.includes('tab === "settings"'));
+
+  // 4. Verified Autonomy distinguishes Planned vs Verified & AI claims excluded
+  const autonomyCard = read("src/components/AutonomyTaskCard.tsx");
+  assert.ok(autonomyCard.includes("AI claims excluded"));
+  assert.ok(autonomyCard.includes('"Planned"'));
+  assert.ok(autonomyCard.includes('"Verified"'));
+
+  // 5. WPF visual harmonization in WindowsNotch & WindowsNotchPro
+  assert.ok(read("WindowsNotch/App.xaml").includes('x:Key="AccentVioletBrush"'));
+  assert.ok(read("WindowsNotchPro/App.xaml").includes('x:Key="AccentVioletBrush"'));
+});
+
