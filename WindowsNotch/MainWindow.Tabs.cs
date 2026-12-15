@@ -3225,7 +3225,7 @@ public partial class MainWindow
                         return;
                     }
                 }
-                catch (System.Threading.OperationCanceledException)
+                catch (OperationCanceledException)
                 {
                     return;
                 }
