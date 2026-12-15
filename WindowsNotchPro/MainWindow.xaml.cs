@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private readonly SystemTelemetryService _telemetryService;
     private readonly NovaAutonomyEngine _autonomyEngine;
     private readonly NovaContextIntelligenceService _contextIntelligence;
+    private readonly NovaCoreOrchestrator _coreOrchestrator;
     private readonly NovaUpdateService _updateService;
     private readonly CompanionServer _companionServer;
     private string? _activeApprovalHash;
@@ -99,6 +100,15 @@ public partial class MainWindow : Window
         _systemControl = new SystemControlService(AuditLogger.Instance);
         _telemetryService = new SystemTelemetryService();
         _contextIntelligence = new NovaContextIntelligenceService(_settingsStore, AuditLogger.Instance);
+        _coreOrchestrator = new NovaCoreOrchestrator();
+        _coreOrchestrator.SyncContext(
+            _contextIntelligence.CurrentPrivacyMode,
+            activeAppName: null,
+            activeWindowTitle: null,
+            unreadMessageCount: 0,
+            hasActiveTask: false,
+            isFocusOrBreakActive: false,
+            onBatteryPower: false);
         _updateService = new NovaUpdateService(_settingsService, AuditLogger.Instance);
         _updateService.StateChanged += snap => Dispatcher.BeginInvoke(() => RenderProUpdateCenterUi(snap));
         var postUpdateMsg = _updateService.ConfirmStartupVerificationIfPending();
@@ -137,7 +147,11 @@ public partial class MainWindow : Window
                 });
             },
             telemetry: _telemetryService);
-        _autonomyEngine.TaskUpdated += task => Dispatcher.BeginInvoke(() => UpdateAutonomyBanner(task));
+        _autonomyEngine.TaskUpdated += task =>
+        {
+            _coreOrchestrator.EventBus.Emit(NovaEventTopic.TaskProgressed, nameof(NovaAutonomyEngine), $"{task.Goal}: {task.Status}");
+            Dispatcher.BeginInvoke(() => UpdateAutonomyBanner(task));
+        };
         _companionServer = new CompanionServer(
             _commandParser,
             _securityVault,

@@ -62,6 +62,7 @@ public partial class MainWindow : Window
     private NovaAutonomyEngine _autonomyEngine = null!;
     private NovaPhase3IntelligenceService _phase3Service = null!;
     private NovaUpdateService _novaUpdateService = null!;
+    private NovaCoreOrchestrator _coreOrchestrator = null!;
     private DateTimeOffset _lastProactiveCheckUtc = DateTimeOffset.UtcNow.AddMinutes(-20);
 
     private readonly DispatcherTimer _systemTick = new();
@@ -165,6 +166,15 @@ public partial class MainWindow : Window
             },
             dataDirectory: _settingsStore.DataDirectory);
         _phase3Service = new NovaPhase3IntelligenceService(_settingsStore, _profileMemoryService, _screenWatcher, _auditService);
+        _coreOrchestrator = new NovaCoreOrchestrator();
+        _coreOrchestrator.SyncContext(
+            _settingsStore.Current.PrivacyMode,
+            activeAppName: null,
+            activeWindowTitle: null,
+            unreadMessageCount: 0,
+            hasActiveTask: false,
+            isFocusOrBreakActive: false,
+            onBatteryPower: false);
         _novaUpdateService = new NovaUpdateService(_settingsStore, _auditService);
         _novaUpdateService.StateChanged += snap => Dispatcher.BeginInvoke(() => RenderUpdateCenterUi(snap));
         var postUpdateNote = _novaUpdateService.ConfirmStartupVerificationIfPending(_startupArgs);
@@ -189,6 +199,7 @@ public partial class MainWindow : Window
         }
         _autonomyEngine.TaskUpdated += task =>
         {
+            _coreOrchestrator.EventBus.Emit(NovaEventTopic.TaskProgressed, nameof(NovaAutonomyEngine), $"{task.Goal}: {task.Status}");
             if (task.Status == AutonomyTaskStatus.Completed)
             {
                 _profileMemoryService.AddStructuredMemory(

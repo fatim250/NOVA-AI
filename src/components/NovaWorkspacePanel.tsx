@@ -1,15 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Bell,
   Brain,
   CalendarClock,
   Check,
+  Code2,
   Cpu,
   Download,
   Edit3,
   FileText,
   Info,
+  Layers,
   Lock,
   MessageSquare,
   Play,
@@ -27,6 +29,8 @@ import {
 } from "lucide-react";
 import { NovaNextGenTab } from "./NovaNextGenTab";
 import { NovaMessagingCenter } from "./NovaMessagingCenter";
+import { NovaDeveloperAndAdaptiveTab } from "./NovaDeveloperAndAdaptiveTab";
+import { NovaCoreOrchestrator } from "../utils/novaCoreArchitecture";
 import type { AutonomyTaskRecord } from "../utils/novaAutonomyEngine";
 import {
   DEVICE_INTEGRATION_REGISTRY,
@@ -67,6 +71,7 @@ type WorkspaceTab =
   | "providers"
   | "proactive"
   | "nextgen"
+  | "dev_workspace"
   | "updates"
   | "about";
 
@@ -376,6 +381,32 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
     );
   };
 
+  const coreOrchestratorRef = useRef<NovaCoreOrchestrator | null>(null);
+  if (!coreOrchestratorRef.current) {
+    coreOrchestratorRef.current = new NovaCoreOrchestrator();
+  }
+
+  const adaptiveState = useMemo(() => {
+    const sync = coreOrchestratorRef.current!.syncContext({
+      privacyMode: privacyState.mode,
+      activeAppName: contextSnapshot.activeApp ?? undefined,
+      activeWindowTitle: contextSnapshot.activeWindowTitle ?? undefined,
+      unreadMessageCount: contextSnapshot.authorizedNotifications.length,
+      hasActiveAutonomyTask: Boolean(activeTask && !["Completed", "Failed", "Cancelled"].includes(activeTask.status)),
+      isOffline: typeof navigator !== "undefined" ? !navigator.onLine : false,
+    });
+    return {
+      recommendation: sync.recommendation,
+      recentEvents: coreOrchestratorRef.current!.eventBus.getRecentEvents(15),
+    };
+  }, [
+    privacyState.mode,
+    contextSnapshot.activeApp,
+    contextSnapshot.activeWindowTitle,
+    contextSnapshot.authorizedNotifications.length,
+    activeTask,
+  ]);
+
   useEffect(() => {
     if (open) {
       void onRefreshProviderStatus();
@@ -386,6 +417,7 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
 
   const navItems: Array<{ id: WorkspaceTab; label: string; icon: React.ReactNode }> = [
     { id: "privacy", label: "Privacy & Context", icon: <Shield className="w-4 h-4" /> },
+    { id: "dev_workspace", label: "Dev & Adaptive", icon: <Code2 className="w-4 h-4" /> },
     { id: "tasks", label: "Tasks & Schedule", icon: <CalendarClock className="w-4 h-4" /> },
     { id: "memory", label: "Memory", icon: <Brain className="w-4 h-4" /> },
     { id: "messages", label: "Messages & Docs", icon: <MessageSquare className="w-4 h-4" /> },
@@ -517,7 +549,7 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="NOVA-AI 4.1.0 Unified Workspace"
+      aria-label="NOVA-AI Independent Desktop Workspace"
     >
       <div className="w-full max-w-5xl h-[84vh] bg-[#0B0E14] border border-white/10 rounded-xl shadow-2xl flex flex-col overflow-hidden text-slate-100">
         {/* Top Bar */}
@@ -528,7 +560,18 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
               v{NOVA_APP_VERSION} · {privacyState.mode} MODE · {activeProvider.toUpperCase()}
             </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            {tab !== adaptiveState.recommendation.recommendedWorkspaceTab && (
+              <button
+                type="button"
+                onClick={() => setTab(adaptiveState.recommendation.recommendedWorkspaceTab)}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md bg-sky-500/15 text-sky-200 border border-sky-400/30 hover:bg-sky-500/25 whitespace-nowrap"
+                title={adaptiveState.recommendation.adaptationReason}
+              >
+                <Layers className="w-3 h-3" />
+                Adapt: {adaptiveState.recommendation.title}
+              </button>
+            )}
             {privacyState.captureActive && (
               <button
                 type="button"
@@ -2001,10 +2044,21 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
               </div>
             )}
 
+            {/* TAB: DEVELOPER INTELLIGENCE & ADAPTIVE WORKSPACE */}
+            {tab === "dev_workspace" && (
+              <NovaDeveloperAndAdaptiveTab
+                privacyMode={privacyState.mode}
+                adaptation={adaptiveState.recommendation}
+                recentEvents={adaptiveState.recentEvents}
+                onSwitchWorkspaceTab={(target) => setTab(target as WorkspaceTab)}
+                onRunAutonomyGoal={onRunAutonomyGoal}
+              />
+            )}
+
             {/* TAB: NEXT-GEN AGENT, SKILLS & MCP */}
             {tab === "nextgen" && <NovaNextGenTab />}
 
-            {/* TAB 8: ABOUT 4.1.0 */}
+            {/* TAB 8: ABOUT */}
             {tab === "about" && (
               <div className="space-y-5">
                 <div>

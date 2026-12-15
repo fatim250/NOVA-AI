@@ -3,6 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
+  AdaptiveWorkspaceEngine,
+  NovaCoreOrchestrator,
+  NovaEventBus,
+  analyzeDeveloperManifests,
+} from "../src/utils/novaCoreArchitecture";
+import {
   ALL_REPLY_TONE_STYLES,
   AuthorizedDesktopContextProvider,
   ConversationContextService,
@@ -3417,6 +3423,120 @@ test("NOVA-AI 4.2.0 Messaging: Cross-target native C#, server routes, UI & docs 
   assert.ok(envExample.includes("MESSENGER_PAGE_ACCESS_TOKEN"));
   assert.ok(envExample.includes("WHATSAPP_CLOUD_ACCESS_TOKEN"));
 });
+
+test("NOVA Independent Core: EventBus secret redaction, DeveloperIntelligence offline analyzer, AdaptiveWorkspaceEngine & CoreOrchestrator", () => {
+  // 1. EventBus redacts secrets in summaries and payloads and bounds history
+  const bus = new NovaEventBus(12);
+  const evt = bus.emit("context.changed", "UnitTest", "Captured token sk-SecretKeyValue1234567890", {
+    apiKey: "AIzaSyFakeKey1234567890abcdefghij",
+    note: "Bearer secret_token_abc1234567890",
+  });
+  assert.equal(evt.summary.includes("sk-SecretKeyValue"), false);
+  assert.equal((evt.payload as Record<string, unknown>).apiKey, "[REDACTED]");
+  assert.equal(String((evt.payload as Record<string, unknown>).note).includes("secret_token"), false);
+
+  // 2. DeveloperIntelligence deterministic offline analyzer detects stacks, hotspots, duplication & commands
+  const report = analyzeDeveloperManifests({
+    workspaceName: "NOVA-AI",
+    rootPathDisplay: "./",
+    files: [
+      { relativePath: "package.json", extension: ".json", lineCount: 42, bytes: 1024 },
+      { relativePath: "src/App.tsx", extension: ".tsx", lineCount: 3500, bytes: 130000 },
+      { relativePath: "WindowsNotch/WindowsNotch.csproj", extension: ".csproj", lineCount: 33, bytes: 1200 },
+      { relativePath: "WindowsNotch/Services/NovaAutonomyEngine.cs", extension: ".cs", lineCount: 2200, bytes: 95000 },
+      { relativePath: "WindowsNotchPro/Services/NovaAutonomyEngine.cs", extension: ".cs", lineCount: 2100, bytes: 90000 },
+      { relativePath: "WindowsNotch/MainWindow.xaml", extension: ".xaml", lineCount: 1399, bytes: 65000 },
+    ],
+    packageJsonContent: JSON.stringify({
+      scripts: { test: "tsx --test", lint: "tsc --noEmit", build: "vite build" },
+      dependencies: { react: "^19.0.0", express: "^4.21.0", "@google/genai": "^3.6.1" },
+    }),
+    truncatedByCap: false,
+    scanDurationMs: 12,
+  });
+
+  assert.equal(report.ok, true);
+  assert.equal(report.offlineCapable, true);
+  assert.ok(report.detectedStacks.includes("TypeScript"));
+  assert.ok(report.detectedStacks.includes(".NET / C#"));
+  assert.ok(report.frameworksAndRuntimes.includes("React"));
+  assert.ok(report.frameworksAndRuntimes.includes("Google Gen AI SDK (@google/genai)"));
+  assert.equal(report.topHotspots[0].relativePath, "src/App.tsx");
+  assert.equal(report.topHotspots[0].severity, "high");
+  assert.ok(report.duplicationSignals.some((s) => s.includes("NovaAutonomyEngine.cs")));
+  assert.ok(report.suggestedCommands.some((c) => c.command === "npm test"));
+  assert.ok(report.suggestedCommands.some((c) => c.command.includes("dotnet build")));
+
+  // 3. AdaptiveWorkspaceEngine adapts mode & resource posture accurately
+  const adaptive = new AdaptiveWorkspaceEngine();
+  const codingMode = adaptive.evaluate({
+    privacyMode: "ASSISTANT",
+    activeAppName: "Visual Studio Code",
+    activeWindowTitle: "App.tsx — NOVA-AI",
+    onBatteryPower: true,
+  });
+  assert.equal(codingMode.mode, "coding");
+  assert.equal(codingMode.recommendedWorkspaceTab, "dev_workspace");
+  assert.equal(codingMode.resourcePosture, "eco_low_cpu");
+  assert.equal(codingMode.backgroundPollingPaused, true);
+
+  const commsMode = adaptive.evaluate({
+    privacyMode: "CONTEXT",
+    activeAppName: "Notepad",
+    unreadMessageCount: 3,
+  });
+  assert.equal(commsMode.mode, "communication");
+  assert.equal(commsMode.recommendedWorkspaceTab, "messages");
+
+  const privateMode = adaptive.evaluate({
+    privacyMode: "PRIVATE",
+    activeAppName: "Visual Studio Code",
+    unreadMessageCount: 5,
+  });
+  assert.equal(privateMode.mode, "privacy_lockdown");
+  assert.equal(privateMode.backgroundPollingPaused, true);
+
+  // 4. NovaCoreOrchestrator deduplicates unchanged context signals
+  const core = new NovaCoreOrchestrator();
+  const first = core.syncContext({ privacyMode: "CONTEXT", activeAppName: "VS Code" });
+  const second = core.syncContext({ privacyMode: "CONTEXT", activeAppName: "VS Code" });
+  assert.equal(first.changed, true);
+  assert.equal(second.changed, false);
+});
+
+test("NOVA Independent Core: Native C#, Server API & UI Integration Parity", () => {
+  const repoRoot = process.cwd();
+
+  const archDoc = fs.readFileSync(path.join(repoRoot, "docs/NOVA_INDEPENDENT_ARCHITECTURE.md"), "utf8");
+  assert.ok(archDoc.includes("DeveloperIntelligenceService"));
+  assert.ok(archDoc.includes("AdaptiveWorkspaceEngine"));
+  assert.ok(archDoc.includes("NovaEventBus"));
+
+  for (const rel of [
+    "WindowsNotch/Services/NovaCoreOrchestratorService.cs",
+    "WindowsNotchPro/Services/NovaCoreOrchestratorService.cs",
+  ]) {
+    const cs = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+    assert.ok(cs.includes("class NovaEventBus"), `${rel} must define NovaEventBus`);
+    assert.ok(cs.includes("class DeveloperIntelligenceService"), `${rel} must define DeveloperIntelligenceService`);
+    assert.ok(cs.includes("class AdaptiveWorkspaceEngine"), `${rel} must define AdaptiveWorkspaceEngine`);
+    assert.ok(cs.includes("class NovaCoreOrchestrator"), `${rel} must define NovaCoreOrchestrator`);
+  }
+
+  const proMain = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/MainWindow.xaml.cs"), "utf8");
+  assert.ok(proMain.includes("_contextIntelligence.CurrentPrivacyMode"), "WindowsNotchPro must pass CurrentPrivacyMode");
+
+  const serverTs = fs.readFileSync(path.join(repoRoot, "server.ts"), "utf8");
+  assert.ok(serverTs.includes('app.get("/api/core/architecture"'));
+  assert.ok(serverTs.includes('app.post("/api/core/adaptive-state"'));
+  assert.ok(serverTs.includes('app.post("/api/dev/analyze"'));
+  assert.ok(serverTs.includes('relCheck.startsWith("..")'), "server /api/dev/analyze must enforce workspace path containment");
+
+  const devTab = fs.readFileSync(path.join(repoRoot, "src/components/NovaDeveloperAndAdaptiveTab.tsx"), "utf8");
+  assert.equal(devTab.includes('type="password"'), false);
+  assert.ok(devTab.includes("/api/dev/analyze"));
+});
+
 
 
 

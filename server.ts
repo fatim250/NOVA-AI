@@ -47,6 +47,12 @@ import {
   type ReplyOperation,
   type ReplyToneStyle,
 } from "./src/utils/novaMessagingIntelligence";
+import {
+  DEV_IGNORED_DIRECTORIES,
+  NovaCoreOrchestrator,
+  analyzeDeveloperManifests,
+  type DeveloperFileEntry,
+} from "./src/utils/novaCoreArchitecture";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -835,11 +841,13 @@ async function startServer() {
       "WindowsNotch/Services/NovaAutonomyEngine.cs",
       "WindowsNotch/Services/NovaPhase3IntelligenceService.cs",
       "WindowsNotch/Services/NovaMessagingIntelligenceService.cs",
+      "WindowsNotch/Services/NovaCoreOrchestratorService.cs",
       "WindowsNotchPro/WindowsNotchPro.csproj",
       "WindowsNotchPro/Services/AiBrainService.cs",
       "WindowsNotchPro/Services/NovaAutonomyEngine.cs",
       "WindowsNotchPro/Services/NovaContextIntelligenceService.cs",
       "WindowsNotchPro/Services/NovaMessagingIntelligenceService.cs",
+      "WindowsNotchPro/Services/NovaCoreOrchestratorService.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
     for (const relPath of allowlistedFiles) {
@@ -3641,6 +3649,226 @@ Live desktop state: ${contextSummary}`;
       errorMessage:
         "No live official sending connector matches this provider. For personal accounts or authorized desktop threads, copy the approved draft and send it manually in your messaging app.",
     });
+  });
+
+  // ============================================================================
+  // NOVA Independent Core: Developer Intelligence & Adaptive Workspace Routes
+  // ============================================================================
+  const serverNovaCore = new NovaCoreOrchestrator();
+  const DEV_ALLOWED_EXTENSIONS = new Set([
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".cs",
+    ".xaml",
+    ".csproj",
+    ".sln",
+    ".py",
+    ".rs",
+    ".go",
+    ".json",
+    ".yml",
+    ".yaml",
+    ".md",
+  ]);
+
+  app.get("/api/core/architecture", (_req, res) => {
+    res.json({
+      ok: true,
+      brand: "NOVA — Independent AI Desktop Workspace",
+      version: "4.2.0",
+      diagnostics: serverNovaCore.getDiagnosticsSnapshot(),
+    });
+  });
+
+  app.post("/api/core/adaptive-state", (req, res) => {
+    const privacyRaw = String(req.body?.privacyMode ?? "CONTEXT").toUpperCase();
+    const privacyMode =
+      privacyRaw === "PRIVATE" || privacyRaw === "ASSISTANT" ? privacyRaw : "CONTEXT";
+    const result = serverNovaCore.syncContext({
+      privacyMode,
+      activeAppName:
+        typeof req.body?.activeAppName === "string"
+          ? req.body.activeAppName.slice(0, 100)
+          : undefined,
+      activeWindowTitle:
+        typeof req.body?.activeWindowTitle === "string"
+          ? req.body.activeWindowTitle.slice(0, 160)
+          : undefined,
+      unreadMessageCount:
+        typeof req.body?.unreadMessageCount === "number"
+          ? Math.max(0, req.body.unreadMessageCount)
+          : 0,
+      hasActiveAutonomyTask: Boolean(req.body?.hasActiveAutonomyTask),
+      isFocusOrBreakActive: Boolean(req.body?.isFocusOrBreakActive),
+      onBatteryPower: Boolean(req.body?.onBatteryPower),
+    });
+
+    res.json({
+      ok: true,
+      ...result,
+      recentEvents: serverNovaCore.eventBus.getRecentEvents(15),
+    });
+  });
+
+  app.post("/api/dev/analyze", async (req, res) => {
+    const startedAt = Date.now();
+    const privacyRaw = String(req.body?.privacyMode ?? "CONTEXT").toUpperCase();
+    if (privacyRaw === "PRIVATE") {
+      serverNovaCore.eventBus.emit(
+        "security.blocked",
+        "/api/dev/analyze",
+        "Blocked codebase scan while Privacy Mode is PRIVATE.",
+        { reason: "privacy_mode_private" }
+      );
+      res.status(403).json({
+        ok: false,
+        error: "Developer Intelligence scanning is paused while Privacy Mode is set to PRIVATE.",
+      });
+      return;
+    }
+
+    const fsPromises = await import("node:fs/promises");
+    const workspaceRoot = path.resolve(__dirname);
+    const requestedSubpath =
+      typeof req.body?.subpath === "string" ? req.body.subpath.trim() : "";
+
+    const targetDir = requestedSubpath
+      ? path.resolve(workspaceRoot, requestedSubpath)
+      : workspaceRoot;
+
+    // Strict path containment: never allow escaping the workspace root
+    const relCheck = path.relative(workspaceRoot, targetDir);
+    if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+      serverNovaCore.eventBus.emit(
+        "security.blocked",
+        "/api/dev/analyze",
+        "Blocked path traversal attempt outside workspace root.",
+        { reason: "path_traversal_blocked" }
+      );
+      res.status(403).json({
+        ok: false,
+        error: "Access denied: requested path escapes the authorized workspace root.",
+      });
+      return;
+    }
+
+    try {
+      const stat = await fsPromises.stat(targetDir);
+      if (!stat.isDirectory()) {
+        res.status(400).json({ ok: false, error: "Target path must be a directory." });
+        return;
+      }
+    } catch {
+      res.status(404).json({ ok: false, error: "Requested workspace directory was not found." });
+      return;
+    }
+
+    const maxFiles = 450;
+    const maxDepth = 4;
+    const collected: DeveloperFileEntry[] = [];
+    let truncatedByCap = false;
+    let packageJsonContent: string | undefined;
+
+    const queue: Array<{ dir: string; depth: number }> = [{ dir: targetDir, depth: 0 }];
+    while (queue.length > 0 && !truncatedByCap) {
+      const current = queue.shift()!;
+      let entries;
+      try {
+        entries = await fsPromises.readdir(current.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          if (current.depth < maxDepth && !DEV_IGNORED_DIRECTORIES.has(entry.name)) {
+            queue.push({ dir: path.join(current.dir, entry.name), depth: current.depth + 1 });
+          }
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!DEV_ALLOWED_EXTENSIONS.has(ext)) continue;
+
+        if (collected.length >= maxFiles) {
+          truncatedByCap = true;
+          break;
+        }
+
+        const fullFile = path.join(current.dir, entry.name);
+        const relFile = path.relative(targetDir, fullFile).replace(/\\/g, "/");
+        try {
+          const st = await fsPromises.stat(fullFile);
+          let lineCount = 0;
+          if (st.size <= 256 * 1024) {
+            const rawText = await fsPromises.readFile(fullFile, "utf8");
+            lineCount = rawText.length === 0 ? 0 : rawText.split(/\r?\n/).length;
+            if (relFile === "package.json") {
+              packageJsonContent = rawText;
+            }
+          }
+          collected.push({
+            relativePath: relFile,
+            extension: ext,
+            lineCount,
+            bytes: st.size,
+          });
+        } catch {
+          // Skip unreadable file safely
+        }
+      }
+    }
+
+    const report = analyzeDeveloperManifests({
+      workspaceName: path.basename(targetDir) || "NOVA-AI",
+      rootPathDisplay: requestedSubpath ? `./${requestedSubpath}` : "./",
+      files: collected,
+      packageJsonContent,
+      truncatedByCap,
+      scanDurationMs: Date.now() - startedAt,
+    });
+
+    const includeAiBrief = req.body?.includeAiBrief === true;
+    const ai = includeAiBrief ? getGeminiClient() : null;
+    if (ai && includeAiBrief) {
+      try {
+        const promptSummary = JSON.stringify({
+          workspaceName: report.workspaceName,
+          totalFilesScanned: report.totalFilesScanned,
+          totalLinesMeasured: report.totalLinesMeasured,
+          detectedStacks: report.detectedStacks,
+          frameworksAndRuntimes: report.frameworksAndRuntimes,
+          topHotspots: report.topHotspots.slice(0, 4),
+          duplicationSignals: report.duplicationSignals.slice(0, 4),
+          suggestedCommands: report.suggestedCommands.map((c) => c.command),
+        });
+        const { response, modelUsed } = await callGenerateWithResilience(ai, (model) => ({
+          model,
+          contents: `Provide a concise 3-bullet architectural and build briefing based strictly on this real read-only workspace scan (never invent files or metrics):\n\n${promptSummary}`,
+          config: {
+            systemInstruction:
+              "You are NOVA Developer Intelligence. Be concise, factual, and grounded only in the provided scan metrics.",
+            ...(model === PRIMARY_MODEL
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : {}),
+          },
+        }));
+        const aiText = (response.text ?? "").trim();
+        if (aiText) {
+          report.aiBrief = redactSensitiveSecrets(aiText);
+          report.modelUsed = modelUsed;
+        }
+      } catch {
+        // Offline / rate-limit graceful degradation — deterministic report already complete
+        report.modelUsed = "offline_deterministic";
+      }
+    } else {
+      report.modelUsed = "offline_deterministic";
+    }
+
+    serverNovaCore.recordDeveloperScan(report);
+    res.json(report);
   });
 
   if (process.env.NODE_ENV !== "production") {
