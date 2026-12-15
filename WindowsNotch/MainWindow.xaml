@@ -189,13 +189,33 @@
 
             <!-- RIGHT: 5-Bar Equalizer + Battery % + Vector Battery Icon + Roam/Collapse -->
             <StackPanel x:Name="PillRightCluster" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-              <!-- 5-Bar Animated Audio Equalizer -->
+              <!-- 5-Bar Lightweight Compositor Audio / Voice Activity Visualizer -->
               <StackPanel x:Name="MediaEqPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0" Visibility="Collapsed">
-                <Border x:Name="EqBar1" Width="2.5" Height="6" CornerRadius="1.2" Background="#E69A6B" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
-                <Border x:Name="EqBar2" Width="2.5" Height="11" CornerRadius="1.2" Background="#F2AC7E" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
-                <Border x:Name="EqBar3" Width="2.5" Height="14" CornerRadius="1.2" Background="#E69A6B" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
-                <Border x:Name="EqBar4" Width="2.5" Height="9" CornerRadius="1.2" Background="#F2AC7E" Margin="0,0,2,0" VerticalAlignment="Bottom"/>
-                <Border x:Name="EqBar5" Width="2.5" Height="7" CornerRadius="1.2" Background="#E69A6B" VerticalAlignment="Bottom"/>
+                <Border x:Name="EqBar1" Width="2.5" Height="14" CornerRadius="1.2" Background="#E69A6B" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale1" ScaleY="0.45"/>
+                  </Border.RenderTransform>
+                </Border>
+                <Border x:Name="EqBar2" Width="2.5" Height="14" CornerRadius="1.2" Background="#F2AC7E" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale2" ScaleY="0.80"/>
+                  </Border.RenderTransform>
+                </Border>
+                <Border x:Name="EqBar3" Width="2.5" Height="14" CornerRadius="1.2" Background="#E69A6B" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale3" ScaleY="1.0"/>
+                  </Border.RenderTransform>
+                </Border>
+                <Border x:Name="EqBar4" Width="2.5" Height="14" CornerRadius="1.2" Background="#F2AC7E" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale4" ScaleY="0.65"/>
+                  </Border.RenderTransform>
+                </Border>
+                <Border x:Name="EqBar5" Width="2.5" Height="14" CornerRadius="1.2" Background="#E69A6B" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale5" ScaleY="0.50"/>
+                  </Border.RenderTransform>
+                </Border>
               </StackPanel>
 
               <!-- Battery Percentage -->
@@ -393,18 +413,28 @@
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
 
-          <!-- 9-Tab Single-Row Navigation -->
-          <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
-            <Button x:Name="TabBtnMedia" Content="Media" Tag="Media" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-            <Button x:Name="TabBtnApps" Content="Apps" Tag="Apps" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-            <Button x:Name="TabBtnShelf" Content="Shelf" Tag="Shelf" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-            <Button x:Name="TabBtnControl" Content="Control" Tag="Control" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-            <Button x:Name="TabBtnChats" Content="Chats" Tag="Chats" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-            <Button x:Name="TabBtnSearch" Content="Search" Tag="Search" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-            <Button x:Name="TabBtnActivity" Content="Activity" Tag="Activity" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-            <Button x:Name="TabBtnAlerts" Content="Alerts" Tag="Alerts" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-            <Button x:Name="TabBtnTodo" Content="To-do" Tag="Todo" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
-          </StackPanel>
+          <!-- 9-Tab Single-Row Navigation + Explicit Interaction State -->
+          <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock x:Name="NovaInteractionBadgeText"
+                       DockPanel.Dock="Right"
+                       Text="Idle · Productivity"
+                       Foreground="{StaticResource AccentCyanBrush}"
+                       FontSize="10.5"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center"
+                       Margin="8,0,2,0"/>
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="TabBtnMedia" Content="Media" Tag="Media" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+              <Button x:Name="TabBtnApps" Content="Apps" Tag="Apps" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+              <Button x:Name="TabBtnShelf" Content="Shelf" Tag="Shelf" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+              <Button x:Name="TabBtnControl" Content="Control" Tag="Control" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+              <Button x:Name="TabBtnChats" Content="Chats" Tag="Chats" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+              <Button x:Name="TabBtnSearch" Content="Search" Tag="Search" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+              <Button x:Name="TabBtnActivity" Content="Activity" Tag="Activity" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+              <Button x:Name="TabBtnAlerts" Content="Alerts" Tag="Alerts" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+              <Button x:Name="TabBtnTodo" Content="To-do" Tag="Todo" Click="TabButton_Click" Style="{StaticResource TabPillStyle}"/>
+            </StackPanel>
+          </DockPanel>
 
           <!-- TAB CONTENT HOST -->
           <Border Grid.Row="1" Background="#0DFFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1" CornerRadius="16" Padding="14">
@@ -551,6 +581,26 @@
                         <Button x:Name="FinishAuroraBtn" Content="Aurora" Tag="AuroraGlass" Click="GlassFinish_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,3" FontSize="10.5"/>
                       </StackPanel>
                     </Grid>
+                  </Border>
+
+                  <!-- Row 1C: NOVA Adaptive Intelligence Workspace (7 Modes + Reason + Manual Override) -->
+                  <Border x:Name="AdaptiveWorkspaceCard" Background="#0EFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="12" Padding="10,7" Margin="0,0,0,8">
+                    <StackPanel>
+                      <DockPanel Margin="0,0,0,4">
+                        <Button x:Name="AdaptiveAutoBtn" DockPanel.Dock="Right" Content="Auto-Adapt: ON" Click="AdaptiveAutoToggle_Click" Style="{StaticResource AccentButtonStyle}" Padding="8,2" FontSize="10" Margin="6,0,0,0"/>
+                        <TextBlock x:Name="AdaptiveModeCurrentText" Text="Adaptive Workspace · Productivity" Foreground="{StaticResource PrimaryInkBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                      </DockPanel>
+                      <TextBlock x:Name="AdaptiveReasonText" Text="Continuous Screen Polling: OFF · Event-driven adaptation active." Foreground="{StaticResource MutedInkBrush}" FontSize="9.8" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                      <WrapPanel>
+                        <Button x:Name="AdaptiveModeCodingBtn" Content="Coding" Tag="coding" Click="AdaptiveModeSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2"/>
+                        <Button x:Name="AdaptiveModeCommBtn" Content="Communication" Tag="communication" Click="AdaptiveModeSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2"/>
+                        <Button x:Name="AdaptiveModeStudyBtn" Content="Study" Tag="study" Click="AdaptiveModeSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2"/>
+                        <Button x:Name="AdaptiveModeProdBtn" Content="Productivity" Tag="productivity" Click="AdaptiveModeSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2"/>
+                        <Button x:Name="AdaptiveModeMediaBtn" Content="Media" Tag="media" Click="AdaptiveModeSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2"/>
+                        <Button x:Name="AdaptiveModeFocusBtn" Content="Focus" Tag="focus" Click="AdaptiveModeSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2"/>
+                        <Button x:Name="AdaptiveModePrivateBtn" Content="Private" Tag="privacy_lockdown" Click="AdaptiveModeSelect_Click" Style="{StaticResource GlassButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,0,2"/>
+                      </WrapPanel>
+                    </StackPanel>
                   </Border>
 
                   <!-- Row 2: Volume + Brightness 2-Column Sliders -->
@@ -987,7 +1037,8 @@
               <Button x:Name="SpeakBriefingBtn" DockPanel.Dock="Left" Content="🔊 Speak" Click="SpeakBriefing_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Have Notch speak a live status briefing or answer your text aloud (no mic required)"/>
               <Button x:Name="VoiceLiveBtn" DockPanel.Dock="Left" Content="🎤 Voice Live" Click="VoiceLive_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Private in-app voice commands inside Notch (never opens Windows Voice Typing)"/>
               <Button x:Name="MoodCycleBtn" DockPanel.Dock="Left" Content="Mood" Click="MoodCycle_Click" Style="{StaticResource GlassButtonStyle}" Margin="0,0,6,0" ToolTip="Cycle companion eyes mood"/>
-              <Button x:Name="CommandAskBtn" DockPanel.Dock="Right" Content="Ask Jango" Click="CommandAsk_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
+              <Button x:Name="CommandAskBtn" DockPanel.Dock="Right" Content="Ask NOVA" Click="CommandAsk_Click" Style="{StaticResource AccentButtonStyle}" Margin="6,0,0,0"/>
+              <Button x:Name="CommandCancelBtn" DockPanel.Dock="Right" Content="Cancel" Visibility="Collapsed" Click="CommandCancel_Click" Style="{StaticResource DangerButtonStyle}" Padding="9,4" FontSize="10.5" Margin="6,0,0,0"/>
               <Button x:Name="PromptTypoFixBtn" DockPanel.Dock="Right" Content="Fix (Tab)" Visibility="Collapsed" Click="PromptTypoFix_Click" Style="{StaticResource AmberButtonStyle}" Padding="8,4" FontSize="10.5" Margin="5,0,0,0" ToolTip="Apply inline typo correction (Tab)"/>
               <TextBox x:Name="CommandInputBox" Style="{StaticResource GlassInputStyle}" KeyDown="CommandInputBox_KeyDown" TextChanged="CommandInputBox_TextChanged" ToolTip='Try "open chrome profile 1, open instagram, check messages with Ana", "fix my text", "undo", "break"'/>
             </DockPanel>
@@ -1284,6 +1335,13 @@
       <StackPanel>
         <DockPanel Margin="0,0,0,6">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="AutonomyInspectBtn"
+                    Content="Inspect"
+                    Click="AutonomyInspectToggle_Click"
+                    Style="{StaticResource GlassButtonStyle}"
+                    Padding="8,2"
+                    FontSize="10"
+                    Margin="0,0,6,0"/>
             <Button x:Name="AutonomyHistoryToggleBtn"
                     Content="History"
                     Click="AutonomyHistoryToggle_Click"
@@ -1312,10 +1370,16 @@
                        FontSize="12"
                        FontWeight="SemiBold"
                        TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="AutonomyObjectiveText"
+                       Text="Interpreted objective"
+                       Foreground="{StaticResource SecondaryInkBrush}"
+                       FontSize="10"
+                       TextWrapping="Wrap"
+                       Margin="0,1,0,1"/>
             <TextBlock x:Name="AutonomyMetaText"
                        Text="Structured plan"
                        Foreground="{StaticResource MutedInkBrush}"
-                       FontSize="10"
+                       FontSize="9.5"
                        TextTrimming="CharacterEllipsis"/>
           </StackPanel>
         </DockPanel>
@@ -1370,6 +1434,14 @@
 
         <DockPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button x:Name="AutonomyPauseBtn"
+                    Visibility="Collapsed"
+                    Content="Pause"
+                    Click="AutonomyPause_Click"
+                    Style="{StaticResource GlassButtonStyle}"
+                    Padding="10,4"
+                    FontSize="10.5"
+                    Margin="0,0,6,0"/>
             <Button x:Name="AutonomyResumeBtn"
                     Visibility="Collapsed"
                     Content="Resume"

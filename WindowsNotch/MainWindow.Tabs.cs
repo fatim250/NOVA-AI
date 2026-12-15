@@ -205,6 +205,8 @@ public partial class MainWindow
             AnimateNotchSize(_state == NotchViewState.Peek ? PeekWidth : CollapsedWidth, ComputeTargetPillHeight(_state));
             SyncWindowBounds();
         }
+
+        SyncAdaptiveWorkspaceUi();
     }
 
     private void UpdateCaptionsButtonUi()
@@ -636,6 +638,187 @@ public partial class MainWindow
                 : "🎄 Christmas Off";
         }
         UpdateVoiceSetupUi();
+        SyncAdaptiveWorkspaceUi();
+    }
+
+    private string? _lastAdaptiveApp;
+    private string? _lastAdaptiveTitle;
+
+    private void SyncAdaptiveWorkspaceUi(string? activeAppName = null, string? activeWindowTitle = null)
+    {
+        if (_coreOrchestrator is null) return;
+        if (activeAppName is not null) _lastAdaptiveApp = activeAppName;
+        if (activeWindowTitle is not null) _lastAdaptiveTitle = activeWindowTitle;
+
+        var cfg = _settingsStore.Current;
+        var (_, charging, hasBattery) = _batteryService.Read();
+        bool hasActiveTask = _autonomyEngine?.CurrentTask is { } cur &&
+                             !NovaPermissionPolicy.IsTerminalStatus(cur.Status) &&
+                             cur.Status != AutonomyTaskStatus.Paused;
+
+        _coreOrchestrator.ConfigureAdaptation(cfg.AutoAdaptiveMode, cfg.ManualAdaptiveMode);
+        var rec = _coreOrchestrator.SyncContext(
+            cfg.PrivacyMode,
+            _lastAdaptiveApp,
+            _lastAdaptiveTitle,
+            unreadMessageCount: 0,
+            hasActiveTask: hasActiveTask,
+            isFocusOrBreakActive: _privacyWindow is not null,
+            onBatteryPower: hasBattery && !charging,
+            contextCollectionAuthorized: cfg.ScreenUnderstandingAuthorized || !string.Equals(cfg.PrivacyMode, "Private", StringComparison.OrdinalIgnoreCase),
+            isMediaPlaying: _mediaController.IsPlaying,
+            mediaTitle: _mediaController.Latest?.Title);
+
+        if (AdaptiveModeCurrentText is not null)
+        {
+            AdaptiveModeCurrentText.Text = rec.IsManualOverride
+                ? $"Adaptive Workspace · {rec.Label} (Pinned)"
+                : $"Adaptive Workspace · {rec.Label}";
+        }
+        if (AdaptiveReasonText is not null)
+        {
+            AdaptiveReasonText.Text = $"{rec.AdaptationReason} · Continuous Screen Polling: OFF";
+        }
+        if (AdaptiveAutoBtn is not null)
+        {
+            AdaptiveAutoBtn.Content = cfg.AutoAdaptiveMode ? "Auto-Adapt: ON" : "Auto-Adapt: OFF";
+            AdaptiveAutoBtn.Style = (Style)Application.Current.Resources[cfg.AutoAdaptiveMode ? "AccentButtonStyle" : "GlassButtonStyle"];
+        }
+
+        var activeBtnStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        var idleBtnStyle = (Style)Application.Current.Resources["GlassButtonStyle"];
+        var modeButtons = new (Button? Btn, AdaptiveWorkspaceMode Mode)[]
+        {
+            (AdaptiveModeCodingBtn, AdaptiveWorkspaceMode.Coding),
+            (AdaptiveModeCommBtn, AdaptiveWorkspaceMode.Communication),
+            (AdaptiveModeStudyBtn, AdaptiveWorkspaceMode.Study),
+            (AdaptiveModeProdBtn, AdaptiveWorkspaceMode.Productivity),
+            (AdaptiveModeMediaBtn, AdaptiveWorkspaceMode.Media),
+            (AdaptiveModeFocusBtn, AdaptiveWorkspaceMode.Focus),
+            (AdaptiveModePrivateBtn, AdaptiveWorkspaceMode.PrivacyLockdown),
+        };
+        foreach (var (btn, m) in modeButtons)
+        {
+            if (btn is not null)
+            {
+                btn.Style = rec.Mode == m ? activeBtnStyle : idleBtnStyle;
+            }
+        }
+
+        RefreshInteractionStatusLabels();
+    }
+
+    private void SetNovaInteractionState(NovaInteractionState next)
+    {
+        _interactionState = next;
+        RefreshInteractionStatusLabels();
+    }
+
+    private void RefreshInteractionStatusLabels()
+    {
+        var modeLabel = _coreOrchestrator?.CurrentRecommendation.Label ?? "Productivity";
+        var stateLabel = _interactionState switch
+        {
+            NovaInteractionState.Listening => "Listening",
+            NovaInteractionState.Thinking => "Thinking",
+            NovaInteractionState.Speaking => "Speaking",
+            _ => "Idle",
+        };
+
+        if (NovaInteractionBadgeText is not null)
+        {
+            NovaInteractionBadgeText.Text = $"{stateLabel} · {modeLabel}";
+            NovaInteractionBadgeText.Foreground = (Brush)Application.Current.Resources[
+                _interactionState switch
+                {
+                    NovaInteractionState.Listening => "AccentEmeraldBrush",
+                    NovaInteractionState.Thinking => "AccentAmberBrush",
+                    NovaInteractionState.Speaking => "AccentCyanBrush",
+                    _ => "AccentCyanBrush",
+                }];
+        }
+
+        if (PrimaryStatusText is not null && string.IsNullOrEmpty(_pendingPowerAction))
+        {
+            if (_interactionState != NovaInteractionState.Idle)
+            {
+                PrimaryStatusText.Text = stateLabel;
+                PrimaryStatusText.Visibility = Visibility.Visible;
+            }
+            else if (modeLabel is "Focus" or "Private" or "Coding")
+            {
+                PrimaryStatusText.Text = modeLabel;
+                PrimaryStatusText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                PrimaryStatusText.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void CancelActiveAiCommand()
+    {
+        if (_aiCommandCts is not null)
+        {
+            try { _aiCommandCts.Cancel(); } catch { }
+            try { _aiCommandCts.Dispose(); } catch { }
+            _aiCommandCts = null;
+        }
+        if (CommandCancelBtn is not null) CommandCancelBtn.Visibility = Visibility.Collapsed;
+        if (CommandAskBtn is not null) CommandAskBtn.IsEnabled = true;
+        if (_interactionState == NovaInteractionState.Thinking)
+        {
+            SetNovaInteractionState(NovaInteractionState.Idle);
+        }
+    }
+
+    private void CommandCancel_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        CancelActiveAiCommand();
+        ShowSpeechBubble("AI request cancelled.", JangoMood.Neutral, speak: false);
+    }
+
+    private void AdaptiveAutoToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var cfg = _settingsStore.Current;
+        cfg.AutoAdaptiveMode = !cfg.AutoAdaptiveMode;
+        if (cfg.AutoAdaptiveMode)
+        {
+            cfg.ManualAdaptiveMode = null;
+        }
+        else if (string.IsNullOrWhiteSpace(cfg.ManualAdaptiveMode))
+        {
+            cfg.ManualAdaptiveMode = (_coreOrchestrator?.CurrentRecommendation.Mode ?? AdaptiveWorkspaceMode.Productivity) switch
+            {
+                AdaptiveWorkspaceMode.Coding => "coding",
+                AdaptiveWorkspaceMode.Communication => "communication",
+                AdaptiveWorkspaceMode.Study => "study",
+                AdaptiveWorkspaceMode.Media => "media",
+                AdaptiveWorkspaceMode.Focus => "focus",
+                AdaptiveWorkspaceMode.PrivacyLockdown => "privacy_lockdown",
+                _ => "productivity",
+            };
+        }
+        _settingsStore.Save();
+        SyncAdaptiveWorkspaceUi();
+    }
+
+    private void AdaptiveModeSelect_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button btn || btn.Tag is not string modeTag) return;
+        var cfg = _settingsStore.Current;
+        cfg.ManualAdaptiveMode = modeTag;
+        if (string.Equals(modeTag, "privacy_lockdown", StringComparison.OrdinalIgnoreCase))
+        {
+            CancelActiveAiCommand();
+        }
+        _settingsStore.Save();
+        SyncAdaptiveWorkspaceUi();
+        ShowSpeechBubble($"Workspace pinned to {_coreOrchestrator?.CurrentRecommendation.Label ?? modeTag}.", JangoMood.Happy, speak: false);
     }
 
     private void ControlTile_Click(object sender, RoutedEventArgs e)
@@ -1635,11 +1818,17 @@ public partial class MainWindow
             if (status == "speaking")
             {
                 SetJangoMood(JangoMood.Happy);
+                SetNovaInteractionState(NovaInteractionState.Speaking);
+            }
+            else if (status == "live" || status == "connecting")
+            {
+                SetNovaInteractionState(NovaInteractionState.Listening);
             }
             else if (status == "disconnected")
             {
                 _geminiLiveCaption = string.Empty;
                 _wakeWordService.ResumeAfterLiveSession();
+                SetNovaInteractionState(NovaInteractionState.Idle);
             }
             UpdateMediaUi(_mediaController.Latest);
         });
@@ -2773,6 +2962,7 @@ public partial class MainWindow
         {
             VoiceLiveBtn.Content = active ? "🔴 Listening..." : "🎤 Voice Live";
             VoiceLiveBtn.Style = (Style)Application.Current.Resources[active ? "EmeraldButtonStyle" : "GlassButtonStyle"];
+            SetNovaInteractionState(active ? NovaInteractionState.Listening : NovaInteractionState.Idle);
             if (!active)
             {
                 _liveVoiceCaption = string.Empty;
@@ -3010,18 +3200,48 @@ public partial class MainWindow
                                  !string.IsNullOrWhiteSpace(_settingsStore.GetDecryptedProviderKey(activeProvider));
             if (providerReady)
             {
-                var aiOutcome = await _phase3Service.AskMultiProviderAsync(
-                    "You are NOVA, a concise, helpful Windows Dynamic Island assistant. Answer clearly in 1-3 short sentences.",
-                    text);
-                if (aiOutcome.Ok && !string.IsNullOrWhiteSpace(aiOutcome.Output))
+                CancelActiveAiCommand();
+                var cts = new System.Threading.CancellationTokenSource();
+                _aiCommandCts = cts;
+                CommandCancelBtn.Visibility = Visibility.Visible;
+                CommandAskBtn.IsEnabled = false;
+                SetNovaInteractionState(NovaInteractionState.Thinking);
+                try
                 {
-                    ShowSpeechBubble(aiOutcome.Output, JangoMood.Happy, speak: true, userInitiated: true);
+                    var aiOutcome = await _phase3Service.AskMultiProviderAsync(
+                        "You are NOVA, a concise, helpful Windows Dynamic Island assistant. Answer clearly in 1-3 short sentences.",
+                        text,
+                        cts.Token);
+                    if (cts.IsCancellationRequested) return;
+                    SetNovaInteractionState(aiOutcome.Ok ? NovaInteractionState.Speaking : NovaInteractionState.Idle);
+                    if (aiOutcome.Ok && !string.IsNullOrWhiteSpace(aiOutcome.Output))
+                    {
+                        ShowSpeechBubble(aiOutcome.Output, JangoMood.Happy, speak: true, userInitiated: true);
+                        return;
+                    }
+                    if (!aiOutcome.Ok && !string.IsNullOrWhiteSpace(aiOutcome.Output))
+                    {
+                        ShowSpeechBubble(aiOutcome.Output, JangoMood.Sad, speak: false);
+                        return;
+                    }
+                }
+                catch (System.Threading.OperationCanceledException)
+                {
                     return;
                 }
-                if (!aiOutcome.Ok && !string.IsNullOrWhiteSpace(aiOutcome.Output))
+                finally
                 {
-                    ShowSpeechBubble(aiOutcome.Output, JangoMood.Sad, speak: false);
-                    return;
+                    if (ReferenceEquals(_aiCommandCts, cts))
+                    {
+                        _aiCommandCts = null;
+                        CommandCancelBtn.Visibility = Visibility.Collapsed;
+                        CommandAskBtn.IsEnabled = true;
+                    }
+                    cts.Dispose();
+                    if (_interactionState == NovaInteractionState.Thinking)
+                    {
+                        SetNovaInteractionState(NovaInteractionState.Idle);
+                    }
                 }
             }
             ShowSpeechBubble($"Got it: \"{text}\". Configure Google Gemini (or another provider) in Voice -> Setup for AI replies, or try 'status briefing', 'play', 'volume up', or 'open chrome'.", JangoMood.Happy, speak: true, userInitiated: true);

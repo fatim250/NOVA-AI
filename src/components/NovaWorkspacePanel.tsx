@@ -30,7 +30,7 @@ import {
 import { NovaNextGenTab } from "./NovaNextGenTab";
 import { NovaMessagingCenter } from "./NovaMessagingCenter";
 import { NovaDeveloperAndAdaptiveTab } from "./NovaDeveloperAndAdaptiveTab";
-import { NovaCoreOrchestrator } from "../utils/novaCoreArchitecture";
+import { NovaCoreOrchestrator, type AdaptiveModeId, type AdaptiveWorkspaceRecommendation } from "../utils/novaCoreArchitecture";
 import type { AutonomyTaskRecord } from "../utils/novaAutonomyEngine";
 import {
   DEVICE_INTEGRATION_REGISTRY,
@@ -139,6 +139,15 @@ interface NovaWorkspacePanelProps {
   // Floating assistant
   floatingAssistantEnabled: boolean;
   onToggleFloatingAssistant: (enabled: boolean) => void;
+  // Adaptive Intelligence Workspace (v4.3)
+  autoAdaptationEnabled?: boolean;
+  manualAdaptiveMode?: AdaptiveModeId | null;
+  onSetManualAdaptiveMode?: (mode: AdaptiveModeId | null) => void;
+  onToggleAutoAdaptation?: (enabled: boolean) => void;
+  adaptiveRecommendation?: AdaptiveWorkspaceRecommendation;
+  isFocusOrBreakActive?: boolean;
+  isMediaPlaying?: boolean;
+  mediaTitle?: string;
 }
 
 const MEMORY_CATEGORIES: StructuredMemoryCategory[] = [
@@ -200,6 +209,14 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
   onReviewSuggestionGoal,
   floatingAssistantEnabled,
   onToggleFloatingAssistant,
+  autoAdaptationEnabled: autoAdaptationProp,
+  manualAdaptiveMode: manualAdaptiveProp,
+  onSetManualAdaptiveMode,
+  onToggleAutoAdaptation,
+  adaptiveRecommendation: externalAdaptation,
+  isFocusOrBreakActive = false,
+  isMediaPlaying = false,
+  mediaTitle,
 }) => {
   const [tab, setTab] = useState<WorkspaceTab>("privacy");
   const [selectedWin, setSelectedWin] = useState(availableWindows[0] ?? "Visual Studio Code — App.tsx");
@@ -381,30 +398,68 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
     );
   };
 
+  const [localAutoAdaptation, setLocalAutoAdaptation] = useState(true);
+  const [localManualMode, setLocalManualMode] = useState<AdaptiveModeId | null>(null);
+  const effectiveAutoAdapt = autoAdaptationProp !== undefined ? autoAdaptationProp : localAutoAdaptation;
+  const effectiveManualMode = manualAdaptiveProp !== undefined ? manualAdaptiveProp : localManualMode;
+
+  const handleSetManualMode = (mode: AdaptiveModeId | null) => {
+    if (onSetManualAdaptiveMode) onSetManualAdaptiveMode(mode);
+    else setLocalManualMode(mode);
+  };
+  const handleToggleAutoAdapt = (enabled: boolean) => {
+    if (onToggleAutoAdaptation) onToggleAutoAdaptation(enabled);
+    else setLocalAutoAdaptation(enabled);
+  };
+
   const coreOrchestratorRef = useRef<NovaCoreOrchestrator | null>(null);
   if (!coreOrchestratorRef.current) {
     coreOrchestratorRef.current = new NovaCoreOrchestrator();
   }
 
   const adaptiveState = useMemo(() => {
-    const sync = coreOrchestratorRef.current!.syncContext({
+    const orch = coreOrchestratorRef.current!;
+    orch.setAutoAdaptation(effectiveAutoAdapt);
+    orch.setManualMode(effectiveManualMode);
+    const sync = orch.syncContext({
       privacyMode: privacyState.mode,
+      contextCollectionAuthorized:
+        privacyState.mode !== "PRIVATE" &&
+        (privacyState.scopes.screenCapture ||
+          privacyState.scopes.documentUnderstanding ||
+          privacyState.scopes.authorizedMessages),
+      screenCaptureAuthorized: privacyState.scopes.screenCapture,
+      autoAdaptationEnabled: effectiveAutoAdapt,
+      manualMode: effectiveManualMode,
       activeAppName: contextSnapshot.activeApp ?? undefined,
       activeWindowTitle: contextSnapshot.activeWindowTitle ?? undefined,
       unreadMessageCount: contextSnapshot.authorizedNotifications.length,
-      hasActiveAutonomyTask: Boolean(activeTask && !["Completed", "Failed", "Cancelled"].includes(activeTask.status)),
+      hasActiveAutonomyTask: Boolean(activeTask && !["Completed", "Failed", "Cancelled", "Paused"].includes(activeTask.status)),
+      isFocusOrBreakActive,
+      isMediaPlaying,
+      mediaTitle,
       isOffline: typeof navigator !== "undefined" ? !navigator.onLine : false,
     });
     return {
-      recommendation: sync.recommendation,
-      recentEvents: coreOrchestratorRef.current!.eventBus.getRecentEvents(15),
+      recommendation: externalAdaptation ?? sync.recommendation,
+      transitionHistory: orch.getTransitionHistory(12),
+      recentEvents: orch.eventBus.getRecentEvents(15),
     };
   }, [
     privacyState.mode,
+    privacyState.scopes.screenCapture,
+    privacyState.scopes.documentUnderstanding,
+    privacyState.scopes.authorizedMessages,
+    effectiveAutoAdapt,
+    effectiveManualMode,
     contextSnapshot.activeApp,
     contextSnapshot.activeWindowTitle,
     contextSnapshot.authorizedNotifications.length,
     activeTask,
+    isFocusOrBreakActive,
+    isMediaPlaying,
+    mediaTitle,
+    externalAdaptation,
   ]);
 
   useEffect(() => {
@@ -2049,7 +2104,12 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
               <NovaDeveloperAndAdaptiveTab
                 privacyMode={privacyState.mode}
                 adaptation={adaptiveState.recommendation}
+                autoAdaptationEnabled={effectiveAutoAdapt}
+                manualMode={effectiveManualMode}
+                transitionHistory={adaptiveState.transitionHistory}
                 recentEvents={adaptiveState.recentEvents}
+                onSetManualMode={handleSetManualMode}
+                onToggleAutoAdaptation={handleToggleAutoAdapt}
                 onSwitchWorkspaceTab={(target) => setTab(target as WorkspaceTab)}
                 onRunAutonomyGoal={onRunAutonomyGoal}
               />

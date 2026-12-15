@@ -17,6 +17,8 @@ using WindowsNotchPro.Services;
 
 namespace WindowsNotchPro;
 
+public enum ProInteractionState { Idle, Listening, Thinking, Speaking }
+
 public partial class MainWindow : Window
 {
     private const double CollapsedWidth = 248;
@@ -64,10 +66,13 @@ public partial class MainWindow : Window
     private int _auroraIndex;
     private bool _keepAwakeActive;
     private CancellationTokenSource? _patrolCts;
+    private CancellationTokenSource? _aiRequestCts;
+    private ProInteractionState _interactionState = ProInteractionState.Idle;
 
     private readonly DispatcherTimer _clockTimer = new();
     private readonly DispatcherTimer _auroraTimer = new();
     private readonly DispatcherTimer _focusTimer = new();
+    private readonly DispatcherTimer _waveTimer = new();
     private int _focusSecondsRemaining = 25 * 60;
     private bool _focusRunning;
 
@@ -101,14 +106,8 @@ public partial class MainWindow : Window
         _telemetryService = new SystemTelemetryService();
         _contextIntelligence = new NovaContextIntelligenceService(_settingsStore, AuditLogger.Instance);
         _coreOrchestrator = new NovaCoreOrchestrator();
-        _coreOrchestrator.SyncContext(
-            _contextIntelligence.CurrentPrivacyMode,
-            activeAppName: null,
-            activeWindowTitle: null,
-            unreadMessageCount: 0,
-            hasActiveTask: false,
-            isFocusOrBreakActive: false,
-            onBatteryPower: false);
+        _coreOrchestrator.ConfigureAdaptation(_settingsService.Current.AutoAdaptiveMode, _settingsService.Current.ManualAdaptiveMode);
+        SyncProAdaptiveWorkspace();
         _updateService = new NovaUpdateService(_settingsService, AuditLogger.Instance);
         _updateService.StateChanged += snap => Dispatcher.BeginInvoke(() => RenderProUpdateCenterUi(snap));
         var postUpdateMsg = _updateService.ConfirmStartupVerificationIfPending();
@@ -150,7 +149,11 @@ public partial class MainWindow : Window
         _autonomyEngine.TaskUpdated += task =>
         {
             _coreOrchestrator.EventBus.Emit(NovaEventTopic.TaskProgressed, nameof(NovaAutonomyEngine), $"{task.Goal}: {task.Status}");
-            Dispatcher.BeginInvoke(() => UpdateAutonomyBanner(task));
+            Dispatcher.BeginInvoke(() =>
+            {
+                UpdateAutonomyBanner(task);
+                SyncProAdaptiveWorkspace();
+            });
         };
         _companionServer = new CompanionServer(
             _commandParser,
@@ -166,7 +169,7 @@ public partial class MainWindow : Window
         _commandParser.SetAssistantName(_settings.AssistantName);
 
         AssistantNameText.Text = _commandParser.AssistantName;
-        CollapsedStatusText.Text = $"{_commandParser.AssistantName} · Armed";
+        CollapsedStatusText.Text = $"{_commandParser.AssistantName} · {_coreOrchestrator.CurrentRecommendation.Label}";
         AutoAuroraButton.Content = _autoAurora ? "Auto" : "Manual";
         MuteTtsButton.Content = _ttsMuted ? "Voice: Muted" : "Voice: On";
 
@@ -183,6 +186,7 @@ public partial class MainWindow : Window
         ConfigureSpeechSynthesis();
         ConfigureTimers();
         SyncProAiProviderUi();
+        SyncProAdaptiveWorkspace();
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -250,11 +254,13 @@ public partial class MainWindow : Window
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
+        CancelActiveAiRequest();
         StopKeepAwakePatrol();
         _autonomyEngine.CancelActiveTask();
         _clockTimer.Stop();
         _auroraTimer.Stop();
         _focusTimer.Stop();
+        _waveTimer.Stop();
         _mediaController.Dispose();
         _notificationService.Dispose();
         _companionServer.Dispose();
@@ -307,9 +313,15 @@ public partial class MainWindow : Window
         {
             height += 210;
         }
+        if (_isExpanded && ProAdaptivePanel?.Visibility == Visibility.Visible)
+        {
+            height += 98;
+        }
         if (AutonomyTaskBanner?.Visibility == Visibility.Visible)
         {
-            height += AutonomyHistoryListPanel?.Visibility == Visibility.Visible ? 176 : 86;
+            height += 94;
+            if (AutonomyInspectScroll?.Visibility == Visibility.Visible) height += 134;
+            if (AutonomyHistoryListPanel?.Visibility == Visibility.Visible) height += 92;
         }
         return height;
     }
@@ -344,8 +356,16 @@ public partial class MainWindow : Window
 
     private void ConfigureTimers()
     {
-        _clockTimer.Interval = TimeSpan.FromSeconds(1);
-        _clockTimer.Tick += (_, _) => CollapsedClockText.Text = DateTime.Now.ToString("HH:mm");
+        // Clock displays HH:mm only — 15s tick minimizes idle CPU wakeups on battery laptops
+        _clockTimer.Interval = TimeSpan.FromSeconds(15);
+        _clockTimer.Tick += (_, _) =>
+        {
+            var hm = DateTime.Now.ToString("HH:mm");
+            if (!string.Equals(CollapsedClockText.Text, hm, StringComparison.Ordinal))
+            {
+                CollapsedClockText.Text = hm;
+            }
+        };
         _clockTimer.Start();
         CollapsedClockText.Text = DateTime.Now.ToString("HH:mm");
 
@@ -353,12 +373,33 @@ public partial class MainWindow : Window
         _auroraTimer.Tick += (_, _) =>
         {
             if (!_autoAurora) return;
-            // Pause ambient color animation while collapsed & idle to minimize idle CPU/GPU wakeups
-            if (!_isExpanded && !_isListening && !_notificationService.HasActive) return;
+            var mode = _coreOrchestrator?.CurrentRecommendation.Mode ?? AdaptiveWorkspaceMode.Productivity;
+            // Pause ambient color animation while collapsed & idle OR in Focus/Private mode to save CPU/GPU
+            if ((!_isExpanded && !_isListening && !_notificationService.HasActive && _interactionState == ProInteractionState.Idle) ||
+                mode is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown)
+            {
+                return;
+            }
             _auroraIndex = (_auroraIndex + 1) % AuroraThemes.Length;
             ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
         };
         _auroraTimer.Start();
+
+        _waveTimer.Interval = TimeSpan.FromMilliseconds(45);
+        _waveTimer.Tick += (_, _) =>
+        {
+            if (_interactionState is not (ProInteractionState.Listening or ProInteractionState.Speaking))
+            {
+                _waveTimer.Stop();
+                return;
+            }
+            double t = Environment.TickCount64 / (_interactionState == ProInteractionState.Speaking ? 110.0 : 165.0);
+            ProWaveScale1.ScaleY = 0.30 + Math.Abs(Math.Sin(t * 1.5)) * 0.70;
+            ProWaveScale2.ScaleY = 0.40 + Math.Abs(Math.Cos(t * 1.9)) * 0.60;
+            ProWaveScale3.ScaleY = 0.46 + Math.Abs(Math.Sin(t * 1.4 + 0.6)) * 0.54;
+            ProWaveScale4.ScaleY = 0.35 + Math.Abs(Math.Cos(t * 1.7 + 1.2)) * 0.65;
+            ProWaveScale5.ScaleY = 0.28 + Math.Abs(Math.Sin(t * 1.3 + 2.0)) * 0.70;
+        };
 
         _focusTimer.Interval = TimeSpan.FromSeconds(1);
         _focusTimer.Tick += (_, _) =>
@@ -374,6 +415,7 @@ public partial class MainWindow : Window
             {
                 _focusRunning = false;
                 FocusTimerToggleBtn.Content = "Focus";
+                SyncProAdaptiveWorkspace();
                 _notificationService.Enqueue("Focus session complete", "Your focus timer has finished.", "Focus Timer");
                 SpeakReply("Focus session complete.");
             }
@@ -384,10 +426,12 @@ public partial class MainWindow : Window
     private void ApplyAuroraTheme(Color primary, Color secondary)
     {
         var duration = TimeSpan.FromMilliseconds(1200);
+        var mode = _coreOrchestrator?.CurrentRecommendation.Mode ?? AdaptiveWorkspaceMode.Productivity;
+        int fps = mode is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown ? 30 : 45;
         var animA = new ColorAnimation(primary, duration);
         var animB = new ColorAnimation(secondary, duration);
-        Timeline.SetDesiredFrameRate(animA, 60);
-        Timeline.SetDesiredFrameRate(animB, 60);
+        Timeline.SetDesiredFrameRate(animA, fps);
+        Timeline.SetDesiredFrameRate(animB, fps);
         AuroraStopPrimary.BeginAnimation(GradientStop.ColorProperty, animA);
         AuroraStopSecondary.BeginAnimation(GradientStop.ColorProperty, animB);
         CollapsedOrbCore.BeginAnimation(GradientStop.ColorProperty, animA);
@@ -531,13 +575,146 @@ public partial class MainWindow : Window
             {
                 MediaTrackText.Text = "Media: No active session";
                 MediaPlayPauseBtn.Content = "Play/Pause";
-                return;
             }
-
-            var artistSuffix = string.IsNullOrWhiteSpace(state.Artist) ? string.Empty : $" — {state.Artist}";
-            MediaTrackText.Text = $"{state.Title}{artistSuffix}";
-            MediaPlayPauseBtn.Content = state.IsPlaying ? "Pause" : "Play";
+            else
+            {
+                var artistSuffix = string.IsNullOrWhiteSpace(state.Artist) ? string.Empty : $" — {state.Artist}";
+                MediaTrackText.Text = $"{state.Title}{artistSuffix}";
+                MediaPlayPauseBtn.Content = state.IsPlaying ? "Pause" : "Play";
+            }
+            SyncProAdaptiveWorkspace();
         });
+    }
+
+    private void SetProInteractionState(ProInteractionState state, string? detail = null)
+    {
+        _interactionState = state;
+        var modeLabel = _coreOrchestrator?.CurrentRecommendation.Label ?? "Productivity";
+        var stateLabel = state switch
+        {
+            ProInteractionState.Listening => "Listening",
+            ProInteractionState.Thinking => "Thinking",
+            ProInteractionState.Speaking => "Speaking",
+            _ => "Idle",
+        };
+
+        if (CollapsedStatusText is not null)
+        {
+            CollapsedStatusText.Text = state == ProInteractionState.Idle
+                ? $"{_commandParser.AssistantName} · {modeLabel}"
+                : $"{_commandParser.AssistantName} · {stateLabel}";
+        }
+        if (VoiceStateSubtitle is not null)
+        {
+            VoiceStateSubtitle.Text = string.IsNullOrWhiteSpace(detail)
+                ? $"{stateLabel} · {modeLabel}"
+                : detail;
+        }
+
+        if (ProVoiceWavePanel is not null)
+        {
+            bool showWave = state is ProInteractionState.Listening or ProInteractionState.Speaking;
+            ProVoiceWavePanel.Visibility = showWave ? Visibility.Visible : Visibility.Collapsed;
+            if (showWave)
+            {
+                if (!_waveTimer.IsEnabled) _waveTimer.Start();
+            }
+            else
+            {
+                _waveTimer.Stop();
+            }
+        }
+    }
+
+    private void CancelActiveAiRequest()
+    {
+        if (_aiRequestCts is not null)
+        {
+            try { _aiRequestCts.Cancel(); } catch { }
+            try { _aiRequestCts.Dispose(); } catch { }
+            _aiRequestCts = null;
+        }
+        if (CancelAiButton is not null) CancelAiButton.Visibility = Visibility.Collapsed;
+        if (SubmitCommandBtn is not null) SubmitCommandBtn.IsEnabled = true;
+        if (_interactionState == ProInteractionState.Thinking)
+        {
+            SetProInteractionState(ProInteractionState.Idle);
+        }
+    }
+
+    private void CancelAiRequest_Click(object sender, RoutedEventArgs e)
+    {
+        CancelActiveAiRequest();
+        AssistantReplyText.Text = "AI request cancelled.";
+        SetProInteractionState(ProInteractionState.Idle, "Cancelled · Ready");
+    }
+
+    private void SyncProAdaptiveWorkspace(string? activeAppName = null, string? activeWindowTitle = null)
+    {
+        if (_coreOrchestrator is null || _settingsService is null) return;
+        var cfg = _settingsService.Current;
+        bool hasActiveTask = _autonomyEngine?.CurrentTask is { } cur &&
+                             !NovaPermissionPolicy.IsTerminalStatus(cur.Status) &&
+                             cur.Status != AutonomyTaskStatus.Paused;
+        var snap = _telemetryService.Capture();
+        bool mediaPlaying = string.Equals(MediaPlayPauseBtn?.Content?.ToString(), "Pause", StringComparison.Ordinal);
+
+        _coreOrchestrator.ConfigureAdaptation(cfg.AutoAdaptiveMode, cfg.ManualAdaptiveMode);
+        var rec = _coreOrchestrator.SyncContext(
+            _contextIntelligence.CurrentPrivacyMode,
+            activeAppName,
+            activeWindowTitle,
+            unreadMessageCount: 0,
+            hasActiveTask: hasActiveTask,
+            isFocusOrBreakActive: _focusRunning,
+            onBatteryPower: snap.HasBattery && !snap.IsCharging,
+            contextCollectionAuthorized: cfg.ScreenUnderstandingAuthorized || _contextIntelligence.CurrentPrivacyMode != PrivacyOperatingMode.Private,
+            isMediaPlaying: mediaPlaying,
+            mediaTitle: MediaTrackText?.Text);
+
+        if (ProAdaptiveToggleBtn is not null)
+        {
+            ProAdaptiveToggleBtn.Content = $"Mode · {rec.Label}";
+        }
+        if (ProAdaptiveModeLabel is not null)
+        {
+            ProAdaptiveModeLabel.Text = rec.IsManualOverride
+                ? $"Adaptive Workspace · {rec.Label} (Pinned)"
+                : $"Adaptive Workspace · {rec.Label}";
+        }
+        if (ProAdaptiveReasonText is not null)
+        {
+            ProAdaptiveReasonText.Text = $"{rec.AdaptationReason} · Continuous Screen Polling: OFF";
+        }
+        if (ProAdaptiveAutoBtn is not null)
+        {
+            ProAdaptiveAutoBtn.Content = cfg.AutoAdaptiveMode ? "Auto-Adapt: ON" : "Auto-Adapt: OFF";
+        }
+
+        var modeButtons = new (Button? Btn, AdaptiveWorkspaceMode Mode)[]
+        {
+            (ProModeCodingBtn, AdaptiveWorkspaceMode.Coding),
+            (ProModeCommBtn, AdaptiveWorkspaceMode.Communication),
+            (ProModeStudyBtn, AdaptiveWorkspaceMode.Study),
+            (ProModeProdBtn, AdaptiveWorkspaceMode.Productivity),
+            (ProModeMediaBtn, AdaptiveWorkspaceMode.Media),
+            (ProModeFocusBtn, AdaptiveWorkspaceMode.Focus),
+            (ProModePrivateBtn, AdaptiveWorkspaceMode.PrivacyLockdown),
+        };
+        foreach (var (btn, m) in modeButtons)
+        {
+            if (btn is not null)
+            {
+                bool active = rec.Mode == m;
+                btn.Background = new SolidColorBrush(active ? Color.FromArgb(64, 56, 189, 248) : Color.FromArgb(20, 255, 255, 255));
+                btn.BorderBrush = new SolidColorBrush(active ? Color.FromArgb(148, 103, 232, 249) : Color.FromArgb(32, 255, 255, 255));
+            }
+        }
+
+        if (_interactionState == ProInteractionState.Idle && CollapsedStatusText is not null)
+        {
+            CollapsedStatusText.Text = $"{_commandParser.AssistantName} · {rec.Label}";
+        }
     }
 
     private void SpeakReply(string reply)
@@ -545,6 +722,7 @@ public partial class MainWindow : Window
         if (_ttsMuted || string.IsNullOrWhiteSpace(reply) || _sapiVoice is null || _sapiVoiceType is null) return;
         try
         {
+            SetProInteractionState(ProInteractionState.Speaking);
             _sapiVoiceType.InvokeMember(
                 "Speak",
                 BindingFlags.InvokeMethod,
@@ -570,13 +748,14 @@ public partial class MainWindow : Window
             ToggleWindowsVoiceTyping();
         }
 
-        VoiceStateSubtitle.Text = "Processing...";
+        CancelActiveAiRequest();
+        SetProInteractionState(ProInteractionState.Thinking, "Thinking · Parsing intent...");
 
         if (NovaAutonomyEngine.CanPlanWorkflow(prompt))
         {
             var taskResult = await _autonomyEngine.RunWorkflowAsync(prompt);
             AssistantReplyText.Text = taskResult.FinalReport;
-            VoiceStateSubtitle.Text = $"Autonomy · {NovaPermissionPolicy.FormatStatusBadge(taskResult.Status)}";
+            SetProInteractionState(ProInteractionState.Idle, $"Autonomy · {NovaPermissionPolicy.FormatStatusBadge(taskResult.Status)}");
             SpeakReply(taskResult.FinalReport);
             return;
         }
@@ -588,21 +767,49 @@ public partial class MainWindow : Window
             result.Reply.StartsWith("Try 'Open Chrome'", StringComparison.Ordinal) &&
             _aiBrain.IsConfigured)
         {
-            var (ok, aiReply, _) = await _aiBrain.AskAsync(
-                prompt,
-                ExecuteAiToolAsync);
-            AssistantReplyText.Text = aiReply;
-            VoiceStateSubtitle.Text = ok
-                ? $"{_aiBrain.ProviderBadge} · {_aiBrain.LastLatencyMs} ms"
-                : "AI provider error";
-            SpeakReply(aiReply);
-            return;
+            var cts = new CancellationTokenSource();
+            _aiRequestCts = cts;
+            CancelAiButton.Visibility = Visibility.Visible;
+            SubmitCommandBtn.IsEnabled = false;
+            SetProInteractionState(ProInteractionState.Thinking, $"Thinking · {_settingsService.Current.AiProvider}...");
+
+            try
+            {
+                var (ok, aiReply, _) = await _aiBrain.AskAsync(
+                    prompt,
+                    ExecuteAiToolAsync,
+                    cts.Token);
+                if (cts.IsCancellationRequested) return;
+                AssistantReplyText.Text = aiReply;
+                SetProInteractionState(
+                    ok ? ProInteractionState.Speaking : ProInteractionState.Idle,
+                    ok ? $"{_aiBrain.ProviderBadge} · {_aiBrain.LastLatencyMs} ms" : "AI provider error");
+                SpeakReply(aiReply);
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                if (ReferenceEquals(_aiRequestCts, cts))
+                {
+                    _aiRequestCts = null;
+                    CancelAiButton.Visibility = Visibility.Collapsed;
+                    SubmitCommandBtn.IsEnabled = true;
+                }
+                cts.Dispose();
+                if (_interactionState == ProInteractionState.Thinking)
+                {
+                    SetProInteractionState(ProInteractionState.Idle);
+                }
+            }
         }
 
         AssistantNameText.Text = _commandParser.AssistantName;
-        CollapsedStatusText.Text = $"{_commandParser.AssistantName} · Armed";
         AssistantReplyText.Text = result.Reply;
-        VoiceStateSubtitle.Text = result.Succeeded ? "Native Win32 · Ready" : "Action blocked by policy";
+        SetProInteractionState(ProInteractionState.Idle, result.Succeeded ? "Idle · Ready" : "Action blocked by policy");
 
         if (_settings.AssistantName != _commandParser.AssistantName)
         {
@@ -755,14 +962,14 @@ public partial class MainWindow : Window
             }
             CommandInputBox.Focus();
             VoiceListenButton.Content = "Listening";
-            VoiceStateSubtitle.Text = "Windows Voice Typing active — speak & press Enter";
+            SetProInteractionState(ProInteractionState.Listening, "Listening · Speak & press Enter");
             ApplyAuroraTheme(Color.FromRgb(20, 184, 166), Color.FromRgb(56, 189, 248));
             ToggleWindowsVoiceTyping();
         }
         else
         {
             VoiceListenButton.Content = "Mic";
-            VoiceStateSubtitle.Text = "Native Win32 · Ready";
+            SetProInteractionState(ProInteractionState.Idle);
             ToggleWindowsVoiceTyping();
         }
     }
@@ -827,6 +1034,7 @@ public partial class MainWindow : Window
     {
         _focusRunning = !_focusRunning;
         FocusTimerToggleBtn.Content = _focusRunning ? "Pause" : "Focus";
+        SyncProAdaptiveWorkspace();
     }
 
     private void KeepAwake_Click(object sender, RoutedEventArgs e) => SetKeepAwake(!_keepAwakeActive);
@@ -845,13 +1053,84 @@ public partial class MainWindow : Window
             }
             catch { }
         }
+        if (_ttsMuted && _interactionState == ProInteractionState.Speaking)
+        {
+            SetProInteractionState(ProInteractionState.Idle);
+        }
     }
 
     private void LockPc_Click(object sender, RoutedEventArgs e)
     {
+        CancelActiveAiRequest();
         StopKeepAwakePatrol();
         AuditLogger.Instance.Log("security", "lock_workstation", "allowed", "Manual LockWorkStation()");
         NativeInterop.LockWorkstation();
+    }
+
+    private bool _inspectingAutonomy;
+
+    private static string FormatProApprovalStatus(AutonomyPlanStep step, AutonomyTaskRecord task)
+    {
+        if (step.Permission != PermissionLevel.Level3Consequential) return "Auto (L1/L2)";
+        if (task.PendingApproval?.StepId == step.StepId && task.Status == AutonomyTaskStatus.AwaitingApproval)
+            return "Awaiting L3 approval";
+        if (!string.IsNullOrEmpty(step.ApprovedHash) && step.ApprovalPlanRevision == task.PlanRevision)
+            return $"Approved (rev {step.ApprovalPlanRevision})";
+        if (step.State == AutonomyStepState.Paused || task.Status == AutonomyTaskStatus.Paused)
+            return "Cleared on pause — re-approval required";
+        return "Confirmation gate";
+    }
+
+    private void RenderAutonomyInspectTimeline(AutonomyTaskRecord task)
+    {
+        AutonomyInspectPanel.Children.Clear();
+        foreach (var step in task.Steps)
+        {
+            var result = task.StepResults.FindLast(r => string.Equals(r.StepId, step.StepId, StringComparison.OrdinalIgnoreCase));
+            var verifyStatus = result?.VerificationStatus ?? step.VerificationStatus;
+            var verifySource = result?.VerificationSource ?? step.VerificationSource ?? "unverified";
+            var claimsExcluded = result?.ModelClaimsExcluded ?? step.ModelClaimsExcluded;
+            var sourceLabel = verifySource switch
+            {
+                "runtime_verifier" => claimsExcluded ? "Runtime verifier (AI claims excluded)" : "Runtime verifier",
+                "not_required" => claimsExcluded ? "Policy check (AI claims excluded)" : "Not required",
+                _ => "Awaiting runtime verifier (AI claims excluded)",
+            };
+            var actualResult = !string.IsNullOrWhiteSpace(step.ErrorMessage)
+                ? step.ErrorMessage
+                : !string.IsNullOrWhiteSpace(result?.ActualOutput)
+                    ? result!.ActualOutput
+                    : !string.IsNullOrWhiteSpace(step.ResultOutput)
+                        ? step.ResultOutput
+                        : step.PreviewSummary;
+            var recCount = Math.Max(step.RecoveryAttempts.Count, result?.RecoveryAttempts.Count ?? 0);
+
+            var card = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(7, 4, 7, 4),
+                Margin = new Thickness(0, 0, 0, 4),
+            };
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"{step.Index}. {step.Title} · L{(int)step.Permission} · {FormatProApprovalStatus(step, task)} · {step.State}",
+                Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"Result: {actualResult} | Verify: {verifyStatus?.ToString() ?? "Pending"} via {sourceLabel} | Attempts: {step.Attempts}, Recoveries: {recCount}",
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                FontSize = 9.5,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            card.Child = stack;
+            AutonomyInspectPanel.Children.Add(card);
+        }
     }
 
     private void UpdateAutonomyBanner(AutonomyTaskRecord task)
@@ -859,10 +1138,15 @@ public partial class MainWindow : Window
         AutonomyTaskBanner.Visibility = Visibility.Visible;
         var badge = NovaPermissionPolicy.FormatStatusBadge(task.Status);
         int done = task.Steps.FindAll(s => s.State == AutonomyStepState.Completed).Count;
+        int verified = task.Steps.FindAll(s => s.VerificationStatus == AutonomyVerificationStatus.Verified).Count;
         AutonomyProgressBar.Value = task.Steps.Count == 0
             ? (task.Status == AutonomyTaskStatus.Completed ? 100 : 0)
             : Math.Clamp(done * 100.0 / task.Steps.Count, 0, 100);
-        AutonomyStatusText.Text = $"{badge} · {task.Goal} ({done}/{task.Steps.Count})";
+        var originalGoal = string.IsNullOrWhiteSpace(task.UserRequest) ? task.Goal : task.UserRequest;
+        AutonomyStatusText.Text = $"{badge} · {originalGoal} ({verified}/{task.Steps.Count} verified)";
+        AutonomyObjectiveText.Text = string.IsNullOrWhiteSpace(task.InterpretedIntent?.Objective)
+            ? $"Plan rev {task.PlanRevision} · Step {Math.Clamp(task.CurrentStepIndex, 0, task.Steps.Count)}/{task.Steps.Count}"
+            : $"Objective: {task.InterpretedIntent.Objective} · rev {task.PlanRevision}";
 
         if (task.PendingApproval is not null && task.Status == AutonomyTaskStatus.AwaitingApproval)
         {
@@ -877,16 +1161,22 @@ public partial class MainWindow : Window
             _activeApprovalHash = null;
             AutonomyApproveBtn.Visibility = Visibility.Collapsed;
             AutonomyDeclineBtn.Visibility = Visibility.Collapsed;
-            var activeStep = task.Steps.Find(s => s.State is AutonomyStepState.Running or AutonomyStepState.Verifying or AutonomyStepState.Recovering);
+            var activeStep = task.Steps.Find(s => s.State is AutonomyStepState.Running or AutonomyStepState.Verifying or AutonomyStepState.Recovering or AutonomyStepState.Paused);
             AutonomyStepSummaryText.Text = activeStep is not null
                 ? $"Step {activeStep.Index}/{task.Steps.Count} ({activeStep.State}): {activeStep.Title}"
                 : task.FinalReport;
         }
 
         bool isTerminal = NovaPermissionPolicy.IsTerminalStatus(task.Status);
-        AutonomyResumeBtn.Visibility = isTerminal && task.Resumable ? Visibility.Visible : Visibility.Collapsed;
+        bool isPaused = task.Status == AutonomyTaskStatus.Paused;
+        AutonomyPauseBtn.Visibility = (!isTerminal && !isPaused) ? Visibility.Visible : Visibility.Collapsed;
+        AutonomyResumeBtn.Visibility = ((isPaused || isTerminal) && task.Resumable) ? Visibility.Visible : Visibility.Collapsed;
+        AutonomyInspectBtn.Content = _inspectingAutonomy ? "Compact" : "Inspect";
+        AutonomyInspectScroll.Visibility = _inspectingAutonomy ? Visibility.Visible : Visibility.Collapsed;
+        if (_inspectingAutonomy) RenderAutonomyInspectTimeline(task);
+
         AutonomyHistoryBtn.Content = _showingAutonomyHistory ? "Hide History" : $"History ({_autonomyEngine.History.Count})";
-        AutonomyCancelBtn.Content = isTerminal ? "Dismiss" : "Cancel";
+        AutonomyCancelBtn.Content = (isTerminal && !isPaused) ? "Dismiss" : "Cancel";
         if (_showingAutonomyHistory) RenderAutonomyHistory();
         AnimateWindowBounds();
     }
@@ -903,7 +1193,8 @@ public partial class MainWindow : Window
             var btns = new StackPanel { Orientation = Orientation.Horizontal };
             DockPanel.SetDock(btns, Dock.Right);
 
-            if (rec.Resumable && NovaPermissionPolicy.IsTerminalStatus(rec.Status))
+            bool recTerminal = NovaPermissionPolicy.IsTerminalStatus(rec.Status);
+            if (rec.Resumable && (recTerminal || rec.Status == AutonomyTaskStatus.Paused))
             {
                 var rBtn = new Button
                 {
@@ -924,7 +1215,7 @@ public partial class MainWindow : Window
                 btns.Children.Add(rBtn);
             }
 
-            if (NovaPermissionPolicy.IsTerminalStatus(rec.Status))
+            if (recTerminal && rec.Status != AutonomyTaskStatus.Paused)
             {
                 var dBtn = new Button
                 {
@@ -953,6 +1244,24 @@ public partial class MainWindow : Window
             });
             AutonomyHistoryListPanel.Children.Add(row);
         }
+    }
+
+    private void AutonomyInspectToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _inspectingAutonomy = !_inspectingAutonomy;
+        AutonomyInspectScroll.Visibility = _inspectingAutonomy ? Visibility.Visible : Visibility.Collapsed;
+        AutonomyInspectBtn.Content = _inspectingAutonomy ? "Compact" : "Inspect";
+        var cur = _autonomyEngine.CurrentTask;
+        if (_inspectingAutonomy && cur is not null)
+        {
+            RenderAutonomyInspectTimeline(cur);
+        }
+        AnimateWindowBounds();
+    }
+
+    private void AutonomyPause_Click(object sender, RoutedEventArgs e)
+    {
+        _autonomyEngine.PauseActiveTask();
     }
 
     private void AutonomyHistoryToggle_Click(object sender, RoutedEventArgs e)
@@ -986,7 +1295,7 @@ public partial class MainWindow : Window
     {
         var cur = _autonomyEngine.CurrentTask;
         bool isTerminal = cur is null || NovaPermissionPolicy.IsTerminalStatus(cur.Status);
-        if (isTerminal)
+        if (isTerminal && cur?.Status != AutonomyTaskStatus.Paused)
         {
             AutonomyTaskBanner.Visibility = Visibility.Collapsed;
             AnimateWindowBounds();
@@ -1060,6 +1369,55 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ProAdaptiveToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = ProAdaptivePanel.Visibility != Visibility.Visible;
+        ProAdaptivePanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open)
+        {
+            if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
+            if (ProUpdateCenterPanel is not null) ProUpdateCenterPanel.Visibility = Visibility.Collapsed;
+            SyncProAdaptiveWorkspace();
+        }
+        AnimateWindowBounds();
+    }
+
+    private void ProAdaptiveAutoToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settingsService.Current.AutoAdaptiveMode = !_settingsService.Current.AutoAdaptiveMode;
+        if (_settingsService.Current.AutoAdaptiveMode)
+        {
+            _settingsService.Current.ManualAdaptiveMode = null;
+        }
+        else if (string.IsNullOrWhiteSpace(_settingsService.Current.ManualAdaptiveMode))
+        {
+            _settingsService.Current.ManualAdaptiveMode = (_coreOrchestrator?.CurrentRecommendation.Mode ?? AdaptiveWorkspaceMode.Productivity) switch
+            {
+                AdaptiveWorkspaceMode.Coding => "coding",
+                AdaptiveWorkspaceMode.Communication => "communication",
+                AdaptiveWorkspaceMode.Study => "study",
+                AdaptiveWorkspaceMode.Media => "media",
+                AdaptiveWorkspaceMode.Focus => "focus",
+                AdaptiveWorkspaceMode.PrivacyLockdown => "privacy_lockdown",
+                _ => "productivity",
+            };
+        }
+        _settingsService.Save();
+        SyncProAdaptiveWorkspace();
+    }
+
+    private void ProAdaptiveModeSelect_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string modeTag) return;
+        _settingsService.Current.ManualAdaptiveMode = modeTag;
+        if (string.Equals(modeTag, "privacy_lockdown", StringComparison.OrdinalIgnoreCase))
+        {
+            CancelActiveAiRequest();
+        }
+        _settingsService.Save();
+        SyncProAdaptiveWorkspace();
+    }
+
     private void AiProviderToggle_Click(object sender, RoutedEventArgs e)
     {
         bool open = AiProviderPanel.Visibility != Visibility.Visible;
@@ -1067,6 +1425,7 @@ public partial class MainWindow : Window
         if (open)
         {
             if (ProUpdateCenterPanel is not null) ProUpdateCenterPanel.Visibility = Visibility.Collapsed;
+            if (ProAdaptivePanel is not null) ProAdaptivePanel.Visibility = Visibility.Collapsed;
             SyncProAiProviderUi();
         }
         AnimateWindowBounds();
@@ -1079,6 +1438,7 @@ public partial class MainWindow : Window
         if (open)
         {
             if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
+            if (ProAdaptivePanel is not null) ProAdaptivePanel.Visibility = Visibility.Collapsed;
             RenderProUpdateCenterUi(_updateService.Current);
         }
         AnimateWindowBounds();

@@ -96,6 +96,10 @@ public sealed class AppSettings
     public bool AskBeforeInstallUpdate { get; set; } = true;
     public bool RequireSignedUpdates { get; set; } = false;
     public string LastUpdateCheckUtc { get; set; } = string.Empty;
+
+    // v4.3.0 Adaptive Intelligence Workspace preferences (additive defaults preserve v4.x user settings)
+    public bool AutoAdaptiveMode { get; set; } = true;
+    public string? ManualAdaptiveMode { get; set; } = null;
 }
 
 public sealed class ShelfEntryRecord
@@ -190,6 +194,9 @@ public sealed class SettingsStore
         cfg.MemoryRetentionDays = Math.Clamp(cfg.MemoryRetentionDays, 1, 365);
         cfg.ProactiveMaxPerDay = Math.Clamp(cfg.ProactiveMaxPerDay, 0, 20);
         cfg.EncryptedProviderKeys ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        cfg.ManualAdaptiveMode = string.IsNullOrWhiteSpace(cfg.ManualAdaptiveMode)
+            ? null
+            : cfg.ManualAdaptiveMode.Trim();
         return cfg;
     }
 

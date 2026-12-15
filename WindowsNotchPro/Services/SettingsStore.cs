@@ -62,6 +62,10 @@ public sealed class NotchSettings
     public bool AskBeforeInstallUpdate { get; set; } = true;
     public bool RequireSignedUpdates { get; set; } = false;
     public string LastUpdateCheckUtc { get; set; } = string.Empty;
+
+    // v4.3.0 Adaptive Intelligence Workspace preferences (additive defaults preserve v4.x user settings)
+    public bool AutoAdaptiveMode { get; set; } = true;
+    public string? ManualAdaptiveMode { get; set; } = null;
 }
 
 public sealed class SettingsStore
@@ -198,6 +202,8 @@ public sealed class SettingsStore
             AskBeforeInstallUpdate = raw.AskBeforeInstallUpdate,
             RequireSignedUpdates = raw.RequireSignedUpdates,
             LastUpdateCheckUtc = raw.LastUpdateCheckUtc ?? string.Empty,
+            AutoAdaptiveMode = raw.AutoAdaptiveMode,
+            ManualAdaptiveMode = string.IsNullOrWhiteSpace(raw.ManualAdaptiveMode) ? null : raw.ManualAdaptiveMode.Trim(),
         };
     }
 }

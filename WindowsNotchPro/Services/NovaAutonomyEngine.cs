@@ -26,6 +26,7 @@ public enum AutonomyTaskStatus
     Running,
     Verifying,
     Recovering,
+    Paused,
     Completed,
     PartiallyCompleted,
     Failed,
@@ -46,6 +47,7 @@ public enum AutonomyStepState
     Running,
     Verifying,
     Recovering,
+    Paused,
     Completed,
     Failed,
     Skipped,
@@ -103,6 +105,9 @@ public sealed class AutonomyStepResultRecord
     public string ActualOutput { get; set; } = string.Empty;
     public AutonomyVerificationStatus VerificationStatus { get; set; } = AutonomyVerificationStatus.Unknown;
     public string VerificationNote { get; set; } = string.Empty;
+    public string VerificationSource { get; set; } = "unverified";
+    public DateTimeOffset? VerifiedAtUtc { get; set; }
+    public bool ModelClaimsExcluded { get; set; } = true;
     public List<AutonomyRecoveryAttempt> RecoveryAttempts { get; set; } = new();
     public long DurationMs { get; set; }
     public DateTimeOffset ExecutedAtUtc { get; set; } = DateTimeOffset.UtcNow;
@@ -158,6 +163,9 @@ public sealed class AutonomyPlanStep
     public string? ResultOutput { get; set; }
     public AutonomyVerificationStatus? VerificationStatus { get; set; }
     public string? VerificationNote { get; set; }
+    public string? VerificationSource { get; set; }
+    public DateTimeOffset? VerifiedAtUtc { get; set; }
+    public bool ModelClaimsExcluded { get; set; } = true;
     public string? ErrorMessage { get; set; }
     public int Attempts { get; set; }
     public List<AutonomyRecoveryAttempt> RecoveryAttempts { get; set; } = new();
@@ -486,14 +494,15 @@ public static class NovaPermissionPolicy
         [AutonomyTaskStatus.Created] = new() { AutonomyTaskStatus.Understanding, AutonomyTaskStatus.Planning, AutonomyTaskStatus.Cancelled, AutonomyTaskStatus.Failed },
         [AutonomyTaskStatus.Waiting] = new() { AutonomyTaskStatus.Understanding, AutonomyTaskStatus.Planning, AutonomyTaskStatus.Cancelled, AutonomyTaskStatus.Failed },
         [AutonomyTaskStatus.Understanding] = new() { AutonomyTaskStatus.Planning, AutonomyTaskStatus.Completed, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
-        [AutonomyTaskStatus.Planning] = new() { AutonomyTaskStatus.Validating, AutonomyTaskStatus.Ready, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
-        [AutonomyTaskStatus.Validating] = new() { AutonomyTaskStatus.Ready, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
-        [AutonomyTaskStatus.Ready] = new() { AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Cancelled, AutonomyTaskStatus.Failed },
-        [AutonomyTaskStatus.AwaitingApproval] = new() { AutonomyTaskStatus.Ready, AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.Cancelled, AutonomyTaskStatus.Failed, AutonomyTaskStatus.PartiallyCompleted },
-        [AutonomyTaskStatus.Executing] = new() { AutonomyTaskStatus.Verifying, AutonomyTaskStatus.Recovering, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Completed, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
-        [AutonomyTaskStatus.Running] = new() { AutonomyTaskStatus.Verifying, AutonomyTaskStatus.Recovering, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Completed, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
-        [AutonomyTaskStatus.Verifying] = new() { AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.Recovering, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Completed, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
-        [AutonomyTaskStatus.Recovering] = new() { AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.Verifying, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
+        [AutonomyTaskStatus.Planning] = new() { AutonomyTaskStatus.Validating, AutonomyTaskStatus.Ready, AutonomyTaskStatus.Paused, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
+        [AutonomyTaskStatus.Validating] = new() { AutonomyTaskStatus.Ready, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Paused, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
+        [AutonomyTaskStatus.Ready] = new() { AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Paused, AutonomyTaskStatus.Cancelled, AutonomyTaskStatus.Failed },
+        [AutonomyTaskStatus.AwaitingApproval] = new() { AutonomyTaskStatus.Ready, AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.Paused, AutonomyTaskStatus.Cancelled, AutonomyTaskStatus.Failed, AutonomyTaskStatus.PartiallyCompleted },
+        [AutonomyTaskStatus.Executing] = new() { AutonomyTaskStatus.Verifying, AutonomyTaskStatus.Recovering, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Paused, AutonomyTaskStatus.Completed, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
+        [AutonomyTaskStatus.Running] = new() { AutonomyTaskStatus.Verifying, AutonomyTaskStatus.Recovering, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Paused, AutonomyTaskStatus.Completed, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
+        [AutonomyTaskStatus.Verifying] = new() { AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.Recovering, AutonomyTaskStatus.AwaitingApproval, AutonomyTaskStatus.Paused, AutonomyTaskStatus.Completed, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
+        [AutonomyTaskStatus.Recovering] = new() { AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.Verifying, AutonomyTaskStatus.Paused, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
+        [AutonomyTaskStatus.Paused] = new() { AutonomyTaskStatus.Validating, AutonomyTaskStatus.Ready, AutonomyTaskStatus.Executing, AutonomyTaskStatus.Running, AutonomyTaskStatus.PartiallyCompleted, AutonomyTaskStatus.Failed, AutonomyTaskStatus.Cancelled },
         [AutonomyTaskStatus.Completed] = new(),
         [AutonomyTaskStatus.PartiallyCompleted] = new(),
         [AutonomyTaskStatus.Failed] = new(),
@@ -721,6 +730,9 @@ public sealed class AutonomyTaskHistoryStore
                 ResultOutput = step.ResultOutput is null ? null : NovaAuditRedactor.Redact(step.ResultOutput),
                 VerificationStatus = step.VerificationStatus,
                 VerificationNote = step.VerificationNote is null ? null : NovaAuditRedactor.Redact(step.VerificationNote),
+                VerificationSource = step.VerificationSource,
+                VerifiedAtUtc = step.VerifiedAtUtc,
+                ModelClaimsExcluded = step.ModelClaimsExcluded,
                 ErrorMessage = step.ErrorMessage is null ? null : NovaAuditRedactor.Redact(step.ErrorMessage),
                 Attempts = step.Attempts,
                 RecoveryAttempts = step.RecoveryAttempts.Select(r => new AutonomyRecoveryAttempt
@@ -745,6 +757,9 @@ public sealed class AutonomyTaskHistoryStore
                 ActualOutput = NovaAuditRedactor.Redact(r.ActualOutput),
                 VerificationStatus = r.VerificationStatus,
                 VerificationNote = NovaAuditRedactor.Redact(r.VerificationNote),
+                VerificationSource = r.VerificationSource,
+                VerifiedAtUtc = r.VerifiedAtUtc,
+                ModelClaimsExcluded = r.ModelClaimsExcluded,
                 DurationMs = r.DurationMs,
                 ExecutedAtUtc = r.ExecutedAtUtc,
                 ErrorCode = r.ErrorCode,
@@ -783,6 +798,7 @@ public sealed class NovaAutonomyEngine
 
     private readonly object _sync = new();
     private CancellationTokenSource? _activeCts;
+    private bool _pauseRequested;
     private TaskCompletionSource<bool>? _pendingApprovalTcs;
     private string? _pendingApprovalExpectedHash;
     private DateTimeOffset? _pendingApprovalExpiresAtUtc;
@@ -1217,7 +1233,7 @@ public sealed class NovaAutonomyEngine
                     CompletedAtUtc = DateTimeOffset.UtcNow,
                 };
             }
-            if (!existing.Resumable || existing.Status == AutonomyTaskStatus.Completed)
+            if ((!existing.Resumable && existing.Status != AutonomyTaskStatus.Paused) || existing.Status == AutonomyTaskStatus.Completed)
             {
                 return existing;
             }
@@ -1287,6 +1303,7 @@ public sealed class NovaAutonomyEngine
 
         lock (_sync)
         {
+            _pauseRequested = false;
             _activeCts = cts;
             _currentTask = task;
             if (!isResume)
@@ -1556,6 +1573,13 @@ public sealed class NovaAutonomyEngine
                     step.RecoveryAttempts[^1].Succeeded = true;
                 }
 
+                var verSource = stepResult?.VerificationStatus == AutonomyVerificationStatus.NotRequired
+                    ? "not_required"
+                    : stepResult?.VerificationStatus is AutonomyVerificationStatus.Verified or AutonomyVerificationStatus.Failed
+                    ? "runtime_verifier"
+                    : "unverified";
+                var verifiedUtc = DateTimeOffset.UtcNow;
+
                 task.StepResults.Add(new AutonomyStepResultRecord
                 {
                     StepId = step.StepId,
@@ -1565,9 +1589,12 @@ public sealed class NovaAutonomyEngine
                     ActualOutput = stepResult?.Output ?? "No output returned.",
                     VerificationStatus = stepResult?.VerificationStatus ?? AutonomyVerificationStatus.Failed,
                     VerificationNote = stepResult?.VerificationNote ?? string.Empty,
+                    VerificationSource = verSource,
+                    VerifiedAtUtc = verifiedUtc,
+                    ModelClaimsExcluded = true,
                     RecoveryAttempts = step.RecoveryAttempts.ToList(),
                     DurationMs = sw.ElapsedMilliseconds,
-                    ExecutedAtUtc = DateTimeOffset.UtcNow,
+                    ExecutedAtUtc = verifiedUtc,
                     ErrorCode = stepResult?.ErrorCode,
                 });
 
@@ -1579,6 +1606,9 @@ public sealed class NovaAutonomyEngine
                     step.State = AutonomyStepState.Failed;
                     step.VerificationStatus = stepResult?.VerificationStatus ?? AutonomyVerificationStatus.Failed;
                     step.VerificationNote = stepResult?.VerificationNote;
+                    step.VerificationSource = verSource;
+                    step.VerifiedAtUtc = verifiedUtc;
+                    step.ModelClaimsExcluded = true;
                     step.ErrorMessage = err;
 
                     _audit.Log("autonomy", "step_failed", "warning", NovaAuditRedactor.Redact($"{task.TaskId}/{step.ToolName}: {err}"));
@@ -1615,6 +1645,9 @@ public sealed class NovaAutonomyEngine
                 step.ResultOutput = stepResult.Output;
                 step.VerificationStatus = stepResult.VerificationStatus;
                 step.VerificationNote = stepResult.VerificationNote;
+                step.VerificationSource = verSource;
+                step.VerifiedAtUtc = verifiedUtc;
+                step.ModelClaimsExcluded = true;
                 completedCount++;
 
                 if (step.ToolName == "inspect_downloads" && i + 1 < task.Steps.Count && task.Steps[i + 1].ToolName == "organize_downloads_move")
@@ -1646,7 +1679,32 @@ public sealed class NovaAutonomyEngine
         }
         catch (OperationCanceledException)
         {
-            foreach (var s in task.Steps.Where(s => s.State is AutonomyStepState.Running or AutonomyStepState.Verifying or AutonomyStepState.Recovering or AutonomyStepState.AwaitingApproval))
+            bool wasPaused;
+            lock (_sync)
+            {
+                wasPaused = _pauseRequested;
+                _pauseRequested = false;
+            }
+
+            if (wasPaused)
+            {
+                foreach (var s in task.Steps.Where(s => s.State is AutonomyStepState.Running or AutonomyStepState.Verifying or AutonomyStepState.Recovering or AutonomyStepState.AwaitingApproval))
+                {
+                    s.State = AutonomyStepState.Paused;
+                    s.ErrorMessage = null;
+                }
+                task.PendingApproval = null;
+                TransitionStatus(task, AutonomyTaskStatus.Paused);
+                task.FailureReason = "PAUSED_BY_USER";
+                task.CompletedAtUtc = null;
+                task.Resumable = true;
+                task.FinalReport = $"Task paused after {completedCount}/{task.Steps.Count} completed step(s). Ready to inspect or resume.";
+                _audit.Log("autonomy", "task_paused", "warning", NovaAuditRedactor.Redact(task.TaskId));
+                PersistAndNotify(task);
+                return task;
+            }
+
+            foreach (var s in task.Steps.Where(s => s.State is AutonomyStepState.Running or AutonomyStepState.Verifying or AutonomyStepState.Recovering or AutonomyStepState.AwaitingApproval or AutonomyStepState.Paused))
             {
                 s.State = AutonomyStepState.Cancelled;
             }
@@ -1714,12 +1772,35 @@ public sealed class NovaAutonomyEngine
         return tcs.TrySetResult(approve);
     }
 
+    public bool PauseActiveTask()
+    {
+        CancellationTokenSource? cts;
+        TaskCompletionSource<bool>? tcs;
+        lock (_sync)
+        {
+            if (_activeCts is null || _currentTask is null || NovaPermissionPolicy.IsTerminalStatus(_currentTask.Status))
+            {
+                return false;
+            }
+            _pauseRequested = true;
+            cts = _activeCts;
+            tcs = _pendingApprovalTcs;
+            _pendingApprovalTcs = null;
+            _pendingApprovalExpectedHash = null;
+            _pendingApprovalExpiresAtUtc = null;
+        }
+        tcs?.TrySetResult(false);
+        try { cts.Cancel(); } catch { }
+        return true;
+    }
+
     public void CancelActiveTask()
     {
         CancellationTokenSource? cts;
         TaskCompletionSource<bool>? tcs;
         lock (_sync)
         {
+            _pauseRequested = false;
             cts = _activeCts;
             _activeCts = null;
             tcs = _pendingApprovalTcs;

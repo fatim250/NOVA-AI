@@ -55,6 +55,18 @@
   }
 }
 
+@keyframes nova-wave-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
 .iris-breathe {
   animation: iris-breathe 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
@@ -77,6 +89,31 @@
   animation: eq-bar 0.95s ease-in-out 0.34s infinite;
 }
 
+.nova-wave-1,
+.nova-wave-2,
+.nova-wave-3,
+.nova-wave-4,
+.nova-wave-5 {
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.nova-wave-1 {
+  animation: nova-wave-bar 0.72s cubic-bezier(0.4, 0, 0.2, 1) 0s infinite;
+}
+.nova-wave-2 {
+  animation: nova-wave-bar 0.64s cubic-bezier(0.4, 0, 0.2, 1) 0.12s infinite;
+}
+.nova-wave-3 {
+  animation: nova-wave-bar 0.58s cubic-bezier(0.4, 0, 0.2, 1) 0.24s infinite;
+}
+.nova-wave-4 {
+  animation: nova-wave-bar 0.68s cubic-bezier(0.4, 0, 0.2, 1) 0.36s infinite;
+}
+.nova-wave-5 {
+  animation: nova-wave-bar 0.76s cubic-bezier(0.4, 0, 0.2, 1) 0.18s infinite;
+}
+
 /* Machined Obsidian Glass Shell */
 .notch-obsidian-shell {
   background: linear-gradient(
@@ -97,7 +134,12 @@
   .iris-orbit-fast,
   .eq-bar-1,
   .eq-bar-2,
-  .eq-bar-3 {
+  .eq-bar-3,
+  .nova-wave-1,
+  .nova-wave-2,
+  .nova-wave-3,
+  .nova-wave-4,
+  .nova-wave-5 {
     animation: none;
   }
 }

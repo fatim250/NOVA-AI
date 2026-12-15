@@ -399,15 +399,116 @@ export function analyzeDeveloperManifests(params: {
 export type AdaptiveModeId =
   | "coding"
   | "communication"
-  | "operations"
+  | "study"
+  | "productivity"
+  | "media"
   | "focus"
   | "privacy_lockdown";
 
 export type ResourcePosture = "eco_low_cpu" | "balanced" | "active_assistant";
 
+export interface AdaptiveModeDescriptor {
+  id: AdaptiveModeId;
+  label: string;
+  shortLabel: string;
+  accentHex: string;
+  description: string;
+}
+
+export const ADAPTIVE_MODE_CATALOG: AdaptiveModeDescriptor[] = [
+  {
+    id: "coding",
+    label: "Coding & Engineering",
+    shortLabel: "Coding",
+    accentHex: "#38bdf8",
+    description: "Codebase analysis, terminal tools, and engineering autonomy.",
+  },
+  {
+    id: "communication",
+    label: "Communication & Replies",
+    shortLabel: "Communication",
+    accentHex: "#34d399",
+    description: "Authorized message summaries, tone checks, and approved draft replies.",
+  },
+  {
+    id: "study",
+    label: "Study & Research",
+    shortLabel: "Study",
+    accentHex: "#a78bfa",
+    description: "Notes, reading comprehension, citations, and quiet concentration.",
+  },
+  {
+    id: "productivity",
+    label: "Productivity & Tasks",
+    shortLabel: "Productivity",
+    accentHex: "#60a5fa",
+    description: "Task schedules, documents, planning, and verified autonomy runs.",
+  },
+  {
+    id: "media",
+    label: "Media & Listening",
+    shortLabel: "Media",
+    accentHex: "#f59e0b",
+    description: "Playback controls, smart audio ducking, and quiet assistant speech.",
+  },
+  {
+    id: "focus",
+    label: "Focus & Deep Work",
+    shortLabel: "Focus",
+    accentHex: "#2dd4bf",
+    description: "Suppressed nudges, stopped idle motion, and eco low-CPU posture.",
+  },
+  {
+    id: "privacy_lockdown",
+    label: "Private Lockdown",
+    shortLabel: "Private",
+    accentHex: "#fb7185",
+    description: "Zero context inspection, paused scans, and local-only protection.",
+  },
+];
+
+export function normalizeAdaptiveModeId(input?: string | null): AdaptiveModeId | null {
+  if (!input) return null;
+  const clean = input.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  switch (clean) {
+    case "coding":
+    case "developer":
+    case "dev":
+      return "coding";
+    case "communication":
+    case "comms":
+    case "messages":
+      return "communication";
+    case "study":
+    case "research":
+    case "learning":
+      return "study";
+    case "productivity":
+    case "operations":
+    case "tasks":
+      return "productivity";
+    case "media":
+    case "music":
+    case "playback":
+      return "media";
+    case "focus":
+    case "break":
+      return "focus";
+    case "privacy_lockdown":
+    case "privacylockdown":
+    case "private":
+    case "privacy":
+      return "privacy_lockdown";
+    default:
+      return null;
+  }
+}
+
 export interface AdaptiveWorkspaceRecommendation {
   mode: AdaptiveModeId;
+  label: string;
   title: string;
+  accentHex: string;
   recommendedWorkspaceTab:
     | "privacy"
     | "tasks"
@@ -421,6 +522,11 @@ export interface AdaptiveWorkspaceRecommendation {
     | "about";
   resourcePosture: ResourcePosture;
   backgroundPollingPaused: boolean;
+  continuousScreenPolling: false;
+  contextAuthorized: boolean;
+  autoAdaptationEnabled: boolean;
+  isManualOverride: boolean;
+  previousMode?: AdaptiveModeId;
   priorityActions: Array<{ id: string; label: string; targetTab: string; detail: string }>;
   adaptationReason: string;
   evaluatedAtIso: string;
@@ -428,35 +534,71 @@ export interface AdaptiveWorkspaceRecommendation {
 
 export interface AdaptiveContextSignal {
   privacyMode: PrivacyOperatingMode;
+  contextCollectionAuthorized?: boolean;
+  screenCaptureAuthorized?: boolean;
+  autoAdaptationEnabled?: boolean;
+  manualMode?: AdaptiveModeId | string | null;
+  previousMode?: AdaptiveModeId | null;
   activeAppName?: string;
   activeWindowTitle?: string;
   unreadMessageCount?: number;
   hasActiveAutonomyTask?: boolean;
   isFocusOrBreakActive?: boolean;
+  isMediaPlaying?: boolean;
+  mediaTitle?: string;
   isOffline?: boolean;
   onBatteryPower?: boolean;
 }
 
-export class AdaptiveWorkspaceEngine {
-  evaluate(signal: AdaptiveContextSignal): AdaptiveWorkspaceRecommendation {
-    const appLower = `${signal.activeAppName ?? ""} ${signal.activeWindowTitle ?? ""}`.toLowerCase();
-    const nowIso = new Date().toISOString();
+export interface AdaptiveModeTransition {
+  id: string;
+  fromMode: AdaptiveModeId;
+  toMode: AdaptiveModeId;
+  reason: string;
+  isManualOverride: boolean;
+  timestampIso: string;
+}
 
-    const resourcePosture: ResourcePosture =
-      signal.privacyMode === "PRIVATE" || signal.onBatteryPower || signal.isFocusOrBreakActive
-        ? "eco_low_cpu"
-        : signal.privacyMode === "ASSISTANT"
-        ? "active_assistant"
-        : "balanced";
+function buildRecommendationForMode(params: {
+  mode: AdaptiveModeId;
+  resourcePosture: ResourcePosture;
+  backgroundPollingPaused: boolean;
+  contextAuthorized: boolean;
+  autoAdaptationEnabled: boolean;
+  isManualOverride: boolean;
+  previousMode?: AdaptiveModeId;
+  adaptationReason: string;
+  hasActiveAutonomyTask?: boolean;
+  nowIso: string;
+}): AdaptiveWorkspaceRecommendation {
+  const {
+    mode,
+    resourcePosture,
+    backgroundPollingPaused,
+    contextAuthorized,
+    autoAdaptationEnabled,
+    isManualOverride,
+    previousMode,
+    adaptationReason,
+    hasActiveAutonomyTask,
+    nowIso,
+  } = params;
 
-    // 1. Privacy Lockdown always overrides adaptation
-    if (signal.privacyMode === "PRIVATE") {
+  switch (mode) {
+    case "privacy_lockdown":
       return {
         mode: "privacy_lockdown",
-        title: "Privacy Lockdown Mode",
+        label: "Private",
+        title: "Private Mode (Privacy Lockdown)",
+        accentHex: "#fb7185",
         recommendedWorkspaceTab: "privacy",
         resourcePosture: "eco_low_cpu",
         backgroundPollingPaused: true,
+        continuousScreenPolling: false,
+        contextAuthorized: false,
+        autoAdaptationEnabled,
+        isManualOverride,
+        previousMode,
         priorityActions: [
           {
             id: "review-privacy",
@@ -468,49 +610,57 @@ export class AdaptiveWorkspaceEngine {
             id: "offline-memory",
             label: "Local Memory Vault",
             targetTab: "memory",
-            detail: "Inspect or edit your saved local preferences without external calls.",
+            detail: "Inspect or edit saved local preferences without external calls.",
           },
         ],
-        adaptationReason:
-          "Adapted to Privacy Lockdown because Privacy Mode is set to PRIVATE.",
+        adaptationReason,
         evaluatedAtIso: nowIso,
       };
-    }
-
-    // 2. Focus / Healthy Break posture
-    if (signal.isFocusOrBreakActive) {
+    case "focus":
       return {
         mode: "focus",
+        label: "Focus",
         title: "Focus & Low-Overhead Mode",
+        accentHex: "#2dd4bf",
         recommendedWorkspaceTab: "tasks",
         resourcePosture: "eco_low_cpu",
         backgroundPollingPaused: true,
+        continuousScreenPolling: false,
+        contextAuthorized,
+        autoAdaptationEnabled,
+        isManualOverride,
+        previousMode,
         priorityActions: [
           {
             id: "check-tasks",
             label: "Focus Timer & Tasks",
             targetTab: "tasks",
-            detail: "Non-essential animations and proactive nudges are throttled.",
+            detail: "Non-essential animations and proactive nudges are paused.",
+          },
+          {
+            id: "open-privacy",
+            label: "Context & Quiet Controls",
+            targetTab: "privacy",
+            detail: "Verify quiet hours and zero background polling.",
           },
         ],
-        adaptationReason:
-          "Adapted to Focus Mode to reduce interruptions and CPU overhead during deep work.",
+        adaptationReason,
         evaluatedAtIso: nowIso,
       };
-    }
-
-    // 3. Coding / Developer Environment detected
-    if (
-      /(vs\s*code|visual studio|rider|webstorm|pycharm|cursor|terminal|powershell|cmd|git|github|\.ts|\.cs|\.py)/i.test(
-        appLower
-      )
-    ) {
+    case "coding":
       return {
         mode: "coding",
-        title: "Developer & Engineering Workspace",
+        label: "Coding",
+        title: "Coding & Engineering Workspace",
+        accentHex: "#38bdf8",
         recommendedWorkspaceTab: "dev_workspace",
         resourcePosture,
-        backgroundPollingPaused: Boolean(signal.onBatteryPower),
+        backgroundPollingPaused,
+        continuousScreenPolling: false,
+        contextAuthorized,
+        autoAdaptationEnabled,
+        isManualOverride,
+        previousMode,
         priorityActions: [
           {
             id: "scan-codebase",
@@ -522,7 +672,7 @@ export class AdaptiveWorkspaceEngine {
             id: "run-dev-autonomy",
             label: "Run Dev Autonomy Workflow",
             targetTab: "tasks",
-            detail: "Coordinate VS Code, project workspace, and documentation checks.",
+            detail: "Plan engineering steps with verification and pause/resume controls.",
           },
           {
             id: "dev-memory",
@@ -531,22 +681,23 @@ export class AdaptiveWorkspaceEngine {
             detail: "Surface saved architecture notes and coding preferences.",
           },
         ],
-        adaptationReason: `Adapted to Developer Workspace because "${signal.activeAppName || "a code editor/terminal"}" is active${signal.isOffline ? " (offline-ready diagnostics active)" : ""}.`,
+        adaptationReason,
         evaluatedAtIso: nowIso,
       };
-    }
-
-    // 4. Communication / Messaging context detected
-    if (
-      (signal.unreadMessageCount ?? 0) > 0 ||
-      /(instagram|whatsapp|messenger|teams|slack|discord|outlook|mail)/i.test(appLower)
-    ) {
+    case "communication":
       return {
         mode: "communication",
+        label: "Communication",
         title: "Communication & Reply Workspace",
+        accentHex: "#34d399",
         recommendedWorkspaceTab: "messages",
         resourcePosture,
-        backgroundPollingPaused: false,
+        backgroundPollingPaused,
+        continuousScreenPolling: false,
+        contextAuthorized,
+        autoAdaptationEnabled,
+        isManualOverride,
+        previousMode,
         priorityActions: [
           {
             id: "open-messaging-center",
@@ -561,42 +712,316 @@ export class AdaptiveWorkspaceEngine {
             detail: "Verify untrusted message isolation before AI analysis.",
           },
         ],
-        adaptationReason:
-          (signal.unreadMessageCount ?? 0) > 0
-            ? `Adapted to Communication Workspace (${signal.unreadMessageCount} unread incoming message(s)).`
-            : `Adapted to Communication Workspace for "${signal.activeAppName || "messaging app"}".`,
+        adaptationReason,
         evaluatedAtIso: nowIso,
       };
+    case "study":
+      return {
+        mode: "study",
+        label: "Study",
+        title: "Study & Research Workspace",
+        accentHex: "#a78bfa",
+        recommendedWorkspaceTab: "memory",
+        resourcePosture,
+        backgroundPollingPaused,
+        continuousScreenPolling: false,
+        contextAuthorized,
+        autoAdaptationEnabled,
+        isManualOverride,
+        previousMode,
+        priorityActions: [
+          {
+            id: "study-memory",
+            label: "Study Notes & Reference Memory",
+            targetTab: "memory",
+            detail: "Save key study takeaways and inspect reference knowledge cleanly.",
+          },
+          {
+            id: "study-summarize",
+            label: "Summarize Reading Selection",
+            targetTab: "messages",
+            detail: "Run explicit summarize, translate, or clarification actions on your text.",
+          },
+          {
+            id: "study-tasks",
+            label: "Study Schedule & Milestones",
+            targetTab: "tasks",
+            detail: "Track chapter goals and focus blocks without clutter.",
+          },
+        ],
+        adaptationReason,
+        evaluatedAtIso: nowIso,
+      };
+    case "media":
+      return {
+        mode: "media",
+        label: "Media",
+        title: "Media & Listening Workspace",
+        accentHex: "#f59e0b",
+        recommendedWorkspaceTab: "proactive",
+        resourcePosture: backgroundPollingPaused ? "eco_low_cpu" : resourcePosture,
+        backgroundPollingPaused,
+        continuousScreenPolling: false,
+        contextAuthorized,
+        autoAdaptationEnabled,
+        isManualOverride,
+        previousMode,
+        priorityActions: [
+          {
+            id: "audio-ducking",
+            label: "Voice & Audio Controls",
+            targetTab: "proactive",
+            detail: "Quiet voice cues during music playback and smart audio ducking.",
+          },
+          {
+            id: "media-notes",
+            label: "Capture Quick Listening Note",
+            targetTab: "memory",
+            detail: "Save podcast timestamps or study notes on demand.",
+          },
+        ],
+        adaptationReason,
+        evaluatedAtIso: nowIso,
+      };
+    case "productivity":
+    default:
+      return {
+        mode: "productivity",
+        label: "Productivity",
+        title: hasActiveAutonomyTask
+          ? "Productivity · Active Autonomy"
+          : "Productivity & Planning Workspace",
+        accentHex: "#60a5fa",
+        recommendedWorkspaceTab: "tasks",
+        resourcePosture,
+        backgroundPollingPaused,
+        continuousScreenPolling: false,
+        contextAuthorized,
+        autoAdaptationEnabled,
+        isManualOverride,
+        previousMode,
+        priorityActions: [
+          {
+            id: "open-task-center",
+            label: "Verified Autonomy Timeline",
+            targetTab: "tasks",
+            detail: "Track goal, plan, permissions, verification evidence, and pause/resume.",
+          },
+          {
+            id: "open-dev-intel",
+            label: "Adaptive & Dev Workspace",
+            targetTab: "dev_workspace",
+            detail: "Inspect event-driven transitions or run read-only repo checks.",
+          },
+        ],
+        adaptationReason,
+        evaluatedAtIso: nowIso,
+      };
+  }
+}
+
+export class AdaptiveWorkspaceEngine {
+  evaluate(signal: AdaptiveContextSignal): AdaptiveWorkspaceRecommendation {
+    const nowIso = new Date().toISOString();
+    const autoAdaptationEnabled = signal.autoAdaptationEnabled !== false;
+    const contextAuthorized =
+      signal.privacyMode !== "PRIVATE" && signal.contextCollectionAuthorized !== false;
+    const normalizedManual = normalizeAdaptiveModeId(signal.manualMode ?? null);
+    const previousMode = signal.previousMode ?? undefined;
+
+    const resourcePosture: ResourcePosture =
+      signal.privacyMode === "PRIVATE" || signal.onBatteryPower || signal.isFocusOrBreakActive
+        ? "eco_low_cpu"
+        : signal.privacyMode === "ASSISTANT"
+        ? "active_assistant"
+        : "balanced";
+
+    if (signal.privacyMode === "PRIVATE") {
+      return buildRecommendationForMode({
+        mode: "privacy_lockdown",
+        resourcePosture: "eco_low_cpu",
+        backgroundPollingPaused: true,
+        contextAuthorized: false,
+        autoAdaptationEnabled,
+        isManualOverride: normalizedManual === "privacy_lockdown",
+        previousMode,
+        adaptationReason:
+          "Private Mode is active — context inspection, automatic adaptation, and background polling are stopped.",
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
     }
 
-    // 5. Default: Autonomous Operations Workspace
-    return {
-      mode: "operations",
-      title: signal.hasActiveAutonomyTask
-        ? "Active Autonomy Operations"
-        : "General Assistant Workspace",
-      recommendedWorkspaceTab: signal.hasActiveAutonomyTask ? "tasks" : "nextgen",
+    if (normalizedManual) {
+      return buildRecommendationForMode({
+        mode: normalizedManual,
+        resourcePosture:
+          normalizedManual === "focus" || normalizedManual === "privacy_lockdown"
+            ? "eco_low_cpu"
+            : resourcePosture,
+        backgroundPollingPaused:
+          normalizedManual === "focus" ||
+          normalizedManual === "privacy_lockdown" ||
+          Boolean(signal.onBatteryPower),
+        contextAuthorized:
+          normalizedManual === "privacy_lockdown" ? false : contextAuthorized,
+        autoAdaptationEnabled,
+        isManualOverride: true,
+        previousMode,
+        adaptationReason: autoAdaptationEnabled
+          ? `Manually pinned to ${ADAPTIVE_MODE_CATALOG.find((m) => m.id === normalizedManual)?.shortLabel ?? normalizedManual} mode by user selection.`
+          : `Auto-adaptation disabled; staying in user-selected ${ADAPTIVE_MODE_CATALOG.find((m) => m.id === normalizedManual)?.shortLabel ?? normalizedManual} mode.`,
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
+    }
+
+    if (!autoAdaptationEnabled) {
+      const heldMode = previousMode && previousMode !== "privacy_lockdown" ? previousMode : "productivity";
+      return buildRecommendationForMode({
+        mode: heldMode,
+        resourcePosture,
+        backgroundPollingPaused: Boolean(signal.onBatteryPower),
+        contextAuthorized,
+        autoAdaptationEnabled: false,
+        isManualOverride: false,
+        previousMode,
+        adaptationReason:
+          "Automatic workspace adaptation is disabled; holding current workspace layout until you switch modes manually.",
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
+    }
+
+    if (!contextAuthorized) {
+      return buildRecommendationForMode({
+        mode: "privacy_lockdown",
+        resourcePosture: "eco_low_cpu",
+        backgroundPollingPaused: true,
+        contextAuthorized: false,
+        autoAdaptationEnabled: true,
+        isManualOverride: false,
+        previousMode,
+        adaptationReason:
+          "Active window inspection is not authorized; enable Context/Assistant authorization or choose a manual mode.",
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
+    }
+
+    const appLower = `${signal.activeAppName ?? ""} ${signal.activeWindowTitle ?? ""}`.toLowerCase();
+
+    if (signal.isFocusOrBreakActive) {
+      return buildRecommendationForMode({
+        mode: "focus",
+        resourcePosture: "eco_low_cpu",
+        backgroundPollingPaused: true,
+        contextAuthorized: true,
+        autoAdaptationEnabled: true,
+        isManualOverride: false,
+        previousMode,
+        adaptationReason:
+          "Switched to Focus Mode because a focus block or healthy break is active (notifications and polling paused).",
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
+    }
+
+    if (
+      /(vs\s*code|visual studio|rider|webstorm|pycharm|cursor|terminal|powershell|cmd|git|github|\.ts|\.cs|\.py)/i.test(
+        appLower
+      )
+    ) {
+      return buildRecommendationForMode({
+        mode: "coding",
+        resourcePosture,
+        backgroundPollingPaused: Boolean(signal.onBatteryPower),
+        contextAuthorized: true,
+        autoAdaptationEnabled: true,
+        isManualOverride: false,
+        previousMode,
+        adaptationReason: `Switched to Coding mode because authorized foreground app "${signal.activeAppName || "code editor/terminal"}" is active${signal.isOffline ? " (offline diagnostics ready)" : ""}.`,
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
+    }
+
+    if (
+      (signal.unreadMessageCount ?? 0) > 0 ||
+      /(instagram|whatsapp|messenger|teams|slack|discord|outlook|mail)/i.test(appLower)
+    ) {
+      return buildRecommendationForMode({
+        mode: "communication",
+        resourcePosture,
+        backgroundPollingPaused: false,
+        contextAuthorized: true,
+        autoAdaptationEnabled: true,
+        isManualOverride: false,
+        previousMode,
+        adaptationReason:
+          (signal.unreadMessageCount ?? 0) > 0
+            ? `Switched to Communication mode due to ${signal.unreadMessageCount} unread authorized message(s).`
+            : `Switched to Communication mode because "${signal.activeAppName || "messaging app"}" is active.`,
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
+    }
+
+    if (
+      /(notion|obsidian|anki|onenote|kindle|coursera|edx|canvas|zotero|mendeley|arxiv|wikipedia|khan|pdf|lecture|textbook|study|research)/i.test(
+        appLower
+      )
+    ) {
+      return buildRecommendationForMode({
+        mode: "study",
+        resourcePosture,
+        backgroundPollingPaused: Boolean(signal.onBatteryPower),
+        contextAuthorized: true,
+        autoAdaptationEnabled: true,
+        isManualOverride: false,
+        previousMode,
+        adaptationReason: `Switched to Study mode for reading/note workspace "${signal.activeAppName || signal.activeWindowTitle || "study document"}".`,
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
+    }
+
+    if (
+      signal.isMediaPlaying ||
+      /(spotify|vlc|netflix|apple music|itunes|foobar|musicbee|prime video|youtube)/i.test(
+        appLower
+      )
+    ) {
+      return buildRecommendationForMode({
+        mode: "media",
+        resourcePosture: signal.onBatteryPower ? "eco_low_cpu" : resourcePosture,
+        backgroundPollingPaused: Boolean(signal.onBatteryPower),
+        contextAuthorized: true,
+        autoAdaptationEnabled: true,
+        isManualOverride: false,
+        previousMode,
+        adaptationReason: signal.mediaTitle
+          ? `Switched to Media mode for active playback (${signal.mediaTitle}).`
+          : `Switched to Media mode for active media session "${signal.activeAppName || "media player"}".`,
+        hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+        nowIso,
+      });
+    }
+
+    return buildRecommendationForMode({
+      mode: "productivity",
       resourcePosture,
       backgroundPollingPaused: Boolean(signal.onBatteryPower),
-      priorityActions: [
-        {
-          id: "open-task-center",
-          label: "Task Center & Schedules",
-          targetTab: "tasks",
-          detail: "Plan multi-step operations with L1/L2/L3 approval controls.",
-        },
-        {
-          id: "open-dev-intel",
-          label: "Developer Workspace Inspector",
-          targetTab: "dev_workspace",
-          detail: "Run read-only codebase diagnostics anytime.",
-        },
-      ],
+      contextAuthorized: true,
+      autoAdaptationEnabled: true,
+      isManualOverride: false,
+      previousMode,
       adaptationReason: signal.hasActiveAutonomyTask
-        ? "Adapted to Active Autonomy Operations while a multi-step task is running."
-        : "Adapted to balanced Assistant Workspace posture.",
-      evaluatedAtIso: nowIso,
-    };
+        ? "Switched to Productivity mode while an autonomous task timeline is active."
+        : `Switched to Productivity mode${signal.activeAppName ? ` for "${signal.activeAppName}"` : " for balanced planning & tasks"}.`,
+      hasActiveAutonomyTask: signal.hasActiveAutonomyTask,
+      nowIso,
+    });
   }
 }
 
@@ -610,6 +1035,9 @@ export class NovaCoreOrchestrator {
   private lastAdaptation: AdaptiveWorkspaceRecommendation;
   private lastEvaluatedFingerprint = "";
   private activeTask: AutonomyTaskRecord | null = null;
+  private autoAdaptationEnabled = true;
+  private manualMode: AdaptiveModeId | null = null;
+  private readonly transitionHistory: AdaptiveModeTransition[] = [];
 
   constructor(
     eventBus = new NovaEventBus(120),
@@ -617,20 +1045,61 @@ export class NovaCoreOrchestrator {
   ) {
     this.eventBus = eventBus;
     this.adaptiveEngine = adaptiveEngine;
-    this.lastAdaptation = adaptiveEngine.evaluate({ privacyMode: "CONTEXT" });
+    this.lastAdaptation = adaptiveEngine.evaluate({
+      privacyMode: "CONTEXT",
+      autoAdaptationEnabled: true,
+      manualMode: null,
+    });
+  }
+
+  setAutoAdaptation(enabled: boolean): void {
+    this.autoAdaptationEnabled = enabled;
+    this.lastEvaluatedFingerprint = "";
+  }
+
+  setManualMode(mode: AdaptiveModeId | string | null): void {
+    this.manualMode = normalizeAdaptiveModeId(mode);
+    this.lastEvaluatedFingerprint = "";
+  }
+
+  getManualMode(): AdaptiveModeId | null {
+    return this.manualMode;
+  }
+
+  isAutoAdaptationEnabled(): boolean {
+    return this.autoAdaptationEnabled;
+  }
+
+  getTransitionHistory(limit = 12): AdaptiveModeTransition[] {
+    return this.transitionHistory.slice(0, Math.max(1, limit));
   }
 
   syncContext(signal: AdaptiveContextSignal): {
     changed: boolean;
     recommendation: AdaptiveWorkspaceRecommendation;
   } {
+    const effectiveAuto =
+      signal.autoAdaptationEnabled !== undefined
+        ? signal.autoAdaptationEnabled
+        : this.autoAdaptationEnabled;
+    const effectiveManual =
+      signal.manualMode !== undefined
+        ? normalizeAdaptiveModeId(signal.manualMode)
+        : this.manualMode;
+
     const fingerprint = JSON.stringify({
       privacyMode: signal.privacyMode,
+      contextCollectionAuthorized: signal.contextCollectionAuthorized !== false,
+      screenCaptureAuthorized: Boolean(signal.screenCaptureAuthorized),
+      autoAdaptationEnabled: effectiveAuto,
+      manualMode: effectiveManual,
       activeAppName: signal.activeAppName ?? "",
       activeWindowTitle: signal.activeWindowTitle ?? "",
       unreadMessageCount: signal.unreadMessageCount ?? 0,
       hasActiveAutonomyTask: Boolean(signal.hasActiveAutonomyTask),
       isFocusOrBreakActive: Boolean(signal.isFocusOrBreakActive),
+      isMediaPlaying: Boolean(signal.isMediaPlaying),
+      mediaTitle: signal.mediaTitle ?? "",
       isOffline: Boolean(signal.isOffline),
       onBatteryPower: Boolean(signal.onBatteryPower),
     });
@@ -641,19 +1110,42 @@ export class NovaCoreOrchestrator {
 
     this.lastEvaluatedFingerprint = fingerprint;
     const prevMode = this.lastAdaptation.mode;
-    const next = this.adaptiveEngine.evaluate(signal);
+    const next = this.adaptiveEngine.evaluate({
+      ...signal,
+      autoAdaptationEnabled: effectiveAuto,
+      manualMode: effectiveManual,
+      previousMode: prevMode,
+    });
     this.lastAdaptation = next;
 
+    if (prevMode !== next.mode) {
+      this.transitionHistory.unshift({
+        id: `tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        fromMode: prevMode,
+        toMode: next.mode,
+        reason: next.adaptationReason,
+        isManualOverride: next.isManualOverride,
+        timestampIso: next.evaluatedAtIso,
+      });
+      if (this.transitionHistory.length > 12) {
+        this.transitionHistory.length = 12;
+      }
+    }
+
     this.eventBus.emit(
-      signal.privacyMode === "PRIVATE" ? "security.blocked" : "workspace.adapted",
+      next.mode === "privacy_lockdown" ? "security.blocked" : "workspace.adapted",
       "NovaCoreOrchestrator",
       prevMode === next.mode
         ? `Workspace posture refreshed: ${next.title}`
-        : `Adaptive mode shifted: ${prevMode} -> ${next.mode}`,
+        : `Adaptive mode shifted: ${prevMode} -> ${next.mode} (${next.adaptationReason})`,
       {
         mode: next.mode,
+        previousMode: prevMode,
         recommendedTab: next.recommendedWorkspaceTab,
         resourcePosture: next.resourcePosture,
+        isManualOverride: next.isManualOverride,
+        autoAdaptationEnabled: next.autoAdaptationEnabled,
+        continuousScreenPolling: next.continuousScreenPolling,
       }
     );
 
@@ -685,6 +1177,9 @@ export class NovaCoreOrchestrator {
   getDiagnosticsSnapshot() {
     return {
       adaptation: this.lastAdaptation,
+      autoAdaptationEnabled: this.autoAdaptationEnabled,
+      manualMode: this.manualMode,
+      transitionHistory: this.getTransitionHistory(12),
       activeTaskId: this.activeTask?.taskId ?? null,
       recentEvents: this.eventBus.getRecentEvents(20),
     };

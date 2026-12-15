@@ -462,6 +462,10 @@ public sealed class NovaPhase3IntelligenceService : IDisposable
             var res = await InvokeSingleProviderAsync(primary, primaryModel, systemInstruction, userPrompt, ct);
             return (true, res.Text, primary, res.ModelUsed, false, res.LatencyMs);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception primaryEx)
         {
             var fb = _settings.Current.FallbackAiProvider;

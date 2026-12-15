@@ -369,28 +369,58 @@ public sealed class DeveloperIntelligenceService
 }
 
 // ---------------------------------------------------------------------------
-// 3. Adaptive Workspace Engine & Core Orchestrator
+// 3. Adaptive Workspace Engine (7 Modes, Authorization-Gated, Zero Continuous Polling)
 // ---------------------------------------------------------------------------
 
 public enum AdaptiveWorkspaceMode
 {
     Coding,
     Communication,
-    Operations,
+    Study,
+    Productivity,
+    Media,
     Focus,
     PrivacyLockdown,
 }
 
+public sealed record AdaptiveModeTransition(
+    AdaptiveWorkspaceMode FromMode,
+    AdaptiveWorkspaceMode ToMode,
+    string Reason,
+    bool IsManualOverride,
+    DateTimeOffset TimestampUtc);
+
 public sealed record AdaptiveWorkspaceRecommendation(
     AdaptiveWorkspaceMode Mode,
+    string Label,
     string Title,
     string ResourcePosture,
     bool BackgroundPollingPaused,
+    bool ContinuousScreenPolling,
+    bool ContextAuthorized,
+    bool AutoAdaptationEnabled,
+    bool IsManualOverride,
     string AdaptationReason,
     DateTimeOffset EvaluatedAtUtc);
 
 public sealed class AdaptiveWorkspaceEngine
 {
+    public static AdaptiveWorkspaceMode? ParseManualMode(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        return input.Trim().ToLowerInvariant().Replace("-", "_").Replace(" ", "_") switch
+        {
+            "coding" or "developer" or "dev" => AdaptiveWorkspaceMode.Coding,
+            "communication" or "comms" or "messages" => AdaptiveWorkspaceMode.Communication,
+            "study" or "research" or "learning" => AdaptiveWorkspaceMode.Study,
+            "productivity" or "operations" or "tasks" => AdaptiveWorkspaceMode.Productivity,
+            "media" or "music" or "playback" => AdaptiveWorkspaceMode.Media,
+            "focus" or "break" => AdaptiveWorkspaceMode.Focus,
+            "privacy_lockdown" or "privacylockdown" or "private" or "privacy" => AdaptiveWorkspaceMode.PrivacyLockdown,
+            _ => null
+        };
+    }
+
     public AdaptiveWorkspaceRecommendation Evaluate(
         PrivacyOperatingMode privacyMode,
         string? activeAppName,
@@ -398,85 +428,283 @@ public sealed class AdaptiveWorkspaceEngine
         int unreadMessageCount,
         bool hasActiveTask,
         bool isFocusOrBreakActive,
-        bool onBatteryPower)
+        bool onBatteryPower) =>
+        Evaluate(
+            privacyMode,
+            activeAppName,
+            activeWindowTitle,
+            unreadMessageCount,
+            hasActiveTask,
+            isFocusOrBreakActive,
+            onBatteryPower,
+            contextCollectionAuthorized: privacyMode != PrivacyOperatingMode.Private,
+            isMediaPlaying: false,
+            mediaTitle: null,
+            autoAdaptationEnabled: true,
+            manualMode: null,
+            previousMode: AdaptiveWorkspaceMode.Productivity);
+
+    public AdaptiveWorkspaceRecommendation Evaluate(
+        PrivacyOperatingMode privacyMode,
+        string? activeAppName,
+        string? activeWindowTitle,
+        int unreadMessageCount,
+        bool hasActiveTask,
+        bool isFocusOrBreakActive,
+        bool onBatteryPower,
+        bool contextCollectionAuthorized,
+        bool isMediaPlaying,
+        string? mediaTitle,
+        bool autoAdaptationEnabled,
+        string? manualMode,
+        AdaptiveWorkspaceMode previousMode = AdaptiveWorkspaceMode.Productivity)
     {
-        var posture = privacyMode == PrivacyOperatingMode.Private || onBatteryPower || isFocusOrBreakActive
+        var now = DateTimeOffset.UtcNow;
+        var isPrivate = privacyMode == PrivacyOperatingMode.Private;
+        var authorized = !isPrivate && contextCollectionAuthorized;
+        var manual = ParseManualMode(manualMode);
+
+        var posture = isPrivate || onBatteryPower || isFocusOrBreakActive
             ? "eco_low_cpu"
             : privacyMode == PrivacyOperatingMode.Assistant
             ? "active_assistant"
             : "balanced";
 
-        if (privacyMode == PrivacyOperatingMode.Private)
+        if (isPrivate)
         {
             return new AdaptiveWorkspaceRecommendation(
                 AdaptiveWorkspaceMode.PrivacyLockdown,
-                "Privacy Lockdown Mode",
+                "Private",
+                "Private Mode (Privacy Lockdown)",
                 "eco_low_cpu",
                 BackgroundPollingPaused: true,
-                "Context reading, developer indexing, and message reads are paused in PRIVATE mode.",
-                DateTimeOffset.UtcNow);
+                ContinuousScreenPolling: false,
+                ContextAuthorized: false,
+                AutoAdaptationEnabled: autoAdaptationEnabled,
+                IsManualOverride: manual == AdaptiveWorkspaceMode.PrivacyLockdown,
+                "Private Mode is active — context reading, automatic adaptation, and background polling are paused.",
+                now);
+        }
+
+        if (manual.HasValue)
+        {
+            var m = manual.Value;
+            return BuildForMode(
+                m,
+                m is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown ? "eco_low_cpu" : posture,
+                BackgroundPollingPaused: m is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown || onBatteryPower,
+                authorized && m != AdaptiveWorkspaceMode.PrivacyLockdown,
+                autoAdaptationEnabled,
+                isManualOverride: true,
+                autoAdaptationEnabled
+                    ? $"Manually pinned to {GetLabel(m)} mode by user selection."
+                    : $"Auto-adaptation disabled; staying in user-selected {GetLabel(m)} mode.",
+                hasActiveTask,
+                now);
+        }
+
+        if (!autoAdaptationEnabled)
+        {
+            var held = previousMode == AdaptiveWorkspaceMode.PrivacyLockdown
+                ? AdaptiveWorkspaceMode.Productivity
+                : previousMode;
+            return BuildForMode(
+                held,
+                posture,
+                BackgroundPollingPaused: onBatteryPower,
+                authorized,
+                autoAdaptationEnabled: false,
+                isManualOverride: false,
+                "Automatic workspace adaptation is disabled; holding current workspace mode until manually changed.",
+                hasActiveTask,
+                now);
+        }
+
+        if (!authorized)
+        {
+            return BuildForMode(
+                AdaptiveWorkspaceMode.PrivacyLockdown,
+                "eco_low_cpu",
+                BackgroundPollingPaused: true,
+                contextAuthorized: false,
+                autoAdaptationEnabled: true,
+                isManualOverride: false,
+                "Active context collection is not authorized; grant Context/Assistant access or choose a manual mode.",
+                hasActiveTask,
+                now);
         }
 
         if (isFocusOrBreakActive)
         {
-            return new AdaptiveWorkspaceRecommendation(
+            return BuildForMode(
                 AdaptiveWorkspaceMode.Focus,
-                "Focus & Low-Overhead Mode",
                 "eco_low_cpu",
                 BackgroundPollingPaused: true,
-                "Adapted to Focus Mode to reduce CPU usage and interruptions during deep work.",
-                DateTimeOffset.UtcNow);
+                contextAuthorized: true,
+                autoAdaptationEnabled: true,
+                isManualOverride: false,
+                "Switched to Focus Mode to reduce CPU overhead and interruptions during deep work.",
+                hasActiveTask,
+                now);
         }
 
         var combined = $"{activeAppName} {activeWindowTitle}";
-        if (Regex.IsMatch(combined, @"(code|visual studio|rider|powershell|terminal|git|github|\.cs|\.ts|\.py)", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(combined, @"(code|visual studio|rider|powershell|terminal|cmd|git|github|\.cs|\.ts|\.py)", RegexOptions.IgnoreCase))
         {
-            return new AdaptiveWorkspaceRecommendation(
+            return BuildForMode(
                 AdaptiveWorkspaceMode.Coding,
-                "Developer & Engineering Workspace",
                 posture,
                 BackgroundPollingPaused: onBatteryPower,
-                $"Adapted to Developer Workspace because {activeAppName ?? "an IDE/terminal"} is active.",
-                DateTimeOffset.UtcNow);
+                contextAuthorized: true,
+                autoAdaptationEnabled: true,
+                isManualOverride: false,
+                $"Switched to Coding mode because authorized foreground app \"{activeAppName ?? "IDE/terminal"}\" is active.",
+                hasActiveTask,
+                now);
         }
 
-        if (unreadMessageCount > 0 || Regex.IsMatch(combined, @"(instagram|whatsapp|messenger|teams|slack|discord|mail)", RegexOptions.IgnoreCase))
+        if (unreadMessageCount > 0 || Regex.IsMatch(combined, @"(instagram|whatsapp|messenger|teams|slack|discord|outlook|mail)", RegexOptions.IgnoreCase))
         {
-            return new AdaptiveWorkspaceRecommendation(
+            return BuildForMode(
                 AdaptiveWorkspaceMode.Communication,
-                "Communication & Reply Workspace",
                 posture,
                 BackgroundPollingPaused: false,
+                contextAuthorized: true,
+                autoAdaptationEnabled: true,
+                isManualOverride: false,
                 unreadMessageCount > 0
-                    ? $"Adapted to Communication Workspace ({unreadMessageCount} unread incoming message(s))."
-                    : $"Adapted to Communication Workspace for {activeAppName ?? "messaging"}.",
-                DateTimeOffset.UtcNow);
+                    ? $"Switched to Communication mode ({unreadMessageCount} unread authorized message(s))."
+                    : $"Switched to Communication mode for \"{activeAppName ?? "messaging"}\".",
+                hasActiveTask,
+                now);
         }
 
-        return new AdaptiveWorkspaceRecommendation(
-            AdaptiveWorkspaceMode.Operations,
-            hasActiveTask ? "Active Autonomy Operations" : "General Assistant Workspace",
+        if (Regex.IsMatch(combined, @"(notion|obsidian|anki|onenote|kindle|coursera|edx|canvas|zotero|arxiv|wikipedia|pdf|lecture|study|research)", RegexOptions.IgnoreCase))
+        {
+            return BuildForMode(
+                AdaptiveWorkspaceMode.Study,
+                posture,
+                BackgroundPollingPaused: onBatteryPower,
+                contextAuthorized: true,
+                autoAdaptationEnabled: true,
+                isManualOverride: false,
+                $"Switched to Study mode for reading/note workspace \"{activeAppName ?? "study document"}\".",
+                hasActiveTask,
+                now);
+        }
+
+        if (isMediaPlaying || Regex.IsMatch(combined, @"(spotify|vlc|netflix|apple music|itunes|foobar|musicbee|youtube)", RegexOptions.IgnoreCase))
+        {
+            return BuildForMode(
+                AdaptiveWorkspaceMode.Media,
+                onBatteryPower ? "eco_low_cpu" : posture,
+                BackgroundPollingPaused: onBatteryPower,
+                contextAuthorized: true,
+                autoAdaptationEnabled: true,
+                isManualOverride: false,
+                !string.IsNullOrWhiteSpace(mediaTitle)
+                    ? $"Switched to Media mode for active playback ({mediaTitle})."
+                    : $"Switched to Media mode for \"{activeAppName ?? "media player"}\".",
+                hasActiveTask,
+                now);
+        }
+
+        return BuildForMode(
+            AdaptiveWorkspaceMode.Productivity,
             posture,
             BackgroundPollingPaused: onBatteryPower,
+            contextAuthorized: true,
+            autoAdaptationEnabled: true,
+            isManualOverride: false,
             hasActiveTask
-                ? "Adapted to Active Autonomy Operations while a task is running."
-                : "Adapted to balanced Assistant posture.",
-            DateTimeOffset.UtcNow);
+                ? "Switched to Productivity mode while an autonomous task timeline is running."
+                : $"Switched to Productivity mode{(string.IsNullOrWhiteSpace(activeAppName) ? "" : $" for \"{activeAppName}\"")}.",
+            hasActiveTask,
+            now);
+    }
+
+    public static string GetLabel(AdaptiveWorkspaceMode mode) => mode switch
+    {
+        AdaptiveWorkspaceMode.Coding => "Coding",
+        AdaptiveWorkspaceMode.Communication => "Communication",
+        AdaptiveWorkspaceMode.Study => "Study",
+        AdaptiveWorkspaceMode.Productivity => "Productivity",
+        AdaptiveWorkspaceMode.Media => "Media",
+        AdaptiveWorkspaceMode.Focus => "Focus",
+        AdaptiveWorkspaceMode.PrivacyLockdown => "Private",
+        _ => "Productivity"
+    };
+
+    private static AdaptiveWorkspaceRecommendation BuildForMode(
+        AdaptiveWorkspaceMode mode,
+        string posture,
+        bool BackgroundPollingPaused,
+        bool contextAuthorized,
+        bool autoAdaptationEnabled,
+        bool isManualOverride,
+        string reason,
+        bool hasActiveTask,
+        DateTimeOffset now)
+    {
+        var title = mode switch
+        {
+            AdaptiveWorkspaceMode.Coding => "Coding & Engineering Workspace",
+            AdaptiveWorkspaceMode.Communication => "Communication & Reply Workspace",
+            AdaptiveWorkspaceMode.Study => "Study & Research Workspace",
+            AdaptiveWorkspaceMode.Productivity => hasActiveTask ? "Productivity · Active Autonomy" : "Productivity & Planning Workspace",
+            AdaptiveWorkspaceMode.Media => "Media & Listening Workspace",
+            AdaptiveWorkspaceMode.Focus => "Focus & Low-Overhead Mode",
+            AdaptiveWorkspaceMode.PrivacyLockdown => "Private Mode (Privacy Lockdown)",
+            _ => "Productivity & Planning Workspace"
+        };
+
+        return new AdaptiveWorkspaceRecommendation(
+            mode,
+            GetLabel(mode),
+            title,
+            posture,
+            BackgroundPollingPaused,
+            ContinuousScreenPolling: false,
+            contextAuthorized,
+            autoAdaptationEnabled,
+            isManualOverride,
+            reason,
+            now);
     }
 }
 
 public sealed class NovaCoreOrchestrator
 {
+    private readonly object _lock = new();
+    private readonly List<AdaptiveModeTransition> _transitions = new();
+
     public NovaEventBus EventBus { get; } = new();
     public DeveloperIntelligenceService DeveloperIntelligence { get; } = new();
     public AdaptiveWorkspaceEngine AdaptiveEngine { get; } = new();
     public AdaptiveWorkspaceRecommendation CurrentRecommendation { get; private set; }
+    public bool AutoAdaptationEnabled { get; private set; } = true;
+    public string? ManualMode { get; private set; }
 
     private string _lastFingerprint = string.Empty;
 
     public NovaCoreOrchestrator()
     {
         CurrentRecommendation = AdaptiveEngine.Evaluate(PrivacyOperatingMode.Context, null, null, 0, false, false, false);
+    }
+
+    public void ConfigureAdaptation(bool autoAdaptationEnabled, string? manualMode)
+    {
+        AutoAdaptationEnabled = autoAdaptationEnabled;
+        ManualMode = string.IsNullOrWhiteSpace(manualMode) ? null : manualMode.Trim();
+        _lastFingerprint = string.Empty;
+    }
+
+    public IReadOnlyList<AdaptiveModeTransition> GetTransitionHistory(int limit = 12)
+    {
+        lock (_lock)
+        {
+            return _transitions.Take(Math.Clamp(limit, 1, 12)).ToList();
+        }
     }
 
     public AdaptiveWorkspaceRecommendation SyncContext(
@@ -486,15 +714,19 @@ public sealed class NovaCoreOrchestrator
         int unreadMessageCount,
         bool hasActiveTask,
         bool isFocusOrBreakActive,
-        bool onBatteryPower)
+        bool onBatteryPower,
+        bool contextCollectionAuthorized = true,
+        bool isMediaPlaying = false,
+        string? mediaTitle = null)
     {
-        var fp = $"{privacyMode}|{activeAppName}|{activeWindowTitle}|{unreadMessageCount}|{hasActiveTask}|{isFocusOrBreakActive}|{onBatteryPower}";
+        var fp = $"{privacyMode}|{contextCollectionAuthorized}|{AutoAdaptationEnabled}|{ManualMode}|{activeAppName}|{activeWindowTitle}|{unreadMessageCount}|{hasActiveTask}|{isFocusOrBreakActive}|{isMediaPlaying}|{mediaTitle}|{onBatteryPower}";
         if (string.Equals(fp, _lastFingerprint, StringComparison.Ordinal))
         {
             return CurrentRecommendation;
         }
 
         _lastFingerprint = fp;
+        var prevMode = CurrentRecommendation.Mode;
         var next = AdaptiveEngine.Evaluate(
             privacyMode,
             activeAppName,
@@ -502,13 +734,31 @@ public sealed class NovaCoreOrchestrator
             unreadMessageCount,
             hasActiveTask,
             isFocusOrBreakActive,
-            onBatteryPower);
+            onBatteryPower,
+            contextCollectionAuthorized,
+            isMediaPlaying,
+            mediaTitle,
+            AutoAdaptationEnabled,
+            ManualMode,
+            prevMode);
 
         CurrentRecommendation = next;
+        if (prevMode != next.Mode)
+        {
+            lock (_lock)
+            {
+                _transitions.Insert(0, new AdaptiveModeTransition(prevMode, next.Mode, next.AdaptationReason, next.IsManualOverride, next.EvaluatedAtUtc));
+                if (_transitions.Count > 12)
+                {
+                    _transitions.RemoveRange(12, _transitions.Count - 12);
+                }
+            }
+        }
+
         EventBus.Emit(
             next.Mode == AdaptiveWorkspaceMode.PrivacyLockdown ? NovaEventTopic.SecurityBlocked : NovaEventTopic.WorkspaceAdapted,
             nameof(NovaCoreOrchestrator),
-            $"Adaptive mode: {next.Title}");
+            $"Adaptive mode: {next.Label} — {next.AdaptationReason}");
         return next;
     }
 

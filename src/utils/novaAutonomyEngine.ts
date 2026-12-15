@@ -9,6 +9,7 @@ export type AutonomyTaskStatus =
   | "Running" // backward-compatible alias mapped cleanly in display/tests
   | "Verifying"
   | "Recovering"
+  | "Paused"
   | "Completed"
   | "PartiallyCompleted"
   | "Failed"
@@ -22,12 +23,14 @@ export type AutonomyStepState =
   | "Running"
   | "Verifying"
   | "Recovering"
+  | "Paused"
   | "Completed"
   | "Failed"
   | "Skipped"
   | "Cancelled";
 
 export type VerificationStatus = "Verified" | "Failed" | "Unknown" | "NotRequired";
+export type VerificationEvidenceSource = "runtime_verifier" | "not_required" | "unverified";
 
 export type VerificationStrategy =
   | "ProcessOrWindowCheck"
@@ -116,6 +119,9 @@ export interface StepExecutionResultRecord {
   actualOutput: string;
   verificationStatus: VerificationStatus;
   verificationNote: string;
+  verificationSource?: VerificationEvidenceSource;
+  verifiedAtIso?: string;
+  modelClaimsExcluded?: boolean;
   recoveryAttempts: RecoveryAttemptRecord[];
   durationMs: number;
   executedAtIso: string;
@@ -145,6 +151,9 @@ export interface AutonomyPlanStep {
   resultOutput?: string;
   verificationStatus?: VerificationStatus;
   verificationNote?: string;
+  verificationSource?: VerificationEvidenceSource;
+  verifiedAtIso?: string;
+  modelClaimsExcluded?: boolean;
   errorMessage?: string;
   attempts: number;
   recoveryAttempts?: RecoveryAttemptRecord[];
@@ -435,15 +444,16 @@ export const REGISTERED_TOOLS: Record<string, RegisteredToolDefinition> = {
 
 const VALID_STATE_TRANSITIONS: Record<AutonomyTaskStatus, ReadonlySet<AutonomyTaskStatus>> = {
   Created: new Set(["Understanding", "Planning", "Validating", "Failed", "Cancelled"]),
-  Understanding: new Set(["Planning", "Validating", "Completed", "Failed", "Cancelled"]),
-  Planning: new Set(["Validating", "Ready", "Executing", "Running", "Awaiting Approval", "Failed", "Cancelled"]),
-  Validating: new Set(["Ready", "Awaiting Approval", "Executing", "Running", "Failed", "Cancelled"]),
-  Ready: new Set(["Executing", "Running", "Awaiting Approval", "Completed", "PartiallyCompleted", "Failed", "Cancelled"]),
-  "Awaiting Approval": new Set(["Ready", "Executing", "Running", "PartiallyCompleted", "Failed", "Cancelled"]),
-  Executing: new Set(["Verifying", "Recovering", "Awaiting Approval", "Completed", "PartiallyCompleted", "Failed", "Cancelled"]),
-  Running: new Set(["Verifying", "Recovering", "Awaiting Approval", "Completed", "PartiallyCompleted", "Failed", "Cancelled"]),
-  Verifying: new Set(["Executing", "Running", "Recovering", "Awaiting Approval", "Completed", "PartiallyCompleted", "Failed", "Cancelled"]),
-  Recovering: new Set(["Executing", "Running", "Verifying", "Awaiting Approval", "PartiallyCompleted", "Failed", "Cancelled"]),
+  Understanding: new Set(["Planning", "Validating", "Paused", "Completed", "Failed", "Cancelled"]),
+  Planning: new Set(["Validating", "Ready", "Executing", "Running", "Awaiting Approval", "Paused", "Failed", "Cancelled"]),
+  Validating: new Set(["Ready", "Awaiting Approval", "Executing", "Running", "Paused", "Failed", "Cancelled"]),
+  Ready: new Set(["Executing", "Running", "Awaiting Approval", "Paused", "Completed", "PartiallyCompleted", "Failed", "Cancelled"]),
+  "Awaiting Approval": new Set(["Ready", "Executing", "Running", "Paused", "PartiallyCompleted", "Failed", "Cancelled"]),
+  Executing: new Set(["Verifying", "Recovering", "Awaiting Approval", "Paused", "Completed", "PartiallyCompleted", "Failed", "Cancelled"]),
+  Running: new Set(["Verifying", "Recovering", "Awaiting Approval", "Paused", "Completed", "PartiallyCompleted", "Failed", "Cancelled"]),
+  Verifying: new Set(["Executing", "Running", "Recovering", "Awaiting Approval", "Paused", "Completed", "PartiallyCompleted", "Failed", "Cancelled"]),
+  Recovering: new Set(["Executing", "Running", "Verifying", "Awaiting Approval", "Paused", "PartiallyCompleted", "Failed", "Cancelled"]),
+  Paused: new Set(["Validating", "Ready", "Executing", "Running", "PartiallyCompleted", "Failed", "Cancelled"]),
   Completed: new Set(),
   PartiallyCompleted: new Set(),
   Failed: new Set(),
@@ -1085,6 +1095,7 @@ export class NovaAutonomyEngine {
   private readonly nowFn: () => number;
 
   private activeController: AbortController | null = null;
+  private pauseRequested = false;
   private activeTaskCount = 0;
   private currentTask: AutonomyTaskRecord | null = null;
   private history: AutonomyTaskRecord[] = [];
@@ -1145,11 +1156,13 @@ export class NovaAutonomyEngine {
   }
 
   async resumeTask(taskId: string): Promise<AutonomyTaskRecord> {
-    const saved = this.history.find((t) => t.taskId === taskId);
+    const saved =
+      this.history.find((t) => t.taskId === taskId) ??
+      (this.currentTask?.taskId === taskId ? this.currentTask : undefined);
     if (!saved) {
       throw new Error(`Task '${taskId}' not found in task history.`);
     }
-    if (!saved.resumable) {
+    if (!saved.resumable && saved.status !== "Paused") {
       throw new Error(`Task '${taskId}' is not resumable (status: ${saved.status}).`);
     }
 
@@ -1202,6 +1215,7 @@ export class NovaAutonomyEngine {
     }
 
     const controller = new AbortController();
+    this.pauseRequested = false;
     this.activeController = controller;
     this.activeTaskCount += 1;
 
@@ -1258,7 +1272,7 @@ export class NovaAutonomyEngine {
         task.currentStepIndex = i;
 
         if (controller.signal.aborted) {
-          return this.finishCancelled(task, completedCount);
+          return this.finishPausedOrCancelled(task, completedCount);
         }
 
         if (this.nowFn() > taskDeadlineMs) {
@@ -1368,7 +1382,7 @@ export class NovaAutonomyEngine {
             task.pendingApproval = null;
 
             if (controller.signal.aborted) {
-              return this.finishCancelled(task, completedCount);
+              return this.finishPausedOrCancelled(task, completedCount);
             }
 
             if (!approved) {
@@ -1419,10 +1433,12 @@ export class NovaAutonomyEngine {
         let result: AutonomyToolResult | null = null;
         let verificationStatus: VerificationStatus = "Unknown";
         let verificationNote = "";
+        let verificationSource: VerificationEvidenceSource = "unverified";
+        let verifiedAtIso: string | undefined;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           if (controller.signal.aborted) {
-            return this.finishCancelled(task, completedCount);
+            return this.finishPausedOrCancelled(task, completedCount);
           }
 
           step.attempts = attempt;
@@ -1434,7 +1450,7 @@ export class NovaAutonomyEngine {
           result = await this.executeWithTimeout(step, timeoutMs, controller.signal);
 
           if (controller.signal.aborted) {
-            return this.finishCancelled(task, completedCount);
+            return this.finishPausedOrCancelled(task, completedCount);
           }
 
           if (result.success) {
@@ -1445,6 +1461,8 @@ export class NovaAutonomyEngine {
             const verified = await this.verifyStep(step, result, controller.signal);
             verificationStatus = verified.status;
             verificationNote = verified.note;
+            verificationSource = verified.source;
+            verifiedAtIso = new Date(this.nowFn()).toISOString();
 
             if (verificationStatus === "Failed") {
               result = {
@@ -1461,6 +1479,8 @@ export class NovaAutonomyEngine {
           } else {
             verificationStatus = "Failed";
             verificationNote = result.output || "Tool execution failed.";
+            verificationSource = "runtime_verifier";
+            verifiedAtIso = new Date(this.nowFn()).toISOString();
           }
 
           // Decide whether controlled recovery is permitted
@@ -1508,6 +1528,9 @@ export class NovaAutonomyEngine {
           actualOutput: result?.output ?? "No output returned.",
           verificationStatus,
           verificationNote: verificationNote || (stepSucceeded ? "Verified." : "Failed."),
+          verificationSource,
+          verifiedAtIso,
+          modelClaimsExcluded: true,
           recoveryAttempts: recoveryRecords,
           durationMs: stepDurationMs,
           executedAtIso: new Date(this.nowFn()).toISOString(),
@@ -1519,6 +1542,9 @@ export class NovaAutonomyEngine {
           const err = resultRecord.verificationNote || resultRecord.actualOutput;
           step.state = "Failed";
           step.verificationStatus = "Failed";
+          step.verificationSource = verificationSource;
+          step.verifiedAtIso = verifiedAtIso;
+          step.modelClaimsExcluded = true;
           step.errorMessage = err;
           this.audit("autonomy_failed", `${task.taskId}/${step.toolName}: ${err}`);
 
@@ -1557,6 +1583,9 @@ export class NovaAutonomyEngine {
         step.resultOutput = resultRecord.actualOutput;
         step.verificationStatus = verificationStatus;
         step.verificationNote = resultRecord.verificationNote;
+        step.verificationSource = verificationSource;
+        step.verifiedAtIso = verifiedAtIso;
+        step.modelClaimsExcluded = true;
         executedStepIds.add(step.stepId);
         executedFingerprints.add(baseFingerprint);
         completedCount += 1;
@@ -1601,7 +1630,7 @@ export class NovaAutonomyEngine {
       return cloneTask(task);
     } catch (err) {
       if (controller.signal.aborted) {
-        return this.finishCancelled(task, task.steps.filter((s) => s.state === "Completed").length);
+        return this.finishPausedOrCancelled(task, task.steps.filter((s) => s.state === "Completed").length);
       }
       const message = err instanceof Error ? err.message : String(err);
       this.audit("autonomy_error", `${task.taskId}: ${message}`);
@@ -1659,7 +1688,23 @@ export class NovaAutonomyEngine {
     return true;
   }
 
+  pauseActiveTask(): boolean {
+    if (!this.activeController || !this.currentTask || isTerminalTaskStatus(this.currentTask.status)) {
+      return false;
+    }
+    this.pauseRequested = true;
+    const resolver = this.pendingApprovalResolver;
+    this.pendingApprovalResolver = null;
+    this.pendingApprovalHash = null;
+    this.pendingApprovalExpiresMs = 0;
+    if (resolver) resolver(false);
+
+    this.activeController.abort();
+    return true;
+  }
+
   cancelActiveTask(): void {
+    this.pauseRequested = false;
     const resolver = this.pendingApprovalResolver;
     this.pendingApprovalResolver = null;
     this.pendingApprovalHash = null;
@@ -1707,31 +1752,51 @@ export class NovaAutonomyEngine {
     step: AutonomyPlanStep,
     result: AutonomyToolResult,
     signal: AbortSignal
-  ): Promise<{ status: VerificationStatus; note: string }> {
+  ): Promise<{ status: VerificationStatus; note: string; source: VerificationEvidenceSource }> {
     if (this.verifier) {
-      return this.verifier(step, result, signal);
+      const v = await this.verifier(step, result, signal);
+      return {
+        status: v.status,
+        note: v.note,
+        source:
+          v.status === "NotRequired"
+            ? "not_required"
+            : v.status === "Verified" || v.status === "Failed"
+            ? "runtime_verifier"
+            : "unverified",
+      };
     }
     if (result.verificationStatus) {
       return {
         status: result.verificationStatus,
-        note: result.verificationNote ?? "Verification status reported by tool.",
+        note: result.verificationNote ?? "Verification status reported by runtime check.",
+        source:
+          result.verificationStatus === "NotRequired"
+            ? "not_required"
+            : result.verificationStatus === "Verified" || result.verificationStatus === "Failed"
+            ? "runtime_verifier"
+            : "unverified",
       };
     }
     if (result.verified === false) {
       return {
         status: "Failed",
         note: result.verificationNote ?? "Expected outcome verification failed.",
+        source: "runtime_verifier",
       };
     }
     if (step.verificationStrategy === "None") {
       return {
         status: "NotRequired",
         note: result.verificationNote ?? "Verification not required for this action.",
+        source: "not_required",
       };
     }
+    const verified = result.verified === true || result.output.trim().length > 0;
     return {
-      status: result.verified === true || result.output.trim().length > 0 ? "Verified" : "Unknown",
-      note: result.verificationNote ?? "Tool outcome verified.",
+      status: verified ? "Verified" : "Unknown",
+      note: result.verificationNote ?? (verified ? "Runtime tool execution evidence verified." : "No runtime evidence observed."),
+      source: verified ? "runtime_verifier" : "unverified",
     };
   }
 
@@ -1830,6 +1895,44 @@ export class NovaAutonomyEngine {
     return cloneTask(task);
   }
 
+  private finishPausedOrCancelled(
+    task: AutonomyTaskRecord,
+    completedCount: number,
+    customReport?: string
+  ): AutonomyTaskRecord {
+    if (this.pauseRequested) {
+      this.pauseRequested = false;
+      return this.finishPaused(task, completedCount);
+    }
+    return this.finishCancelled(task, completedCount, customReport);
+  }
+
+  private finishPaused(
+    task: AutonomyTaskRecord,
+    completedCount: number
+  ): AutonomyTaskRecord {
+    for (const s of task.steps) {
+      if (
+        s.state === "Running" ||
+        s.state === "Verifying" ||
+        s.state === "Recovering" ||
+        s.state === "Awaiting Approval"
+      ) {
+        s.state = "Paused";
+        s.errorMessage = undefined;
+      }
+    }
+    task.pendingApproval = null;
+    this.transitionStatus(task, "Paused");
+    task.resumable = true;
+    task.completedAtIso = undefined;
+    task.finalReport = `Task paused after ${completedCount}/${task.steps.length} completed step(s). Ready to inspect or resume.`;
+    this.audit("autonomy_paused", `${task.taskId}: ${task.finalReport}`);
+    this.recordHistory(task);
+    this.emitUpdate(task);
+    return cloneTask(task);
+  }
+
   private finishCancelled(
     task: AutonomyTaskRecord,
     completedCount: number,
@@ -1840,7 +1943,8 @@ export class NovaAutonomyEngine {
         s.state === "Running" ||
         s.state === "Verifying" ||
         s.state === "Recovering" ||
-        s.state === "Awaiting Approval"
+        s.state === "Awaiting Approval" ||
+        s.state === "Paused"
       ) {
         s.state = "Cancelled";
       }

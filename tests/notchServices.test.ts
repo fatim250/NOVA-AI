@@ -3537,8 +3537,176 @@ test("NOVA Independent Core: Native C#, Server API & UI Integration Parity", () 
   assert.ok(devTab.includes("/api/dev/analyze"));
 });
 
+test("NOVA 4.3 Milestone 1: Adaptive Intelligence Workspace covers all 7 modes, auth gate, manual pin & history", () => {
+  const adaptive = new AdaptiveWorkspaceEngine();
+  const core = new NovaCoreOrchestrator();
 
+  // Unauthorized context collection never inspects foreground titles and keeps screen polling off
+  const blocked = adaptive.evaluate({
+    privacyMode: "CONTEXT",
+    contextCollectionAuthorized: false,
+    activeAppName: "Visual Studio Code",
+    activeWindowTitle: "secret-repo",
+  });
+  assert.equal(blocked.mode, "privacy_lockdown");
+  assert.equal(blocked.continuousScreenPolling, false);
+  assert.equal(blocked.contextAuthorized, false);
+  assert.match(blocked.adaptationReason, /not authorized/i);
 
+  // Study mode
+  const study = adaptive.evaluate({
+    privacyMode: "CONTEXT",
+    contextCollectionAuthorized: true,
+    activeAppName: "Obsidian",
+    activeWindowTitle: "Biology Notes.md",
+  });
+  assert.equal(study.mode, "study");
+  assert.equal(study.continuousScreenPolling, false);
 
+  // Media mode
+  const media = adaptive.evaluate({
+    privacyMode: "CONTEXT",
+    contextCollectionAuthorized: true,
+    isMediaPlaying: true,
+    mediaTitle: "Ambient Focus Mix",
+  });
+  assert.equal(media.mode, "media");
+  assert.match(media.adaptationReason, /Ambient Focus Mix/);
 
+  // Focus mode pauses background polling
+  const focus = adaptive.evaluate({
+    privacyMode: "ASSISTANT",
+    contextCollectionAuthorized: true,
+    isFocusOrBreakActive: true,
+    activeAppName: "Visual Studio Code",
+  });
+  assert.equal(focus.mode, "focus");
+  assert.equal(focus.backgroundPollingPaused, true);
 
+  // Manual pin overrides auto detection and can disable auto-adaptation
+  const pinned = core.syncContext({
+    privacyMode: "CONTEXT",
+    contextCollectionAuthorized: true,
+    autoAdaptationEnabled: false,
+    manualMode: "study",
+    activeAppName: "Visual Studio Code",
+  });
+  assert.equal(pinned.recommendation.mode, "study");
+  assert.equal(pinned.recommendation.isManualOverride, true);
+  assert.equal(pinned.recommendation.autoAdaptationEnabled, false);
+
+  // Private mode forces privacy_lockdown
+  core.syncContext({
+    privacyMode: "PRIVATE",
+    contextCollectionAuthorized: true,
+    autoAdaptationEnabled: true,
+    manualMode: null,
+  });
+  assert.equal(core.getDiagnosticsSnapshot().adaptation.mode, "privacy_lockdown");
+  assert.ok(core.getTransitionHistory().length >= 2);
+});
+
+test("NOVA 4.3 Milestone 2: Verified Autonomy Pause/Inspect/Resume & non-model evidence enforcement", async () => {
+  const stepRuns: string[] = [];
+  let allowApproval: (() => void) | null = null;
+  const engine = new NovaAutonomyEngine({
+    executor: async (step) => {
+      stepRuns.push(step.toolName);
+      if (step.toolName === "inspect_downloads") {
+        return {
+          success: true,
+          output: "Scanned 2 loose files in Downloads.",
+        };
+      }
+      return { success: true, output: "Organized Downloads safely." };
+    },
+    verifier: async (step, result) => ({
+      status: result.success ? "Verified" : "Failed",
+      note: `Verified ${step.toolName} on filesystem`,
+    }),
+    onTaskUpdated: (task) => {
+      if (task.status === "Awaiting Approval" && allowApproval) {
+        const fn = allowApproval;
+        allowApproval = null;
+        setTimeout(fn, 15);
+      }
+    },
+  });
+
+  // Start downloads workflow (step 1 = L1 inspect, step 2 = L3 organize_downloads_move)
+  const runPromise = engine.runGoal("Organize my Downloads folder");
+
+  // Wait until awaiting approval on L3 step, then pause mid-task
+  await new Promise<void>((resolve) => {
+    const poll = setInterval(() => {
+      const cur = engine.getCurrentTask();
+      if (cur?.status === "Awaiting Approval") {
+        clearInterval(poll);
+        resolve();
+      }
+    }, 10);
+  });
+
+  assert.equal(engine.pauseActiveTask(), true);
+  const paused = await runPromise;
+  assert.equal(paused.status, "Paused");
+  assert.equal(paused.resumable, true);
+  assert.ok(paused.steps.some((s) => s.state === "Paused"));
+  assert.equal(paused.steps[0].verificationSource, "runtime_verifier");
+  assert.equal(paused.steps[0].modelClaimsExcluded, true);
+
+  // Resume, approve consequential L3 step cleanly, and verify planRevision incremented
+  allowApproval = () => {
+    const cur = engine.getCurrentTask();
+    if (cur?.pendingApproval) {
+      engine.respondToPendingApproval(true, cur.pendingApproval.payloadHash);
+    }
+  };
+  const resumed = await engine.resumeTask(paused.taskId);
+  assert.ok(resumed.planRevision >= paused.planRevision + 1);
+  assert.equal(resumed.status, "Completed");
+  assert.equal(resumed.steps[1].verificationSource, "runtime_verifier");
+  assert.equal(resumed.steps[1].modelClaimsExcluded, true);
+  assert.deepEqual(stepRuns, ["inspect_downloads", "organize_downloads_move"]);
+});
+
+test("NOVA 4.3 Milestones 3 & 4: Interaction states, compositor wave, cancellation & additive persistence across targets", () => {
+  const repoRoot = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+
+  // React + CSS signature interaction & compositor-only waveforms
+  const css = read("src/index.css");
+  assert.ok(css.includes(".nova-wave-1"));
+  assert.ok(css.includes("prefers-reduced-motion"));
+  const island = read("src/components/WindowsNotchIsland.tsx");
+  assert.ok(island.includes("novaInteractionState"));
+  assert.ok(island.includes("onCancelAiRequest"));
+  const appTsx = read("src/App.tsx");
+  assert.ok(appTsx.includes("AbortController"));
+  assert.ok(appTsx.includes("cancelActiveAssistantRequest"));
+
+  // Server abort cancellation cleanup
+  const serverTs = read("server.ts");
+  assert.ok(serverTs.includes("invokeServerProviderText"));
+  assert.ok(serverTs.includes("externalSignal?: AbortSignal"));
+  assert.ok(serverTs.includes("req.off(\"close\", handleClose)"));
+
+  // WindowsNotch & WindowsNotchPro C# / XAML parity
+  const notchPhase3 = read("WindowsNotch/Services/NovaPhase3IntelligenceService.cs");
+  assert.ok(notchPhase3.includes("catch (OperationCanceledException) when (ct.IsCancellationRequested)"));
+  const proBrain = read("WindowsNotchPro/Services/AiBrainService.cs");
+  assert.ok(proBrain.includes("CancellationToken ct = default"));
+  assert.ok(proBrain.includes("catch (OperationCanceledException) when (ct.IsCancellationRequested)"));
+
+  const notchTabs = read("WindowsNotch/MainWindow.Tabs.cs");
+  assert.ok(notchTabs.includes("CancelActiveAiCommand"));
+  assert.ok(notchTabs.includes("SyncAdaptiveWorkspaceUi"));
+  const proMain = read("WindowsNotchPro/MainWindow.xaml.cs");
+  assert.ok(proMain.includes("CancelActiveAiRequest"));
+  assert.ok(proMain.includes("SyncProAdaptiveWorkspace"));
+
+  // Preserved user settings additive fields in both C# SettingsStore files
+  assert.ok(read("WindowsNotch/Services/SettingsStore.cs").includes("AutoAdaptiveMode"));
+  assert.ok(read("WindowsNotchPro/Services/SettingsStore.cs").includes("AutoAdaptiveMode"));
+  assert.ok(read("src/components/AutonomyTaskCard.tsx").includes("AI claims excluded"));
+});

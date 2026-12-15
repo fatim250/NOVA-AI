@@ -167,10 +167,22 @@ public partial class MainWindow
 
     private void OnGpuFrameTick(object? sender, EventArgs e)
     {
-        if (_isSystemLocked || Visibility != Visibility.Visible) return;
+        if (_isSystemLocked || Visibility != Visibility.Visible || _state == NotchViewState.Hidden) return;
+
+        bool isSpeaking = _geminiLiveService.IsSpeaking || _voiceService.IsSpeakingNow || _interactionState == NovaInteractionState.Speaking;
+        bool isListening = _voiceService.IsSessionActive || _geminiLiveService.IsActive || _interactionState == NovaInteractionState.Listening;
+        bool isThinking = _interactionState == NovaInteractionState.Thinking;
+        bool isMediaPlaying = _mediaController.IsPlaying;
+        bool activeVisuals = isSpeaking || isListening || isThinking || isMediaPlaying || _state != NotchViewState.Collapsed;
+
+        // Low-overhead eco throttling on Intel i5-6200U when collapsed & idle or in Focus/Private mode
+        var mode = _coreOrchestrator?.CurrentRecommendation.Mode ?? AdaptiveWorkspaceMode.Productivity;
+        int minFrameGapMs = !activeVisuals || mode is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown
+            ? 160
+            : 33;
 
         long nowMs = Environment.TickCount64;
-        if (nowMs - _lastGpuFrameMs < 32) return; // Cap to ~30fps so WPF Dispatcher never saturates on high-Hz displays
+        if (nowMs - _lastGpuFrameMs < minFrameGapMs) return;
         _lastGpuFrameMs = nowMs;
 
         var cursor = Win32Native.GetCursorScreenPosition();
@@ -187,28 +199,27 @@ public partial class MainWindow
         JangoIrisOffset.X += (_targetGazeX - JangoIrisOffset.X) * 0.28;
         JangoIrisOffset.Y += (_targetGazeY - JangoIrisOffset.Y) * 0.28;
 
-        bool isSpeaking = _geminiLiveService.IsSpeaking || _voiceService.IsSpeakingNow;
-        if (isSpeaking)
+        if (isSpeaking || isListening)
         {
-            double t = nowMs / 120.0;
-            JangoBodyOffset.Y = Math.Sin(t * 1.9) * -2.1;
+            double t = nowMs / (isSpeaking ? 115.0 : 165.0);
+            JangoBodyOffset.Y = Math.Sin(t * 1.9) * (isSpeaking ? -2.0 : -1.1);
             if (MediaEqPanel.Visibility != Visibility.Visible) MediaEqPanel.Visibility = Visibility.Visible;
-            EqBar1.Height = 5.0 + Math.Abs(Math.Sin(t * 1.6)) * 9.0;
-            EqBar2.Height = 6.0 + Math.Abs(Math.Cos(t * 1.9)) * 9.5;
-            EqBar3.Height = 7.0 + Math.Abs(Math.Sin(t * 1.5 + 0.6)) * 9.5;
-            EqBar4.Height = 5.5 + Math.Abs(Math.Cos(t * 1.7 + 1.2)) * 9.0;
-            EqBar5.Height = 4.5 + Math.Abs(Math.Sin(t * 1.4 + 2.0)) * 8.0;
+            EqScale1.ScaleY = 0.32 + Math.Abs(Math.Sin(t * 1.6)) * 0.68;
+            EqScale2.ScaleY = 0.42 + Math.Abs(Math.Cos(t * 1.9)) * 0.58;
+            EqScale3.ScaleY = 0.48 + Math.Abs(Math.Sin(t * 1.5 + 0.6)) * 0.52;
+            EqScale4.ScaleY = 0.36 + Math.Abs(Math.Cos(t * 1.7 + 1.2)) * 0.64;
+            EqScale5.ScaleY = 0.28 + Math.Abs(Math.Sin(t * 1.4 + 2.0)) * 0.68;
         }
-        else if (_mediaController.IsPlaying)
+        else if (isMediaPlaying)
         {
             double t = nowMs / 150.0;
             JangoBodyOffset.Y = Math.Sin(t * 1.1) * -1.3;
             if (MediaEqPanel.Visibility != Visibility.Visible) MediaEqPanel.Visibility = Visibility.Visible;
-            EqBar1.Height = 4.5 + Math.Abs(Math.Sin(t * 1.15)) * 8.5;
-            EqBar2.Height = 5.5 + Math.Abs(Math.Cos(t * 1.45)) * 9.5;
-            EqBar3.Height = 6.0 + Math.Abs(Math.Sin(t * 1.25 + 0.7)) * 9.5;
-            EqBar4.Height = 5.0 + Math.Abs(Math.Cos(t * 1.05 + 1.5)) * 8.5;
-            EqBar5.Height = 4.0 + Math.Abs(Math.Sin(t * 1.35 + 2.2)) * 7.5;
+            EqScale1.ScaleY = 0.30 + Math.Abs(Math.Sin(t * 1.15)) * 0.65;
+            EqScale2.ScaleY = 0.38 + Math.Abs(Math.Cos(t * 1.45)) * 0.62;
+            EqScale3.ScaleY = 0.44 + Math.Abs(Math.Sin(t * 1.25 + 0.7)) * 0.56;
+            EqScale4.ScaleY = 0.34 + Math.Abs(Math.Cos(t * 1.05 + 1.5)) * 0.62;
+            EqScale5.ScaleY = 0.26 + Math.Abs(Math.Sin(t * 1.35 + 2.2)) * 0.60;
         }
         else
         {

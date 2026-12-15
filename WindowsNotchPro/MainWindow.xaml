@@ -93,7 +93,7 @@
                         </Grid>
                     </Border>
 
-                    <!-- PHASE 2: NOVA TASK CENTER BANNER (PROGRESS, APPROVAL, RESUME & HISTORY) -->
+                    <!-- PHASE 2 / v4.3: VERIFIED AUTONOMY TIMELINE (INSPECT, PAUSE, APPROVAL, RESUME & HISTORY) -->
                     <Border x:Name="AutonomyTaskBanner"
                             DockPanel.Dock="Top"
                             Visibility="Collapsed"
@@ -116,6 +116,12 @@
                                                FontFamily="Segoe UI Variable Text, Segoe UI"
                                                FontSize="11.5"
                                                FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="AutonomyObjectiveText"
+                                               Text=""
+                                               Foreground="#94A3B8"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                                               FontSize="10"
                                                TextTrimming="CharacterEllipsis" />
                                     <TextBlock x:Name="AutonomyStepSummaryText"
                                                Text=""
@@ -141,6 +147,14 @@
                                             FontSize="10"
                                             Margin="0,0,4,0"
                                             Click="AutonomyDecline_Click" />
+                                    <Button x:Name="AutonomyPauseBtn"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Pause"
+                                            Padding="8,3"
+                                            FontSize="10"
+                                            Margin="0,0,4,0"
+                                            Click="AutonomyPause_Click" />
                                     <Button x:Name="AutonomyResumeBtn"
                                             Visibility="Collapsed"
                                             Style="{StaticResource NotchIconButtonStyle}"
@@ -149,6 +163,13 @@
                                             FontSize="10"
                                             Margin="0,0,4,0"
                                             Click="AutonomyResume_Click" />
+                                    <Button x:Name="AutonomyInspectBtn"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Inspect"
+                                            Padding="8,3"
+                                            FontSize="10"
+                                            Margin="0,0,4,0"
+                                            Click="AutonomyInspectToggle_Click" />
                                     <Button x:Name="AutonomyHistoryBtn"
                                             Style="{StaticResource NotchIconButtonStyle}"
                                             Content="History"
@@ -173,6 +194,13 @@
                                          Foreground="#60A5FA"
                                          Background="#22FFFFFF"
                                          BorderThickness="0" />
+                            <ScrollViewer x:Name="AutonomyInspectScroll"
+                                          Visibility="Collapsed"
+                                          MaxHeight="130"
+                                          VerticalScrollBarVisibility="Auto"
+                                          Margin="0,6,0,0">
+                                <StackPanel x:Name="AutonomyInspectPanel" />
+                            </ScrollViewer>
                             <StackPanel x:Name="AutonomyHistoryListPanel" Visibility="Collapsed" Margin="0,6,0,0" />
                         </StackPanel>
                     </Border>
@@ -267,14 +295,48 @@
                                     </Grid>
 
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock x:Name="AssistantNameText"
-                                                   Text="NOVA"
-                                                   Foreground="#FFFFFF"
-                                                   FontFamily="Segoe UI Variable Display, Segoe UI"
-                                                   FontSize="13.5"
-                                                   FontWeight="SemiBold" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="AssistantNameText"
+                                                       Text="NOVA"
+                                                       Foreground="#FFFFFF"
+                                                       FontFamily="Segoe UI Variable Display, Segoe UI"
+                                                       FontSize="13.5"
+                                                       FontWeight="SemiBold" />
+                                            <!-- Lightweight Compositor Voice Activity Visualizer (Listening / Speaking) -->
+                                            <StackPanel x:Name="ProVoiceWavePanel"
+                                                        Visibility="Collapsed"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center"
+                                                        Margin="8,0,0,0">
+                                                <Border Width="2.5" Height="12" CornerRadius="1.2" Background="#38BDF8" Margin="0,0,2,0" RenderTransformOrigin="0.5,1.0">
+                                                    <Border.RenderTransform>
+                                                        <ScaleTransform x:Name="ProWaveScale1" ScaleY="0.4" />
+                                                    </Border.RenderTransform>
+                                                </Border>
+                                                <Border Width="2.5" Height="12" CornerRadius="1.2" Background="#60A5FA" Margin="0,0,2,0" RenderTransformOrigin="0.5,1.0">
+                                                    <Border.RenderTransform>
+                                                        <ScaleTransform x:Name="ProWaveScale2" ScaleY="0.8" />
+                                                    </Border.RenderTransform>
+                                                </Border>
+                                                <Border Width="2.5" Height="12" CornerRadius="1.2" Background="#34D399" Margin="0,0,2,0" RenderTransformOrigin="0.5,1.0">
+                                                    <Border.RenderTransform>
+                                                        <ScaleTransform x:Name="ProWaveScale3" ScaleY="1.0" />
+                                                    </Border.RenderTransform>
+                                                </Border>
+                                                <Border Width="2.5" Height="12" CornerRadius="1.2" Background="#60A5FA" Margin="0,0,2,0" RenderTransformOrigin="0.5,1.0">
+                                                    <Border.RenderTransform>
+                                                        <ScaleTransform x:Name="ProWaveScale4" ScaleY="0.7" />
+                                                    </Border.RenderTransform>
+                                                </Border>
+                                                <Border Width="2.5" Height="12" CornerRadius="1.2" Background="#38BDF8" RenderTransformOrigin="0.5,1.0">
+                                                    <Border.RenderTransform>
+                                                        <ScaleTransform x:Name="ProWaveScale5" ScaleY="0.5" />
+                                                    </Border.RenderTransform>
+                                                </Border>
+                                            </StackPanel>
+                                        </StackPanel>
                                         <TextBlock x:Name="VoiceStateSubtitle"
-                                                   Text="Native Win32 · Ready"
+                                                   Text="Idle · Productivity"
                                                    Foreground="{StaticResource MutedTextBrush}"
                                                    FontSize="10.5" />
                                     </StackPanel>
@@ -302,6 +364,13 @@
                                                 FontSize="10"
                                                 Click="AutoAurora_Click" />
                                     </StackPanel>
+
+                                    <Button x:Name="ProAdaptiveToggleBtn"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Mode · Prod"
+                                            ToolTip="Adaptive Intelligence Workspace (7 modes, manual override &amp; reason)"
+                                            Click="ProAdaptiveToggle_Click"
+                                            Margin="0,0,5,0" />
 
                                     <Button x:Name="AiProviderToggleBtn"
                                             Style="{StaticResource NotchIconButtonStyle}"
@@ -486,6 +555,48 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
+
+                            <Border x:Name="ProAdaptivePanel"
+                                    Visibility="Collapsed"
+                                    CornerRadius="12"
+                                    Background="#180B1220"
+                                    BorderBrush="#3338BDF8"
+                                    BorderThickness="1"
+                                    Padding="10,8"
+                                    Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button x:Name="ProAdaptiveAutoBtn"
+                                                DockPanel.Dock="Right"
+                                                Style="{StaticResource NotchIconButtonStyle}"
+                                                Content="Auto-Adapt: ON"
+                                                Padding="8,2"
+                                                FontSize="10"
+                                                Click="ProAdaptiveAutoToggle_Click" />
+                                        <TextBlock x:Name="ProAdaptiveModeLabel"
+                                                   Text="Adaptive Workspace · Productivity"
+                                                   Foreground="#F8FAFC"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="ProAdaptiveReasonText"
+                                               Text="Continuous Screen Polling: OFF · Event-driven workspace adaptation."
+                                               Foreground="{StaticResource MutedTextBrush}"
+                                               FontSize="9.8"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,6" />
+                                    <WrapPanel>
+                                        <Button x:Name="ProModeCodingBtn" Content="Coding" Tag="coding" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2" Click="ProAdaptiveModeSelect_Click" />
+                                        <Button x:Name="ProModeCommBtn" Content="Communication" Tag="communication" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2" Click="ProAdaptiveModeSelect_Click" />
+                                        <Button x:Name="ProModeStudyBtn" Content="Study" Tag="study" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2" Click="ProAdaptiveModeSelect_Click" />
+                                        <Button x:Name="ProModeProdBtn" Content="Productivity" Tag="productivity" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2" Click="ProAdaptiveModeSelect_Click" />
+                                        <Button x:Name="ProModeMediaBtn" Content="Media" Tag="media" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2" Click="ProAdaptiveModeSelect_Click" />
+                                        <Button x:Name="ProModeFocusBtn" Content="Focus" Tag="focus" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2" Click="ProAdaptiveModeSelect_Click" />
+                                        <Button x:Name="ProModePrivateBtn" Content="Private" Tag="privacy_lockdown" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,0,2" Click="ProAdaptiveModeSelect_Click" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
                             </StackPanel>
 
                             <!-- Clean Conversational Prompt Bar -->
@@ -499,6 +610,7 @@
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
@@ -521,7 +633,20 @@
                                                VerticalAlignment="Center"
                                                IsHitTestVisible="False" />
 
-                                    <Button Grid.Column="1"
+                                    <Button x:Name="CancelAiButton"
+                                            Grid.Column="1"
+                                            Visibility="Collapsed"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Cancel"
+                                            Padding="10,5"
+                                            Background="#2EF43F5E"
+                                            BorderBrush="#55F43F5E"
+                                            Foreground="#FFE4E6"
+                                            Margin="0,0,6,0"
+                                            Click="CancelAiRequest_Click" />
+
+                                    <Button x:Name="SubmitCommandBtn"
+                                            Grid.Column="2"
                                             Style="{StaticResource NotchIconButtonStyle}"
                                             Content="Ask"
                                             Padding="12,5"

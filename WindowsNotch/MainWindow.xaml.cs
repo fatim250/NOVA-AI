@@ -19,6 +19,8 @@ public enum NotchViewState { Droplet, Collapsed, Peek, Expanded, Hidden }
 
 public enum ActiveHudMode { None, Volume, Wifi, PowerCharging, PowerBattery, Usb }
 
+public enum NovaInteractionState { Idle, Listening, Thinking, Speaking }
+
 public partial class MainWindow : Window
 {
     private const double CollapsedWidth = 416;
@@ -89,6 +91,8 @@ public partial class MainWindow : Window
     private string _liveVoiceCaption = string.Empty;
     private string _geminiCaptionPrefix = "✨";
     private string _geminiLiveCaption = string.Empty;
+    private NovaInteractionState _interactionState = NovaInteractionState.Idle;
+    private System.Threading.CancellationTokenSource? _aiCommandCts;
 
     public MainWindow(string[]? startupArgs = null)
     {
@@ -167,14 +171,8 @@ public partial class MainWindow : Window
             dataDirectory: _settingsStore.DataDirectory);
         _phase3Service = new NovaPhase3IntelligenceService(_settingsStore, _profileMemoryService, _screenWatcher, _auditService);
         _coreOrchestrator = new NovaCoreOrchestrator();
-        _coreOrchestrator.SyncContext(
-            _settingsStore.Current.PrivacyMode,
-            activeAppName: null,
-            activeWindowTitle: null,
-            unreadMessageCount: 0,
-            hasActiveTask: false,
-            isFocusOrBreakActive: false,
-            onBatteryPower: false);
+        _coreOrchestrator.ConfigureAdaptation(_settingsStore.Current.AutoAdaptiveMode, _settingsStore.Current.ManualAdaptiveMode);
+        SyncAdaptiveWorkspaceUi(activeAppName: null, activeWindowTitle: null);
         _novaUpdateService = new NovaUpdateService(_settingsStore, _auditService);
         _novaUpdateService.StateChanged += snap => Dispatcher.BeginInvoke(() => RenderUpdateCenterUi(snap));
         var postUpdateNote = _novaUpdateService.ConfirmStartupVerificationIfPending(_startupArgs);
@@ -210,7 +208,11 @@ public partial class MainWindow : Window
                     approvedByUser: true,
                     retentionDays: _settingsStore.Current.MemoryRetentionDays);
             }
-            Dispatcher.BeginInvoke(() => RenderAutonomyTaskCard(task));
+            Dispatcher.BeginInvoke(() =>
+            {
+                RenderAutonomyTaskCard(task);
+                SyncAdaptiveWorkspaceUi();
+            });
         };
 
         ApplyCurrentSurfaceTint();
@@ -481,8 +483,9 @@ public partial class MainWindow : Window
         }
         if (AutonomyTaskCardBorder.Visibility == Visibility.Visible)
         {
-            baseH += AutonomyApprovalBar.Visibility == Visibility.Visible ? 380 : 300;
-            baseW = Math.Max(baseW, 496);
+            baseH += AutonomyApprovalBar.Visibility == Visibility.Visible ? 410 : 320;
+            if (_inspectingAutonomy) baseH += 110;
+            baseW = Math.Max(baseW, 512);
         }
 
         Width = baseW;
@@ -1184,10 +1187,18 @@ public partial class MainWindow : Window
         {
             _tickCount++;
 
-            UpdateCompactTelemetry(triggerPowerHudOnChange: true);
+            // Update compact clock/battery every 5s unless a power countdown is active to minimize idle polling
+            if (_tickCount % 5 == 1 || !string.IsNullOrEmpty(_pendingPowerAction))
+            {
+                UpdateCompactTelemetry(triggerPowerHudOnChange: true);
+            }
 
-            // Refresh local weather off-UI-thread every ~20 minutes without blocking
-            if (_tickCount % 1200 == 0)
+            var adaptiveRec = _coreOrchestrator?.CurrentRecommendation;
+            bool pauseBgPolling = adaptiveRec?.BackgroundPollingPaused == true
+                || adaptiveRec?.Mode is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown;
+
+            // Refresh local weather off-UI-thread every ~20 minutes without blocking (skip in Focus/Private)
+            if (!pauseBgPolling && _tickCount % 1200 == 0)
             {
                 _ = System.Threading.Tasks.Task.Run(() => _weatherService.RefreshAsync());
                 UpdateSeasonalDecorations();
@@ -1243,13 +1254,24 @@ public partial class MainWindow : Window
                 }
             }
 
-            // Refresh Universal Context-Aware Action Bar off-thread every 3 seconds while expanded
-            if (_tickCount % 3 == 0 && _state == NotchViewState.Expanded)
+            // Event-driven context adaptation & Action Bar update off-UI-thread every 3s when expanded or authorized Context/Assistant mode (zero screen pixel polling)
+            bool allowForegroundMetadata = !_isSystemLocked &&
+                adaptiveRec?.Mode != AdaptiveWorkspaceMode.PrivacyLockdown &&
+                (_state == NotchViewState.Expanded ||
+                 !string.Equals(_settingsStore.Current.PrivacyMode, "Private", StringComparison.OrdinalIgnoreCase));
+            if (_tickCount % 3 == 0 && allowForegroundMetadata)
             {
                 _ = System.Threading.Tasks.Task.Run(() =>
                 {
                     var (procName, winTitle, _) = Win32Native.GetForegroundAppSummary(_hwnd);
-                    Dispatcher.BeginInvoke(() => UpdateContextActionBar(procName, winTitle));
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_state == NotchViewState.Expanded)
+                        {
+                            UpdateContextActionBar(procName, winTitle);
+                        }
+                        SyncAdaptiveWorkspaceUi(procName, winTitle);
+                    });
                 });
             }
 
@@ -1292,15 +1314,16 @@ public partial class MainWindow : Window
                 RenderTodoList();
             }
 
-            // Poll Instagram Business / Creator DMs every 45 seconds when configured
-            if (_tickCount % 45 == 10 && _settingsStore.HasInstagramToken)
+            // Poll Instagram Business / Creator DMs every 45 seconds when configured (paused in Focus/Private)
+            if (!pauseBgPolling && _tickCount % 45 == 10 && _settingsStore.HasInstagramToken)
             {
                 _ = PollInstagramDmsIntoChatsAsync();
             }
 
-            // Proactive check-ins (max 3/day, 9:00-21:00, only when active at PC and nothing playing or fullscreen)
+            // Proactive check-ins (max 3/day, 9:00-21:00, only when active at PC and not paused by Focus/Private)
             int idle = Win32Native.GetUserIdleSeconds();
-            if (_settingsStore.Current.ProactiveChatsEnabled &&
+            if (!pauseBgPolling &&
+                _settingsStore.Current.ProactiveChatsEnabled &&
                 _settingsStore.HasGeminiApiKey &&
                 (DateTimeOffset.UtcNow - _lastProactiveCheckUtc).TotalMinutes >= 45 &&
                 _profileMemoryService.CanSendProactiveChatNow(
@@ -1343,6 +1366,7 @@ public partial class MainWindow : Window
         {
             _isSystemLocked = true;
             _pendingPowerAction = null;
+            CancelActiveAiCommand();
             PowerCountdownBanner.Visibility = Visibility.Collapsed;
             _companionWindow?.PauseForLockOrFullscreen(true);
             _gestureService.PauseForLock();
@@ -1413,6 +1437,7 @@ public partial class MainWindow : Window
             try { _companionWindow.Close(); } catch { }
             _companionWindow = null;
         }
+        CancelActiveAiCommand();
         _autonomyEngine?.CancelActiveTask();
         _gestureService.Dispose();
         _clapService.Dispose();

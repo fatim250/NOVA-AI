@@ -13,16 +13,24 @@ import {
   Zap,
 } from "lucide-react";
 import type { PrivacyOperatingMode } from "../utils/novaPhase3Engine";
-import type {
-  AdaptiveWorkspaceRecommendation,
-  DeveloperWorkspaceReport,
-  NovaEventRecord,
+import {
+  ADAPTIVE_MODE_CATALOG,
+  type AdaptiveModeId,
+  type AdaptiveModeTransition,
+  type AdaptiveWorkspaceRecommendation,
+  type DeveloperWorkspaceReport,
+  type NovaEventRecord,
 } from "../utils/novaCoreArchitecture";
 
 export interface NovaDeveloperAndAdaptiveTabProps {
   privacyMode: PrivacyOperatingMode;
   adaptation: AdaptiveWorkspaceRecommendation;
+  autoAdaptationEnabled: boolean;
+  manualMode: AdaptiveModeId | null;
+  transitionHistory: AdaptiveModeTransition[];
   recentEvents: NovaEventRecord[];
+  onSetManualMode: (mode: AdaptiveModeId | null) => void;
+  onToggleAutoAdaptation: (enabled: boolean) => void;
   onSwitchWorkspaceTab: (tabId: string) => void;
   onRunAutonomyGoal: (goal: string) => void;
 }
@@ -30,7 +38,12 @@ export interface NovaDeveloperAndAdaptiveTabProps {
 export const NovaDeveloperAndAdaptiveTab: React.FC<NovaDeveloperAndAdaptiveTabProps> = ({
   privacyMode,
   adaptation,
+  autoAdaptationEnabled,
+  manualMode,
+  transitionHistory,
   recentEvents,
+  onSetManualMode,
+  onToggleAutoAdaptation,
   onSwitchWorkspaceTab,
   onRunAutonomyGoal,
 }) => {
@@ -71,32 +84,114 @@ export const NovaDeveloperAndAdaptiveTab: React.FC<NovaDeveloperAndAdaptiveTabPr
     <div className="space-y-6">
       <div>
         <h2 className="text-base font-semibold text-white">
-          Developer Intelligence &amp; Adaptive Workspace
+          Adaptive Intelligence Workspace &amp; Developer Diagnostics
         </h2>
         <p className="text-xs text-slate-400 mt-1">
-          On-demand, bounded, read-only codebase diagnostics paired with NOVA&apos;s event-driven Adaptive Workspace posture (runs offline by default; pauses automatically in PRIVATE mode).
+          Event-driven workspace transitions across 7 modes (Coding, Communication, Study, Productivity, Media, Focus, Private) with explicit authorization and zero continuous screen polling.
         </p>
       </div>
 
       {/* Adaptive Workspace Posture Card */}
-      <div className="p-4 rounded-lg bg-[#111622] border border-sky-400/25 space-y-3">
+      <div className="p-4 rounded-lg bg-[#111622] border border-sky-400/25 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-sky-400" />
             <h3 className="text-sm font-medium text-white">
-              Active Adaptive Mode: {adaptation.title}
+              {adaptation.title}
             </h3>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-200 border border-sky-400/30 uppercase">
-              {adaptation.mode.replace(/_/g, " ")}
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-300">
+            <span style={{ color: adaptation.accentHex }}>
+              Mode: {adaptation.label}
+              {adaptation.isManualOverride ? " (Manual)" : ""}
             </span>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white/5 text-slate-300 border border-white/10">
-              CPU: {adaptation.resourcePosture.replace(/_/g, " ")}
+            <span className="text-slate-600">·</span>
+            <span>CPU: {adaptation.resourcePosture.replace(/_/g, " ")}</span>
+            <span className="text-slate-600">·</span>
+            <span>
+              {adaptation.contextAuthorized ? "Context Authorized" : "Context Paused"}
             </span>
           </div>
         </div>
-        <p className="text-xs text-slate-300">{adaptation.adaptationReason}</p>
+
+        {/* Why the workspace changed */}
+        <div className="p-2.5 rounded-md bg-[#0B0E14] border border-white/10 text-xs text-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-[10px] font-mono uppercase text-slate-400 mr-2">
+              Why This Mode:
+            </span>
+            <span>{adaptation.adaptationReason}</span>
+          </div>
+          <span className="text-[10px] font-mono text-slate-400">
+            Continuous Screen Polling: {adaptation.continuousScreenPolling ? "ON" : "OFF (Event-Driven)"}
+          </span>
+        </div>
+
+        {/* Auto-Adaptation Toggle & Manual 7-Mode Selector */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-300">
+              Select Workspace Mode (Manual Override or Auto-Follow)
+            </span>
+            <div className="flex items-center gap-2">
+              {manualMode && (
+                <button
+                  type="button"
+                  onClick={() => onSetManualMode(null)}
+                  className="px-2 py-1 rounded text-[11px] bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10"
+                >
+                  Clear Manual Lock
+                </button>
+              )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoAdaptationEnabled}
+                onClick={() => onToggleAutoAdaptation(!autoAdaptationEnabled)}
+                className={`px-2.5 py-1 rounded text-[11px] font-medium border transition-colors ${
+                  autoAdaptationEnabled
+                    ? "bg-sky-500/20 text-sky-200 border-sky-400/35"
+                    : "bg-amber-500/15 text-amber-200 border-amber-400/35"
+                }`}
+              >
+                Auto-Adapt: {autoAdaptationEnabled ? "ON" : "OFF (Manual Only)"}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
+            {ADAPTIVE_MODE_CATALOG.map((item) => {
+              const isSelected = adaptation.mode === item.id;
+              const isPinned = manualMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.description}
+                  onClick={() => onSetManualMode(isPinned ? null : item.id)}
+                  className={`p-2 rounded-md text-left border transition-colors ${
+                    isSelected
+                      ? "bg-white/[0.08] border-sky-400/50 text-white"
+                      : "bg-[#0B0E14] hover:bg-white/[0.04] border-white/10 text-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className="text-[11px] font-medium truncate"
+                      style={{ color: isSelected ? item.accentHex : undefined }}
+                    >
+                      {item.shortLabel}
+                    </span>
+                    {isPinned && (
+                      <span className="text-[9px] font-mono text-amber-300">PIN</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           {adaptation.priorityActions.map((act) => (
             <button
@@ -113,6 +208,33 @@ export const NovaDeveloperAndAdaptiveTab: React.FC<NovaDeveloperAndAdaptiveTabPr
             </button>
           ))}
         </div>
+
+        {transitionHistory.length > 0 && (
+          <div className="pt-2 border-t border-white/10 space-y-1.5">
+            <div className="text-[10px] font-mono uppercase text-slate-400">
+              Recent Workspace Transitions
+            </div>
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {transitionHistory.slice(0, 5).map((tr) => (
+                <div
+                  key={tr.id}
+                  className="text-[11px] text-slate-300 flex items-center justify-between gap-2 bg-[#0B0E14] px-2.5 py-1 rounded border border-white/5"
+                >
+                  <span className="truncate">
+                    <span className="font-mono text-sky-300">
+                      {tr.fromMode.replace("_", " ")} &rarr; {tr.toMode.replace("_", " ")}
+                    </span>
+                    <span className="text-slate-500 mx-1.5">·</span>
+                    <span>{tr.reason}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-500 shrink-0 tabular-nums">
+                    {new Date(tr.timestampIso).toLocaleTimeString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Developer Intelligence Scanner */}

@@ -55,6 +55,12 @@ import {
   NovaAutonomyEngine,
   type AutonomyTaskRecord,
 } from "./utils/novaAutonomyEngine";
+import {
+  ADAPTIVE_MODE_CATALOG,
+  NovaCoreOrchestrator,
+  type AdaptiveModeId,
+  type AdaptiveWorkspaceRecommendation,
+} from "./utils/novaCoreArchitecture";
 import { LiveVoiceSession, mergeTranscriptSegment } from "./utils/liveVoiceClient";
 import { LocalMicrophoneClapMonitor } from "./utils/clapDetector";
 import { buildQuickScheduleMs, parseNaturalLanguageTodo } from "./utils/todoParser";
@@ -183,6 +189,27 @@ export default function App() {
       storageKey: "nova_phase3_schedules_v410",
     });
   }
+  const adaptiveOrchestratorRef = useRef<NovaCoreOrchestrator | null>(null);
+  if (!adaptiveOrchestratorRef.current) {
+    adaptiveOrchestratorRef.current = new NovaCoreOrchestrator();
+  }
+
+  const [autoAdaptationEnabled, setAutoAdaptationEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("nova_adaptive_auto_v43");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const [manualAdaptiveMode, setManualAdaptiveMode] = useState<AdaptiveModeId | null>(() => {
+    try {
+      const saved = window.localStorage.getItem("nova_adaptive_manual_v43");
+      return saved && saved !== "null" ? (saved as AdaptiveModeId) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const [privacyState, setPrivacyState] = useState<PrivacyControlState>(() =>
     privacyControllerRef.current!.getState()
@@ -287,6 +314,7 @@ export default function App() {
   const [liveUserCaption, setLiveUserCaption] = useState("");
   const [liveAssistantCaption, setLiveAssistantCaption] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
+  const assistantAbortRef = useRef<AbortController | null>(null);
   const [pendingChatConfirm, setPendingChatConfirm] =
     useState<PendingChatConfirmation | null>(null);
   const liveSessionRef = useRef<LiveVoiceSession | null>(null);
@@ -2120,10 +2148,14 @@ export default function App() {
         return;
       }
 
+      assistantAbortRef.current?.abort();
+      const abortController = new AbortController();
+      assistantAbortRef.current = abortController;
       setAiBusy(true);
       try {
         const res = await fetch("/api/notch/assistant", {
           method: "POST",
+          signal: abortController.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             prompt,
@@ -2333,10 +2365,16 @@ export default function App() {
         }
 
         sayAsJango(reply, mood);
-      } catch {
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") {
+          return;
+        }
         sayAsJango("Unable to reach the assistant right now.", "sad");
       } finally {
-        setAiBusy(false);
+        if (assistantAbortRef.current === abortController) {
+          assistantAbortRef.current = null;
+          setAiBusy(false);
+        }
       }
     },
     [
@@ -2464,7 +2502,64 @@ export default function App() {
     }
   };
 
+  const cancelActiveAssistantRequest = useCallback(() => {
+    if (assistantAbortRef.current) {
+      assistantAbortRef.current.abort();
+      assistantAbortRef.current = null;
+      setAiBusy(false);
+      sayAsJango("Cancelled AI request.", "neutral", 2400);
+    }
+  }, [sayAsJango]);
+
+  useEffect(() => {
+    if (desktopLocked || privacyState.mode === "PRIVATE") {
+      assistantAbortRef.current?.abort();
+      assistantAbortRef.current = null;
+      setAiBusy(false);
+    }
+  }, [desktopLocked, privacyState.mode]);
+
   const focusedApp = apps.find((a) => a.isFocused) ?? apps[0] ?? null;
+  const orchestrator = adaptiveOrchestratorRef.current!;
+  orchestrator.setAutoAdaptation(autoAdaptationEnabled);
+  orchestrator.setManualMode(manualAdaptiveMode);
+  const contextAuthorized =
+    privacyState.mode !== "PRIVATE" &&
+    Boolean(
+      privacyState.scopes.screenCapture ||
+        privacyState.scopes.documentUnderstanding ||
+        privacyState.scopes.authorizedMessages
+    );
+  const { recommendation: adaptiveRecommendation } = orchestrator.syncContext({
+    privacyMode: privacyState.mode,
+    activeAppName: focusedApp?.name,
+    activeWindowTitle: focusedApp?.windowTitle,
+    unreadMessageCount: alerts.filter((a) => a.unread).length,
+    hasActiveAutonomyTask:
+      Boolean(activeAutonomyTask) &&
+      !isTerminalTaskStatus(activeAutonomyTask!.status) &&
+      activeAutonomyTask!.status !== "Paused",
+    isFocusOrBreakActive: breakActive,
+    isMediaPlaying: isPlaying,
+    mediaTitle: currentTrack?.title,
+    contextCollectionAuthorized: contextAuthorized,
+    screenCaptureAuthorized: privacyState.scopes.screenCapture,
+    manualMode: manualAdaptiveMode,
+    autoAdaptationEnabled,
+  });
+
+  const novaInteractionState: "idle" | "listening" | "thinking" | "speaking" =
+    voiceStatus === "speaking"
+      ? "speaking"
+      : aiBusy
+      ? "thinking"
+      : voiceStatus === "connecting" || voiceStatus === "live"
+      ? "listening"
+      : "idle";
+
+  const activeAdaptiveDescriptor = ADAPTIVE_MODE_CATALOG.find(
+    (descriptor) => descriptor.id === adaptiveRecommendation.mode
+  );
 
   // Brightness dimmer veil (simulates real display brightness slider!)
   const brightnessDimOpacity = Math.max(0, Math.min(0.65, (100 - settings.brightness) / 145));
@@ -2814,6 +2909,11 @@ export default function App() {
           aiBusy={aiBusy}
           onToggleVoiceLive={handleToggleVoiceLive}
           onSubmitAssistantPrompt={handleSubmitAssistantPrompt}
+          onCancelAiRequest={cancelActiveAssistantRequest}
+          novaInteractionState={novaInteractionState}
+          adaptiveModeId={adaptiveRecommendation.mode}
+          adaptiveModeLabel={activeAdaptiveDescriptor?.label}
+          adaptiveModeReason={adaptiveRecommendation.adaptationReason}
           writingFixCard={writingFixCard}
           onChangeWritingTone={(tone) => {
             setSettings((s) => ({ ...s, preferredWritingTone: tone }));
@@ -2896,6 +2996,12 @@ export default function App() {
             onDecline={(hash) =>
               autonomyEngineRef.current?.respondToPendingApproval(false, hash)
             }
+            onPauseTask={() => {
+              const paused = autonomyEngineRef.current?.pauseActiveTask();
+              if (paused && autonomyEngineRef.current) {
+                setAutonomyHistory(autonomyEngineRef.current.getHistory());
+              }
+            }}
             onResumeTask={(taskId) => {
               const engine = ensureAutonomyEngine();
               void engine.resumeTask(taskId).then(() => {
@@ -2913,7 +3019,10 @@ export default function App() {
             }}
             onSelectHistoryTask={(rec) => setActiveAutonomyTask(rec)}
             onCancelOrDismiss={() => {
-              if (isTerminalTaskStatus(activeAutonomyTask.status)) {
+              if (
+                isTerminalTaskStatus(activeAutonomyTask.status) &&
+                activeAutonomyTask.status !== "Paused"
+              ) {
                 setActiveAutonomyTask(null);
               } else {
                 autonomyEngineRef.current?.cancelActiveTask();
@@ -3487,6 +3596,24 @@ export default function App() {
         }}
         floatingAssistantEnabled={floatingAssistantEnabled}
         onToggleFloatingAssistant={setFloatingAssistantEnabled}
+        autoAdaptationEnabled={autoAdaptationEnabled}
+        manualAdaptiveMode={manualAdaptiveMode}
+        adaptiveRecommendation={adaptiveRecommendation}
+        isFocusOrBreakActive={breakActive}
+        isMediaPlaying={isPlaying}
+        mediaTitle={currentTrack?.title}
+        onToggleAutoAdaptation={(enabled) => {
+          setAutoAdaptationEnabled(enabled);
+          try {
+            window.localStorage.setItem("nova_adaptive_auto_v43", String(enabled));
+          } catch {}
+        }}
+        onSetManualAdaptiveMode={(mode) => {
+          setManualAdaptiveMode(mode);
+          try {
+            window.localStorage.setItem("nova_adaptive_manual_v43", mode ?? "null");
+          } catch {}
+        }}
       />
 
       {/* OPTIONAL COMPACT FLOATING ASSISTANT INTEGRATED WITH THE NOTCH */}

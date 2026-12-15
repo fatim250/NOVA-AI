@@ -608,10 +608,36 @@ public partial class MainWindow
     }
 
     // ========================================================================
-    // 5. PHASE 2 NOVA TASK CENTER — ACTIVE TASK, PLAN, APPROVAL & HISTORY
+    // 5. PHASE 2 / v4.3 VERIFIED AUTONOMY TIMELINE — TASK CENTER & HISTORY
     // ========================================================================
     private string? _activeApprovalPayloadHash;
     private bool _showingAutonomyHistory;
+    private bool _inspectingAutonomy;
+
+    private static string FormatStepApprovalLabel(AutonomyPlanStep step, AutonomyTaskRecord task)
+    {
+        if (step.Permission != PermissionLevel.Level3Consequential) return "Auto (L1/L2)";
+        if (task.PendingApproval?.StepId == step.StepId && task.Status == AutonomyTaskStatus.AwaitingApproval)
+            return "Awaiting L3 approval";
+        if (!string.IsNullOrEmpty(step.ApprovedHash) && step.ApprovalPlanRevision == task.PlanRevision)
+            return $"Approved (rev {step.ApprovalPlanRevision})";
+        if (step.State == AutonomyStepState.Paused || task.Status == AutonomyTaskStatus.Paused)
+            return "Cleared on pause — re-approval needed";
+        if (step.State == AutonomyStepState.Failed && (step.ErrorMessage?.Contains("declin", StringComparison.OrdinalIgnoreCase) ?? false))
+            return "Declined";
+        return "Confirmation gate";
+    }
+
+    private static string FormatVerificationSourceLabel(string? source, bool modelClaimsExcluded)
+    {
+        var suffix = modelClaimsExcluded ? " (AI claims excluded)" : string.Empty;
+        return source switch
+        {
+            "runtime_verifier" => $"Runtime verifier{suffix}",
+            "not_required" => $"Policy — not required{suffix}",
+            _ => $"Awaiting runtime verifier{suffix}",
+        };
+    }
 
     private async Task RunAutonomousWorkflowAsync(string goal)
     {
@@ -646,19 +672,39 @@ public partial class MainWindow
         if (AutonomyTaskCardBorder is null) return;
 
         AutonomyTaskCardBorder.Visibility = Visibility.Visible;
-        AutonomyGoalText.Text = task.Goal;
+        AutonomyGoalText.Text = string.IsNullOrWhiteSpace(task.UserRequest) ? task.Goal : task.UserRequest;
+        if (AutonomyObjectiveText is not null)
+        {
+            var obj = string.IsNullOrWhiteSpace(task.InterpretedIntent?.Objective)
+                ? "Structured autonomous execution plan"
+                : task.InterpretedIntent.Objective;
+            AutonomyObjectiveText.Text = $"Objective: {obj}";
+        }
 
         int completedCount = task.Steps.Count(s => s.State == AutonomyStepState.Completed);
+        int verifiedCount = task.Steps.Count(s => s.VerificationStatus == AutonomyVerificationStatus.Verified);
         double pct = task.Steps.Count == 0 ? (task.Status == AutonomyTaskStatus.Completed ? 100 : 0) : (completedCount * 100.0 / task.Steps.Count);
         AutonomyProgressBar.Value = Math.Clamp(pct, 0, 100);
 
+        var maxPerm = task.RequiredPermissions.Count > 0
+            ? $"L{(int)task.RequiredPermissions.Max()}"
+            : "L1";
+        var activeStep = task.Steps.FirstOrDefault(s =>
+            s.State is AutonomyStepState.Running or AutonomyStepState.Verifying or AutonomyStepState.Recovering or AutonomyStepState.AwaitingApproval or AutonomyStepState.Paused);
+        var stepPos = activeStep is not null ? activeStep.Index : Math.Clamp(task.CurrentStepIndex, 0, task.Steps.Count);
+
         var elapsed = (task.CompletedAtUtc ?? DateTimeOffset.UtcNow) - task.StartedAtUtc;
-        AutonomyMetaText.Text = $"{task.TaskId} · rev {task.PlanRevision} · {completedCount}/{task.Steps.Count} verified · {Math.Max(0, (int)elapsed.TotalSeconds)}s";
+        AutonomyMetaText.Text = $"{task.TaskId} · rev {task.PlanRevision} · Step {stepPos}/{task.Steps.Count} · {maxPerm} · {verifiedCount}/{task.Steps.Count} verified · {Math.Max(0, (int)elapsed.TotalSeconds)}s";
         AutonomyStatusText.Text = NovaPermissionPolicy.FormatStatusBadge(task.Status);
 
         AutonomyStepsPanel.Visibility = _showingAutonomyHistory ? Visibility.Collapsed : Visibility.Visible;
         AutonomyHistoryPanel.Visibility = _showingAutonomyHistory ? Visibility.Visible : Visibility.Collapsed;
-        AutonomyHistoryToggleBtn.Content = _showingAutonomyHistory ? "Plan" : $"History ({_autonomyEngine?.History.Count ?? 0})";
+        AutonomyHistoryToggleBtn.Content = _showingAutonomyHistory ? "Timeline" : $"History ({_autonomyEngine?.History.Count ?? 0})";
+        if (AutonomyInspectBtn is not null)
+        {
+            AutonomyInspectBtn.Content = _inspectingAutonomy ? "Compact" : "Inspect";
+            AutonomyInspectBtn.Visibility = _showingAutonomyHistory ? Visibility.Collapsed : Visibility.Visible;
+        }
 
         if (_showingAutonomyHistory)
         {
@@ -675,6 +721,7 @@ public partial class MainWindow
                     AutonomyStepState.Running => "▶",
                     AutonomyStepState.Verifying => "◎",
                     AutonomyStepState.Recovering => "↻",
+                    AutonomyStepState.Paused => "⏸",
                     AutonomyStepState.AwaitingApproval => "!",
                     AutonomyStepState.Failed => "✕",
                     AutonomyStepState.Cancelled => "–",
@@ -682,38 +729,90 @@ public partial class MainWindow
                     _ => "○",
                 };
 
+                bool isCurrent = ReferenceEquals(step, activeStep) ||
+                    step.State is AutonomyStepState.Running or AutonomyStepState.Verifying or AutonomyStepState.Recovering or AutonomyStepState.AwaitingApproval;
+
                 var row = new Border
                 {
-                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(18, 255, 255, 255)),
+                    Background = new System.Windows.Media.SolidColorBrush(isCurrent
+                        ? System.Windows.Media.Color.FromArgb(28, 56, 189, 248)
+                        : System.Windows.Media.Color.FromArgb(18, 255, 255, 255)),
+                    BorderBrush = new System.Windows.Media.SolidColorBrush(isCurrent
+                        ? System.Windows.Media.Color.FromArgb(80, 56, 189, 248)
+                        : System.Windows.Media.Color.FromArgb(0, 0, 0, 0)),
+                    BorderThickness = new Thickness(isCurrent ? 1 : 0),
                     CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(9, 5, 9, 5),
                     Margin = new Thickness(0, 0, 0, 4),
                 };
 
-                var verifyTag = step.VerificationStatus.HasValue ? $" · {step.VerificationStatus.Value}" : string.Empty;
-                var recoveryTag = step.RecoveryAttempts.Count > 0 ? $" · {step.RecoveryAttempts.Count} recovery" : string.Empty;
-                var depsTag = step.Dependencies.Count > 0 ? $" · deps:{string.Join(",", step.Dependencies)}" : string.Empty;
+                var stepResult = task.stepResultsSafeFind(step.StepId);
+                var verifyStatus = stepResult?.VerificationStatus ?? step.VerificationStatus;
+                var verifySource = stepResult?.VerificationSource ?? step.VerificationSource;
+                var claimsExcluded = stepResult?.ModelClaimsExcluded ?? step.ModelClaimsExcluded;
+                var approvalLabel = FormatStepApprovalLabel(step, task);
+                var verifyTag = verifyStatus.HasValue ? $" · {verifyStatus.Value}" : string.Empty;
+                var recoveryCount = Math.Max(step.RecoveryAttempts.Count, stepResult?.RecoveryAttempts.Count ?? 0);
+                var recoveryTag = recoveryCount > 0 ? $" · {recoveryCount} recovery" : string.Empty;
 
-                var detail = !string.IsNullOrWhiteSpace(step.ErrorMessage)
+                var actualResult = !string.IsNullOrWhiteSpace(step.ErrorMessage)
                     ? step.ErrorMessage
-                    : !string.IsNullOrWhiteSpace(step.ResultOutput)
-                        ? $"{step.ResultOutput}{(string.IsNullOrWhiteSpace(step.VerificationNote) ? "" : $" ({step.VerificationNote})")}"
-                        : step.PreviewSummary;
+                    : !string.IsNullOrWhiteSpace(stepResult?.ActualOutput)
+                        ? stepResult!.ActualOutput
+                        : !string.IsNullOrWhiteSpace(step.ResultOutput)
+                            ? step.ResultOutput
+                            : step.PreviewSummary;
 
                 var stack = new StackPanel();
                 stack.Children.Add(new TextBlock
                 {
-                    Text = $"{icon}  {step.Index}. {step.Title}  [L{(int)step.Permission}{verifyTag}{recoveryTag}]",
+                    Text = $"{icon}  {step.Index}. {step.Title}  · L{(int)step.Permission} · {approvalLabel}{verifyTag}{recoveryTag}",
                     Foreground = (System.Windows.Media.Brush)Application.Current.Resources["PrimaryInkBrush"],
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                 });
-                if (!string.IsNullOrWhiteSpace(detail))
+
+                if (_inspectingAutonomy)
+                {
+                    var evidenceSourceText = FormatVerificationSourceLabel(verifySource, claimsExcluded);
+                    var verifiedTime = (stepResult?.VerifiedAtUtc ?? step.VerifiedAtUtc) is DateTimeOffset vt
+                        ? $" · {vt.ToLocalTime():HH:mm:ss}"
+                        : string.Empty;
+                    var noteSuffix = !string.IsNullOrWhiteSpace(step.VerificationNote)
+                        ? $" — {step.VerificationNote}"
+                        : string.Empty;
+
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = $"Tool: {step.ToolName} ({step.Target}) · State: {step.State} · Attempts: {step.Attempts}",
+                        Foreground = (System.Windows.Media.Brush)Application.Current.Resources["MutedInkBrush"],
+                        FontSize = 9.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(16, 2, 0, 0),
+                    });
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = $"Actual result: {actualResult}",
+                        Foreground = (System.Windows.Media.Brush)Application.Current.Resources["SecondaryInkBrush"],
+                        FontSize = 9.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(16, 1, 0, 0),
+                    });
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = $"Verification evidence: {verifyStatus?.ToString() ?? "Pending"} · {evidenceSourceText}{verifiedTime}{noteSuffix}",
+                        Foreground = (System.Windows.Media.Brush)Application.Current.Resources["MutedInkBrush"],
+                        FontSize = 9.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(16, 1, 0, 0),
+                    });
+                }
+                else if (!string.IsNullOrWhiteSpace(actualResult))
                 {
                     stack.Children.Add(new TextBlock
                     {
-                        Text = detail + depsTag,
+                        Text = actualResult,
                         Foreground = (System.Windows.Media.Brush)Application.Current.Resources["MutedInkBrush"],
                         FontSize = 9.5,
                         TextWrapping = TextWrapping.Wrap,
@@ -733,7 +832,7 @@ public partial class MainWindow
                 ? "none"
                 : string.Join(", ", task.PendingApproval.Args.Select(kv => $"{kv.Key}={kv.Value}"));
             var remainingSec = Math.Max(0, (int)(task.PendingApproval.ExpiresAtUtc - DateTimeOffset.UtcNow).TotalSeconds);
-            AutonomyApprovalHeaderText.Text = $"Approval required (Level 3 · expires in {remainingSec}s)";
+            AutonomyApprovalHeaderText.Text = $"Confirmation required (Level 3 · expires in {remainingSec}s)";
             AutonomyApprovalPreviewText.Text = task.PendingApproval.PreviewSummary;
             AutonomyApprovalDetailsText.Text = $"Tool: {task.PendingApproval.ToolName} · Target: {task.PendingApproval.Target} · Args: {argsText}";
             AutonomyApprovalBar.Visibility = Visibility.Visible;
@@ -745,9 +844,16 @@ public partial class MainWindow
         }
 
         bool isTerminal = NovaPermissionPolicy.IsTerminalStatus(task.Status);
-        AutonomyResumeBtn.Visibility = isTerminal && task.Resumable ? Visibility.Visible : Visibility.Collapsed;
-        AutonomyCancelBtn.Content = isTerminal ? "Dismiss" : "Cancel";
-        AutonomyReportText.Text = task.FinalReport;
+        bool isPaused = task.Status == AutonomyTaskStatus.Paused;
+        if (AutonomyPauseBtn is not null)
+        {
+            AutonomyPauseBtn.Visibility = (!isTerminal && !isPaused) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        AutonomyResumeBtn.Visibility = ((isPaused || isTerminal) && task.Resumable) ? Visibility.Visible : Visibility.Collapsed;
+        AutonomyCancelBtn.Content = (isTerminal && !isPaused) ? "Dismiss" : "Cancel";
+        AutonomyReportText.Text = string.IsNullOrWhiteSpace(task.FinalReport)
+            ? (isPaused ? "Task paused cleanly. Click Resume to continue." : "Executing planned steps...")
+            : task.FinalReport;
         SyncWindowBounds();
     }
 
@@ -780,7 +886,8 @@ public partial class MainWindow
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(actions, Dock.Right);
 
-            if (rec.Resumable && NovaPermissionPolicy.IsTerminalStatus(rec.Status))
+            bool recTerminal = NovaPermissionPolicy.IsTerminalStatus(rec.Status);
+            if (rec.Resumable && (recTerminal || rec.Status == AutonomyTaskStatus.Paused))
             {
                 var resumeBtn = new Button
                 {
@@ -804,7 +911,7 @@ public partial class MainWindow
                 actions.Children.Add(resumeBtn);
             }
 
-            if (NovaPermissionPolicy.IsTerminalStatus(rec.Status))
+            if (recTerminal && rec.Status != AutonomyTaskStatus.Paused)
             {
                 var discardBtn = new Button
                 {
@@ -849,6 +956,17 @@ public partial class MainWindow
         }
     }
 
+    private void AutonomyInspectToggle_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _inspectingAutonomy = !_inspectingAutonomy;
+        var current = _autonomyEngine?.CurrentTask ?? _autonomyEngine?.History.FirstOrDefault();
+        if (current is not null)
+        {
+            RenderAutonomyTaskCard(current);
+        }
+    }
+
     private void AutonomyHistoryToggle_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
@@ -865,6 +983,12 @@ public partial class MainWindow
             RenderAutonomyHistoryPanel();
             SyncWindowBounds();
         }
+    }
+
+    private void AutonomyPause_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _autonomyEngine?.PauseActiveTask();
     }
 
     private async void AutonomyResume_Click(object sender, RoutedEventArgs e)
@@ -894,7 +1018,7 @@ public partial class MainWindow
         e.Handled = true;
         var current = _autonomyEngine?.CurrentTask;
         bool isTerminal = current is null || NovaPermissionPolicy.IsTerminalStatus(current.Status);
-        if (isTerminal)
+        if (isTerminal && current?.Status != AutonomyTaskStatus.Paused)
         {
             AutonomyTaskCardBorder.Visibility = Visibility.Collapsed;
             SyncWindowBounds();
@@ -902,4 +1026,10 @@ public partial class MainWindow
         }
         _autonomyEngine?.CancelActiveTask();
     }
+}
+
+internal static class AutonomyTaskRecordExtensions
+{
+    public static AutonomyStepResultRecord? stepResultsSafeFind(this AutonomyTaskRecord task, string stepId)
+        => task.StepResults?.LastOrDefault(r => string.Equals(r.StepId, stepId, StringComparison.OrdinalIgnoreCase));
 }

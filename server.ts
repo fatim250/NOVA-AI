@@ -1223,9 +1223,13 @@ async function startServer() {
     provider: ServerProviderId,
     model: string,
     systemInstruction: string,
-    userPrompt: string
+    userPrompt: string,
+    externalSignal?: AbortSignal
   ): Promise<{ text: string; modelUsed: string; latencyMs: number }> {
     const startMs = Date.now();
+    if (externalSignal?.aborted) {
+      throw new DOMException("Request aborted by client.", "AbortError");
+    }
     const safeModel = (model || "").trim().replace(/^models\//, "").slice(0, 80);
 
     if (provider === "gemini") {
@@ -1244,6 +1248,9 @@ async function startServer() {
           ...(isG4 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : { maxOutputTokens: 700 }),
         },
       });
+      if (externalSignal?.aborted) {
+        throw new DOMException("Request aborted by client.", "AbortError");
+      }
       return {
         text: (response.text ?? "").trim(),
         modelUsed: targetModel,
@@ -1253,6 +1260,8 @@ async function startServer() {
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 14_000);
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
     try {
       if (provider === "openai" || provider === "deepseek" || provider === "openrouter") {
         const endpointMap: Record<"openai" | "deepseek" | "openrouter", { url: string; key: string | undefined; defaultModel: string }> = {
@@ -1825,8 +1834,19 @@ async function startServer() {
       .filter(Boolean)
       .join("\n\n");
 
+    const reqAbort = new AbortController();
+    const handleClose = () => reqAbort.abort();
+    req.on("close", handleClose);
+
     try {
-      const out = await invokeServerProviderText(primaryProvider, primaryModel, systemInstruction, prompt);
+      const out = await invokeServerProviderText(
+        primaryProvider,
+        primaryModel,
+        systemInstruction,
+        prompt,
+        reqAbort.signal
+      );
+      if (reqAbort.signal.aborted || res.writableEnded) return;
       res.json({
         ok: true,
         provider: primaryProvider,
@@ -1836,9 +1856,20 @@ async function startServer() {
         output: out.text,
       });
     } catch (primaryErr) {
+      if (reqAbort.signal.aborted || (primaryErr instanceof Error && primaryErr.name === "AbortError")) {
+        if (!res.writableEnded) res.status(499).json({ ok: false, error: "Request cancelled." });
+        return;
+      }
       if (fbProvider && fbProvider !== primaryProvider) {
         try {
-          const fbOut = await invokeServerProviderText(fbProvider, fbModel, systemInstruction, prompt);
+          const fbOut = await invokeServerProviderText(
+            fbProvider,
+            fbModel,
+            systemInstruction,
+            prompt,
+            reqAbort.signal
+          );
+          if (reqAbort.signal.aborted || res.writableEnded) return;
           res.json({
             ok: true,
             provider: fbProvider,
@@ -1850,13 +1881,18 @@ async function startServer() {
           });
           return;
         } catch {
-          // Fall through to clean error response
+          if (reqAbort.signal.aborted) {
+            if (!res.writableEnded) res.status(499).json({ ok: false, error: "Request cancelled." });
+            return;
+          }
         }
       }
       res.status(503).json({
         ok: false,
         error: scrubServerSecret(primaryErr instanceof Error ? primaryErr.message : String(primaryErr)),
       });
+    } finally {
+      req.off("close", handleClose);
     }
   });
 
@@ -2388,6 +2424,10 @@ Also choose an expressive mood for Jango: "neutral" | "happy" | "sad" | "sleepy"
 User local memory: ${memorySummary}
 Live desktop state: ${contextSummary}`;
 
+    const reqAbort = new AbortController();
+    const handleClose = () => reqAbort.abort();
+    req.on("close", handleClose);
+
     // Non-Gemini primary provider path (with optional fallback to Gemini or another provider)
     if (selectedProvider !== "gemini") {
       try {
@@ -2395,8 +2435,13 @@ Live desktop state: ${contextSummary}`;
           selectedProvider,
           selectedModel,
           `${systemInstruction}\nReturn ONLY raw JSON: {"action":"chat","mood":"happy","spokenReply":"..."}`,
-          prompt.slice(0, 1200)
+          prompt.slice(0, 1200),
+          reqAbort.signal
         );
+        if (reqAbort.signal.aborted || res.writableEnded) {
+          req.off("close", handleClose);
+          return;
+        }
         let parsed: {
           action: string;
           target?: string;
@@ -2426,6 +2471,7 @@ Live desktop state: ${contextSummary}`;
         } catch {
           // Keep plain conversational text
         }
+        req.off("close", handleClose);
         res.json({
           ...parsed,
           searchedTrack: null,
@@ -2435,7 +2481,13 @@ Live desktop state: ${contextSummary}`;
         });
         return;
       } catch (nonGeminiErr) {
+        if (reqAbort.signal.aborted || (nonGeminiErr instanceof Error && nonGeminiErr.name === "AbortError")) {
+          req.off("close", handleClose);
+          if (!res.writableEnded) res.status(499).json({ error: "Request cancelled." });
+          return;
+        }
         if (fbProvider !== "gemini") {
+          req.off("close", handleClose);
           const classified = classifyProviderError(selectedProvider, nonGeminiErr, selectedModel);
           res.status(classified.httpStatus).json({
             error: classified.message,
@@ -2450,12 +2502,15 @@ Live desktop state: ${contextSummary}`;
 
     const ai = getGeminiClient();
     if (!ai) {
+      req.off("close", handleClose);
       const classified = classifyProviderError("gemini", new Error("GEMINI_API_KEY is not configured."));
-      res.status(classified.httpStatus).json({
-        error: classified.message,
-        errorCode: classified.errorCode,
-        retryable: false,
-      });
+      if (!res.writableEnded) {
+        res.status(classified.httpStatus).json({
+          error: classified.message,
+          errorCode: classified.errorCode,
+          retryable: false,
+        });
+      }
       return;
     }
 
@@ -2466,12 +2521,15 @@ Live desktop state: ${contextSummary}`;
         ? fbModel
         : PRIMARY_MODEL;
     if (isDeprecatedGeminiModel(requestedGeminiModel)) {
+      req.off("close", handleClose);
       const classified = classifyProviderError("gemini", new Error("deprecated model"), requestedGeminiModel);
-      res.status(classified.httpStatus).json({
-        error: classified.message,
-        errorCode: classified.errorCode,
-        retryable: false,
-      });
+      if (!res.writableEnded) {
+        res.status(classified.httpStatus).json({
+          error: classified.message,
+          errorCode: classified.errorCode,
+          retryable: false,
+        });
+      }
       return;
     }
 
@@ -2532,6 +2590,10 @@ Live desktop state: ${contextSummary}`;
         },
       });
 
+      if (reqAbort.signal.aborted || res.writableEnded) {
+        return;
+      }
+
       let response;
       let modelUsed = requestedGeminiModel;
       if (requestedGeminiModel === PRIMARY_MODEL) {
@@ -2540,6 +2602,10 @@ Live desktop state: ${contextSummary}`;
         modelUsed = resObj.modelUsed;
       } else {
         response = await ai.models.generateContent(buildGeminiParams(requestedGeminiModel));
+      }
+
+      if (reqAbort.signal.aborted || res.writableEnded) {
+        return;
       }
 
       const rawText = response.text ?? "{}";
@@ -2579,6 +2645,10 @@ Live desktop state: ${contextSummary}`;
         }
       }
 
+      if (reqAbort.signal.aborted || res.writableEnded) {
+        return;
+      }
+
       res.json({
         ...parsed,
         searchedTrack,
@@ -2587,12 +2657,20 @@ Live desktop state: ${contextSummary}`;
         usedFallback: selectedProvider !== "gemini",
       });
     } catch (err: unknown) {
+      if (reqAbort.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        if (!res.writableEnded) res.status(499).json({ error: "Request cancelled." });
+        return;
+      }
       const classified = classifyProviderError("gemini", err, requestedGeminiModel);
-      res.status(classified.httpStatus).json({
-        error: classified.message,
-        errorCode: classified.errorCode,
-        retryable: classified.retryable,
-      });
+      if (!res.writableEnded) {
+        res.status(classified.httpStatus).json({
+          error: classified.message,
+          errorCode: classified.errorCode,
+          retryable: classified.retryable,
+        });
+      }
+    } finally {
+      req.off("close", handleClose);
     }
   });
 
@@ -3686,8 +3764,33 @@ Live desktop state: ${contextSummary}`;
     const privacyRaw = String(req.body?.privacyMode ?? "CONTEXT").toUpperCase();
     const privacyMode =
       privacyRaw === "PRIVATE" || privacyRaw === "ASSISTANT" ? privacyRaw : "CONTEXT";
+
+    if (typeof req.body?.autoAdaptationEnabled === "boolean") {
+      serverNovaCore.setAutoAdaptation(req.body.autoAdaptationEnabled);
+    }
+    if (req.body?.manualMode !== undefined) {
+      serverNovaCore.setManualMode(
+        typeof req.body.manualMode === "string" ? req.body.manualMode : null
+      );
+    }
+
     const result = serverNovaCore.syncContext({
       privacyMode,
+      contextCollectionAuthorized:
+        typeof req.body?.contextCollectionAuthorized === "boolean"
+          ? req.body.contextCollectionAuthorized
+          : privacyMode !== "PRIVATE",
+      screenCaptureAuthorized: Boolean(req.body?.screenCaptureAuthorized),
+      autoAdaptationEnabled:
+        typeof req.body?.autoAdaptationEnabled === "boolean"
+          ? req.body.autoAdaptationEnabled
+          : undefined,
+      manualMode:
+        req.body?.manualMode !== undefined
+          ? typeof req.body.manualMode === "string"
+            ? req.body.manualMode
+            : null
+          : undefined,
       activeAppName:
         typeof req.body?.activeAppName === "string"
           ? req.body.activeAppName.slice(0, 100)
@@ -3702,12 +3805,18 @@ Live desktop state: ${contextSummary}`;
           : 0,
       hasActiveAutonomyTask: Boolean(req.body?.hasActiveAutonomyTask),
       isFocusOrBreakActive: Boolean(req.body?.isFocusOrBreakActive),
+      isMediaPlaying: Boolean(req.body?.isMediaPlaying),
+      mediaTitle:
+        typeof req.body?.mediaTitle === "string"
+          ? req.body.mediaTitle.slice(0, 120)
+          : undefined,
       onBatteryPower: Boolean(req.body?.onBatteryPower),
     });
 
     res.json({
       ok: true,
       ...result,
+      transitionHistory: serverNovaCore.getTransitionHistory(12),
       recentEvents: serverNovaCore.eventBus.getRecentEvents(15),
     });
   });

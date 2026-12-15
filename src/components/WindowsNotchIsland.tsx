@@ -57,6 +57,7 @@ import {
   type ContextQuickAction,
   type WritingTone,
 } from "../utils/writingAndCopilot";
+import type { AdaptiveModeId } from "../utils/novaCoreArchitecture";
 import type {
   BrowserCopilotCardState,
   ChatConversation,
@@ -185,6 +186,13 @@ interface WindowsNotchIslandProps {
   aiBusy: boolean;
   onToggleVoiceLive: () => void;
   onSubmitAssistantPrompt: (prompt: string) => void;
+  onCancelAiRequest?: () => void;
+
+  // v4.3 Signature Interaction & Adaptive Workspace State
+  novaInteractionState?: "idle" | "listening" | "thinking" | "speaking";
+  adaptiveModeId?: AdaptiveModeId;
+  adaptiveModeLabel?: string;
+  adaptiveModeReason?: string;
 
   // v3.8.0: Writing Copilot, Browser & Chat Copilot, Context Bar & Smart Undo
   writingFixCard: WritingCorrectionCardState | null;
@@ -266,7 +274,7 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
       setClockText(
         new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
       );
-    }, 1000);
+    }, 15_000);
     return () => clearInterval(id);
   }, []);
 
@@ -277,6 +285,37 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
   const isDroplet = notchState === "droplet";
   const isExpanded = notchState === "expanded";
   const isPeek = notchState === "peek";
+
+  const interactionState: "idle" | "listening" | "thinking" | "speaking" =
+    props.novaInteractionState ??
+    (voiceStatus === "speaking"
+      ? "speaking"
+      : aiBusy
+      ? "thinking"
+      : voiceStatus !== "disconnected"
+      ? "listening"
+      : "idle");
+
+  const adaptiveModeAccentBorder =
+    interactionState === "speaking"
+      ? "border-emerald-400/50"
+      : interactionState === "listening"
+      ? "border-sky-400/55"
+      : interactionState === "thinking"
+      ? "border-amber-400/50"
+      : props.adaptiveModeId === "privacy_lockdown"
+      ? "border-rose-400/40"
+      : props.adaptiveModeId === "focus"
+      ? "border-emerald-400/35"
+      : props.adaptiveModeId === "coding"
+      ? "border-sky-400/35"
+      : props.adaptiveModeId === "communication"
+      ? "border-violet-400/35"
+      : props.adaptiveModeId === "study"
+      ? "border-amber-400/35"
+      : props.adaptiveModeId === "media"
+      ? "border-cyan-400/35"
+      : "border-white/14";
 
   const activeWorkingJob = activityJobs.find((j) => j.status === "working") ?? null;
   const focusedApp = props.apps.find((a) => a.isFocused) ?? props.apps[0] ?? null;
@@ -363,12 +402,12 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
         className={`pointer-events-auto relative overflow-hidden bg-[#0A0D13]/92 backdrop-blur-2xl border shadow-[0_20px_54px_rgba(0,0,0,0.62)] transition-colors ${
           pillDragOver
             ? "border-sky-400/80 ring-2 ring-sky-400/30"
-            : "border-white/14"
+            : adaptiveModeAccentBorder
         }`}
       >
         {isDroplet ? (
           <div className="w-full h-full flex items-center justify-center">
-            <div className="w-3 h-3 rounded-full bg-sky-400/80 animate-pulse" />
+            <div className="w-3 h-3 rounded-full bg-sky-400/80" />
           </div>
         ) : (
           <div className="flex flex-col">
@@ -408,8 +447,22 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                   />
                 </div>
 
-                {/* Compact Media Artwork + Animated Equalizer */}
-                {isPlaying && (
+                {/* NOVA Signature Voice Activity Visualizer (Compositor-Only transform/opacity when Listening or Speaking) */}
+                {(interactionState === "listening" || interactionState === "speaking") && (
+                  <div
+                    className="flex items-center gap-[2.5px] h-4 px-1 shrink-0"
+                    aria-label={interactionState === "speaking" ? "NOVA speaking waveform" : "NOVA listening waveform"}
+                  >
+                    <span className={`w-[2.5px] h-2.5 rounded-full nova-wave-1 ${interactionState === "speaking" ? "bg-emerald-400" : "bg-sky-400"}`} />
+                    <span className={`w-[2.5px] h-4 rounded-full nova-wave-2 ${interactionState === "speaking" ? "bg-emerald-300" : "bg-cyan-300"}`} />
+                    <span className={`w-[2.5px] h-3 rounded-full nova-wave-3 ${interactionState === "speaking" ? "bg-emerald-400" : "bg-sky-400"}`} />
+                    <span className={`w-[2.5px] h-4 rounded-full nova-wave-4 ${interactionState === "speaking" ? "bg-teal-300" : "bg-cyan-300"}`} />
+                    <span className={`w-[2.5px] h-2 rounded-full nova-wave-5 ${interactionState === "speaking" ? "bg-emerald-400" : "bg-sky-400"}`} />
+                  </div>
+                )}
+
+                {/* Compact Media Artwork + Compositor Equalizer (Only when Playing & Not Private/Focus Muted) */}
+                {isPlaying && interactionState === "idle" && (
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="w-7 h-7 rounded-lg overflow-hidden bg-slate-900 border border-white/12 shrink-0">
                       {currentTrack.artworkUrl ? (
@@ -422,14 +475,14 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                       ) : null}
                     </div>
                     <div className="flex items-end gap-[2px] h-3.5" aria-hidden="true">
-                      <span className="w-[2.5px] h-2 bg-sky-400 rounded-full animate-pulse" />
-                      <span className="w-[2.5px] h-3.5 bg-cyan-300 rounded-full animate-bounce" />
-                      <span className="w-[2.5px] h-2.5 bg-sky-300 rounded-full animate-pulse" />
+                      <span className="w-[2.5px] h-2.5 bg-sky-400 rounded-full eq-bar-1" />
+                      <span className="w-[2.5px] h-3.5 bg-cyan-300 rounded-full eq-bar-2" />
+                      <span className="w-[2.5px] h-2.5 bg-sky-300 rounded-full eq-bar-3" />
                     </div>
                   </div>
                 )}
 
-                {/* Center Dynamic Headline (Countdown -> Voice -> Media Lyrics -> Coding Activity) */}
+                {/* Center Dynamic Headline (Countdown -> Listening/Thinking/Speaking -> Media -> Activity -> Adaptive Idle) */}
                 <div className="min-w-0 flex-1">
                   {pillDragOver ? (
                     <p className="text-xs font-medium text-sky-300 truncate">
@@ -440,16 +493,23 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                       {powerCountdown.action === "restart" ? "Restart" : "Shutdown"} in{" "}
                       {powerCountdown.secondsLeft}s · Click to cancel
                     </p>
-                  ) : voiceStatus !== "disconnected" ? (
+                  ) : interactionState === "thinking" ? (
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin shrink-0" />
+                      <p className="text-xs font-medium text-amber-200 truncate">
+                        Thinking · Analyzing request...
+                      </p>
+                    </div>
+                  ) : interactionState === "speaking" || interactionState === "listening" ? (
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-sky-200 truncate">
-                        {voiceStatus === "speaking"
-                          ? `✨ ${liveAssistantCaption || `Notch (${settings.geminiVoiceName || "Kore"}) is speaking...`}`
+                        {interactionState === "speaking"
+                          ? `Speaking · ${liveAssistantCaption || `NOVA (${settings.geminiVoiceName || "Kore"})`}`
                           : liveUserCaption
-                          ? `🗣 ${liveUserCaption}`
+                          ? `Listening · ${liveUserCaption}`
                           : liveAssistantCaption
-                          ? `✨ ${liveAssistantCaption}`
-                          : `🎙 Listening (${settings.geminiVoiceName || "Kore"})...`}
+                          ? `Listening · ${liveAssistantCaption}`
+                          : `Listening (${settings.geminiVoiceName || "Kore"})...`}
                       </p>
                     </div>
                   ) : isPlaying ? (
@@ -484,10 +544,12 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                       )}
                     </div>
                   ) : (
-                    <p className="text-xs font-medium text-slate-200 truncate">
-                      Windows Notch
-                      <span className="text-slate-400 font-normal"> · Click to expand</span>
-                    </p>
+                    <div className="min-w-0" title={props.adaptiveModeReason || "NOVA Adaptive Workspace"}>
+                      <p className="text-xs font-medium text-slate-200 truncate">
+                        NOVA · {props.adaptiveModeLabel || "Idle"}
+                        <span className="text-slate-400 font-normal"> · Click to expand</span>
+                      </p>
+                    </div>
                   )}
                 </div>
               </div>
@@ -863,8 +925,18 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                           ) : (
                             <Send className="w-3.5 h-3.5" />
                           )}
-                          Ask
+                          {aiBusy ? "Thinking" : "Ask"}
                         </button>
+                        {aiBusy && props.onCancelAiRequest && (
+                          <button
+                            type="button"
+                            onClick={props.onCancelAiRequest}
+                            className="px-2.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/35 text-xs text-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                            title="Cancel in-flight AI request"
+                          >
+                            Cancel
+                          </button>
+                        )}
                       </form>
                     </div>
 

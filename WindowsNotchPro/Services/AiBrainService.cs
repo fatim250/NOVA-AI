@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace WindowsNotchPro.Services;
@@ -76,7 +77,8 @@ public sealed class AiBrainService
 
     public async Task<(bool Ok, string Reply, string? ToolTrace)> AskAsync(
         string prompt,
-        Func<string, JsonElement, Task<string>> executeTool)
+        Func<string, JsonElement, Task<string>> executeTool,
+        CancellationToken ct = default)
     {
         AddHistory("user", prompt);
 
@@ -86,11 +88,15 @@ public sealed class AiBrainService
 
         try
         {
-            var (reply, trace) = await InvokeProviderAsync(primaryProvider, primaryModel, prompt, executeTool);
+            var (reply, trace) = await InvokeProviderAsync(primaryProvider, primaryModel, prompt, executeTool, ct);
             LastLatencyMs = sw.ElapsedMilliseconds;
             LastActiveProvider = primaryProvider;
             AddHistory("assistant", reply);
             return (true, reply, trace);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception primaryEx)
         {
@@ -103,7 +109,7 @@ public sealed class AiBrainService
                 try
                 {
                     var fbSw = Stopwatch.StartNew();
-                    var (fbReply, fbTrace) = await InvokeProviderAsync(fallbackProvider, fallbackModel, prompt, executeTool);
+                    var (fbReply, fbTrace) = await InvokeProviderAsync(fallbackProvider, fallbackModel, prompt, executeTool, ct);
                     LastLatencyMs = fbSw.ElapsedMilliseconds;
                     LastActiveProvider = fallbackProvider;
                     AuditLogger.Instance.Log("ai", "fallback_used", "allowed",
@@ -199,7 +205,7 @@ public sealed class AiBrainService
         return NovaAuditRedactor.Redact($"{providerLabel} request failed (HTTP {statusCode}).");
     }
 
-    public async Task<(bool Ok, List<string> Models, string Message)> ListGeminiModelsAsync()
+    public async Task<(bool Ok, List<string> Models, string Message)> ListGeminiModelsAsync(CancellationToken ct = default)
     {
         var defaults = new List<string> { "gemini-4-hydrogen", "gemini-3.5-flash-lite" };
         var apiKey = _settings.GetApiKeyForProvider("Gemini");
@@ -211,8 +217,8 @@ public sealed class AiBrainService
         try
         {
             var url = $"https://generativelanguage.googleapis.com/v1beta/models?pageSize=50&key={Uri.EscapeDataString(apiKey)}";
-            using var resp = await Http.GetAsync(url);
-            var body = await resp.Content.ReadAsStringAsync();
+            using var resp = await Http.GetAsync(url, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
             {
                 return (false, defaults, ClassifyHttpError("Google Gemini", (int)resp.StatusCode, body, string.Empty));
@@ -272,7 +278,7 @@ public sealed class AiBrainService
         }
     }
 
-    public async Task<(bool Ok, long LatencyMs, string Message)> TestConnectionAsync(string provider, string model)
+    public async Task<(bool Ok, long LatencyMs, string Message)> TestConnectionAsync(string provider, string model, CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
         try
@@ -281,11 +287,16 @@ public sealed class AiBrainService
                 provider,
                 model,
                 "Reply with OK.",
-                (_, _) => Task.FromResult("noop"));
+                (_, _) => Task.FromResult("noop"),
+                ct);
             sw.Stop();
             LastLatencyMs = sw.ElapsedMilliseconds;
             var preview = string.IsNullOrWhiteSpace(reply) ? "OK" : (reply.Length > 36 ? reply[..36] : reply);
             return (true, sw.ElapsedMilliseconds, $"Connected ({sw.ElapsedMilliseconds} ms · {preview})");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return (false, 0, $"{provider} connection test cancelled.");
         }
         catch (TaskCanceledException)
         {
@@ -305,16 +316,17 @@ public sealed class AiBrainService
         string provider,
         string model,
         string prompt,
-        Func<string, JsonElement, Task<string>> executeTool)
+        Func<string, JsonElement, Task<string>> executeTool,
+        CancellationToken ct = default)
     {
         return (provider ?? string.Empty).Trim().ToLowerInvariant() switch
         {
-            "gemini" => CallGeminiAsync(prompt, executeTool, model),
-            "openai" => CallOpenAiCompatibleAsync("OpenAI", "https://api.openai.com/v1/chat/completions", model, prompt, executeTool),
-            "deepseek" => CallOpenAiCompatibleAsync("DeepSeek", "https://api.deepseek.com/v1/chat/completions", string.IsNullOrWhiteSpace(model) ? "deepseek-chat" : model, prompt, executeTool),
-            "openrouter" => CallOpenAiCompatibleAsync("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", string.IsNullOrWhiteSpace(model) ? "google/gemini-2.5-flash" : model, prompt, executeTool),
-            "anthropic" => CallAnthropicAsync(model, prompt),
-            "ollama" => CallOllamaAsync(prompt, model),
+            "gemini" => CallGeminiAsync(prompt, executeTool, model, ct),
+            "openai" => CallOpenAiCompatibleAsync("OpenAI", "https://api.openai.com/v1/chat/completions", model, prompt, executeTool, ct),
+            "deepseek" => CallOpenAiCompatibleAsync("DeepSeek", "https://api.deepseek.com/v1/chat/completions", string.IsNullOrWhiteSpace(model) ? "deepseek-chat" : model, prompt, executeTool, ct),
+            "openrouter" => CallOpenAiCompatibleAsync("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", string.IsNullOrWhiteSpace(model) ? "google/gemini-2.5-flash" : model, prompt, executeTool, ct),
+            "anthropic" => CallAnthropicAsync(model, prompt, ct),
+            "ollama" => CallOllamaAsync(prompt, model, ct),
             _ => Task.FromResult(("AI provider is not configured. Open AI Provider Manager to configure Google Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter, or Ollama.", (string?)null))
         };
     }
@@ -327,7 +339,8 @@ public sealed class AiBrainService
     private async Task<(string Reply, string? ToolTrace)> CallGeminiAsync(
         string prompt,
         Func<string, JsonElement, Task<string>> executeTool,
-        string? modelOverride = null)
+        string? modelOverride = null,
+        CancellationToken ct = default)
     {
         var apiKey = _settings.GetApiKeyForProvider("Gemini");
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -375,7 +388,7 @@ public sealed class AiBrainService
             payload["generationConfig"] = new { maxOutputTokens = 360 };
         }
 
-        using var doc = await PostJsonAsync(url, payload, bearerToken: null, providerLabel: "Google Gemini", model: model, apiKeyHeaderName: "x-goog-api-key", apiKeyHeaderValue: apiKey);
+        using var doc = await PostJsonAsync(url, payload, bearerToken: null, providerLabel: "Google Gemini", model: model, apiKeyHeaderName: "x-goog-api-key", apiKeyHeaderValue: apiKey, ct: ct);
         var (text, fnName, fnArgs) = ParseGeminiResponse(doc.RootElement);
 
         if (!string.IsNullOrEmpty(fnName))
@@ -425,7 +438,7 @@ public sealed class AiBrainService
                 followUpPayload["generationConfig"] = new { maxOutputTokens = 240 };
             }
 
-            using var followDoc = await PostJsonAsync(url, followUpPayload, bearerToken: null, providerLabel: "Google Gemini", model: model, apiKeyHeaderName: "x-goog-api-key", apiKeyHeaderValue: apiKey);
+            using var followDoc = await PostJsonAsync(url, followUpPayload, bearerToken: null, providerLabel: "Google Gemini", model: model, apiKeyHeaderName: "x-goog-api-key", apiKeyHeaderValue: apiKey, ct: ct);
             var (finalText, _, _) = ParseGeminiResponse(followDoc.RootElement);
             return (string.IsNullOrWhiteSpace(finalText) ? toolResult : finalText, trace);
         }
@@ -433,7 +446,7 @@ public sealed class AiBrainService
         return (string.IsNullOrWhiteSpace(text) ? "No response from Gemini." : text, null);
     }
 
-    private async Task<(string Reply, string? ToolTrace)> CallOllamaAsync(string prompt, string? modelOverride = null)
+    private async Task<(string Reply, string? ToolTrace)> CallOllamaAsync(string prompt, string? modelOverride = null, CancellationToken ct = default)
     {
         var baseUrl = string.IsNullOrWhiteSpace(_settings.Current.OllamaEndpoint)
             ? "http://127.0.0.1:11434"
@@ -463,7 +476,7 @@ public sealed class AiBrainService
             stream = false
         };
 
-        using var doc = await PostJsonAsync(url, payload, bearerToken: null, providerLabel: "Ollama", model: model);
+        using var doc = await PostJsonAsync(url, payload, bearerToken: null, providerLabel: "Ollama", model: model, ct: ct);
         if (doc.RootElement.TryGetProperty("message", out var msg) &&
             msg.TryGetProperty("content", out var content))
         {
@@ -477,7 +490,8 @@ public sealed class AiBrainService
         string endpointUrl,
         string model,
         string prompt,
-        Func<string, JsonElement, Task<string>> executeTool)
+        Func<string, JsonElement, Task<string>> executeTool,
+        CancellationToken ct = default)
     {
         var apiKey = _settings.GetApiKeyForProvider(providerName);
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -498,7 +512,7 @@ public sealed class AiBrainService
             max_tokens = 360,
         };
 
-        using var doc = await PostJsonAsync(endpointUrl, payload, bearerToken: apiKey, providerLabel: providerName, model: chosenModel);
+        using var doc = await PostJsonAsync(endpointUrl, payload, bearerToken: apiKey, providerLabel: providerName, model: chosenModel, ct: ct);
         if (doc.RootElement.TryGetProperty("choices", out var choices) &&
             choices.GetArrayLength() > 0 &&
             choices[0].TryGetProperty("message", out var msg) &&
@@ -509,7 +523,7 @@ public sealed class AiBrainService
         return ($"No response from {providerName}.", null);
     }
 
-    private async Task<(string Reply, string? ToolTrace)> CallAnthropicAsync(string model, string prompt)
+    private async Task<(string Reply, string? ToolTrace)> CallAnthropicAsync(string model, string prompt, CancellationToken ct = default)
     {
         var apiKey = _settings.GetApiKeyForProvider("Anthropic");
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -529,8 +543,8 @@ public sealed class AiBrainService
             messages = new[] { new { role = "user", content = prompt } },
         }), Encoding.UTF8, "application/json");
 
-        using var resp = await Http.SendAsync(req);
-        var body = await resp.Content.ReadAsStringAsync();
+        using var resp = await Http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
         if (!resp.IsSuccessStatusCode)
         {
             throw new InvalidOperationException(ClassifyHttpError("Anthropic Claude", (int)resp.StatusCode, body, chosenModel));
@@ -552,7 +566,8 @@ public sealed class AiBrainService
         string providerLabel,
         string model,
         string? apiKeyHeaderName = null,
-        string? apiKeyHeaderValue = null)
+        string? apiKeyHeaderValue = null,
+        CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, url);
         req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
@@ -565,8 +580,8 @@ public sealed class AiBrainService
             req.Headers.TryAddWithoutValidation(apiKeyHeaderName, apiKeyHeaderValue.Trim());
         }
 
-        using var resp = await Http.SendAsync(req);
-        var body = await resp.Content.ReadAsStringAsync();
+        using var resp = await Http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
         if (!resp.IsSuccessStatusCode)
         {
             throw new InvalidOperationException(ClassifyHttpError(providerLabel, (int)resp.StatusCode, body, model));
