@@ -806,6 +806,7 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
+      "RELEASE_NOTES_v4.3.0.md",
       "RELEASE_NOTES_v4.2.0.md",
       "RELEASE_NOTES_v4.1.0.md",
       "WindowsNotch/WindowsNotch.csproj",
@@ -859,23 +860,23 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "4.2.0", files });
+    res.json({ version: "4.3.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "4.2.0",
-      latestVersion: "4.2.0",
+      currentVersion: "4.3.0",
+      latestVersion: "4.3.0",
       upToDate: true,
-      releaseName: "NOVA-AI 4.2.0 — Personal Messaging Intelligence, Official Meta Connectors & Reply Assistant",
+      releaseName: "NOVA-AI 4.3.0 — Adaptive Intelligence, Verified Autonomy & Signature UI",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Privacy-Controlled Context Intelligence: explicit Private, Context, and Assistant modes with window/screen selection, active capture indicator, instant stop, and zero default screenshot retention",
-        "6-Category Structured Long-Term Memory (preferences, workflows, projects, completed tasks, reference, temporary context) with user inspection, editing, expiration, and autonomy integration",
-        "Multi-Model AI Provider Manager (Google Gemini, OpenAI, Anthropic Claude, DeepSeek, OpenRouter, optional local Ollama) with fallback routing, connection testing, and latency tracking",
-        "Authorized Message Intelligence, rate-limited Proactive Suggestions, Scheduled Tasks integrated with NovaAutonomyEngine, Document & Image understanding, and optional Floating Assistant",
+        "Adaptive Intelligence Workspace: context-driven transitions across Coding, Communication, Study, Productivity, Media, Focus, and Private modes with transparent transition reasons and manual override",
+        "Verified Autonomy Timeline: inspects original goal, interpreted objective, plan steps, permission level, payload-bound approvals, pause/cancel/resume controls, and real tool verification evidence",
+        "NOVA Signature UI & Interaction: unified deep-graphite command center, cyan/violet state aura, inline workspace settings, and live cancellation on WPF + Web",
+        "Built atop v4.2.0 Personal Messaging Intelligence (official Meta connectors + visible window assistant), 6-category structured memory, and multi-provider AI routing",
       ],
     });
   });
@@ -1386,7 +1387,7 @@ async function startServer() {
   app.get("/api/providers/status", async (_req, res) => {
     const geminiDiscovery = await fetchDynamicGeminiModels(false);
     res.json({
-      version: "4.2.0",
+      version: "4.3.0",
       providers: getServerProviderCatalog(geminiDiscovery.models, geminiDiscovery.source),
       checkedAt: new Date().toISOString(),
     });
@@ -1492,7 +1493,7 @@ async function startServer() {
 
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "NOVA-AI-Updater/4.2.0",
+      "User-Agent": "NOVA-AI-Updater/4.3.0",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     const ghToken = process.env.GITHUB_TOKEN?.trim();
@@ -1653,7 +1654,7 @@ async function startServer() {
     const installedVersion =
       typeof req.query.installedVersion === "string" && parseSemVer(req.query.installedVersion)
         ? req.query.installedVersion.trim().replace(/^v/i, "")
-        : "4.2.0";
+        : "4.3.0";
     const force = req.query.force === "1" || req.query.force === "true";
 
     const cachedEntry = updateCache.get(channel);
@@ -2683,7 +2684,7 @@ Live desktop state: ${contextSummary}`;
     const ai = getGeminiClient();
     res.json({
       brand: "NOVA-AI — Your computer. Your assistant. Your control.",
-      version: "4.2.0",
+      version: "4.3.0",
       runtimeRole: "web_simulator_and_api_backend",
       nativeWindowsExecution: false,
       sdk: "@google/genai",
@@ -3755,7 +3756,7 @@ Live desktop state: ${contextSummary}`;
     res.json({
       ok: true,
       brand: "NOVA — Independent AI Desktop Workspace",
-      version: "4.2.0",
+      version: "4.3.0",
       diagnostics: serverNovaCore.getDiagnosticsSnapshot(),
     });
   });

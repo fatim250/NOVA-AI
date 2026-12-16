@@ -393,38 +393,38 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v4.2.0 release metadata: WindowsNotch & WindowsNotchPro v4.2.0 workflow, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
+test("v4.3.0 release metadata: WindowsNotch & WindowsNotchPro v4.3.0 workflow, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
   const proRoot = path.join(repoRoot, "WindowsNotchPro");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "4.2.0");
-  assert.equal(NOVA_APP_VERSION, "4.2.0");
+  assert.equal(pkg.version, "4.3.0");
+  assert.equal(NOVA_APP_VERSION, "4.3.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>4.2.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>4.2.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>4.2.0.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>4.3.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>4.3.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>4.3.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const proCsproj = fs.readFileSync(path.join(proRoot, "WindowsNotchPro.csproj"), "utf8");
-  assert.ok(proCsproj.includes("<Version>4.2.0</Version>"));
-  assert.ok(proCsproj.includes("<AssemblyVersion>4.2.0.0</AssemblyVersion>"));
-  assert.ok(proCsproj.includes("<FileVersion>4.2.0.0</FileVersion>"));
+  assert.ok(proCsproj.includes("<Version>4.3.0</Version>"));
+  assert.ok(proCsproj.includes("<AssemblyVersion>4.3.0.0</AssemblyVersion>"));
+  assert.ok(proCsproj.includes("<FileVersion>4.3.0.0</FileVersion>"));
   assert.equal(proCsproj.includes("<PackageReference"), false, "WindowsNotchPro.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="4.2.0.0"'));
+  assert.ok(manifest.includes('version="4.3.0.0"'));
   const proManifest = fs.readFileSync(path.join(proRoot, "app.manifest"), "utf8");
-  assert.ok(proManifest.includes('version="4.2.0.0"'));
+  assert.ok(proManifest.includes('version="4.3.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v4.2.0-win-x64"));
-  assert.ok(workflow.includes("WindowsNotchPro-v4.2.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v4.2.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v4.2.0.md"));
+  assert.ok(workflow.includes("WindowsNotch-v4.3.0-win-x64"));
+  assert.ok(workflow.includes("WindowsNotchPro-v4.3.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v4.3.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v4.3.0.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest:"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
@@ -604,9 +604,9 @@ test("v4.2.0 release metadata: WindowsNotch & WindowsNotchPro v4.2.0 workflow, S
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v4.2.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v4.3.0.md")),
     true,
-    "RELEASE_NOTES_v4.2.0.md must exist at repository root"
+    "RELEASE_NOTES_v4.3.0.md must exist at repository root"
   );
 
   // Anti-freeze / "Not Responding" regression guards
@@ -2101,7 +2101,7 @@ test("Phase 3 dual-app native WPF parity, zero duplicate C# public types, and se
   assert.ok(serverTs.includes('app.post("/api/providers/test"'));
   assert.ok(serverTs.includes('app.post("/api/phase3/context-assist"'));
   assert.ok(serverTs.includes('app.post("/api/phase3/document-analyze"'));
-  assert.ok(serverTs.includes('version: "4.2.0"'));
+  assert.ok(serverTs.includes('version: "4.3.0"'));
 
   const workspaceTsx = fs.readFileSync(path.join(repoRoot, "src/components/NovaWorkspacePanel.tsx"), "utf8");
   assert.equal(workspaceTsx.includes('type="password"'), false, "Web UI must never render API key password inputs");

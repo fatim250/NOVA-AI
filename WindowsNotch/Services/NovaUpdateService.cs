@@ -72,7 +72,7 @@ public sealed class NovaUpdateSnapshot
 {
     public string Product { get; set; } = "WindowsNotch";
     public NovaUpdateState State { get; set; } = NovaUpdateState.UpToDate;
-    public string InstalledVersion { get; set; } = "4.1.0";
+    public string InstalledVersion { get; set; } = "4.3.0";
     public string? AvailableVersion { get; set; }
     public string AvailableChannel { get; set; } = "stable";
     public string ReleaseNotes { get; set; } = string.Empty;
@@ -181,7 +181,7 @@ public sealed class NovaUpdateService
         {
             Timeout = TimeSpan.FromMinutes(5),
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("NOVA-AI-Updater/4.1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("NOVA-AI-Updater/4.3.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
@@ -189,7 +189,7 @@ public sealed class NovaUpdateService
     public static string DetectInstalledVersion()
     {
         var v = Assembly.GetExecutingAssembly().GetName().Version;
-        if (v is null) return "4.1.0";
+        if (v is null) return "4.3.0";
         return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 

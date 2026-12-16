@@ -4,7 +4,7 @@ import {
   type AutonomyTaskRecord,
 } from "./novaAutonomyEngine";
 
-export const NOVA_APP_VERSION = "4.2.0";
+export const NOVA_APP_VERSION = "4.3.0";
 
 // ============================================================================
 // 1. PRIVACY-CONTROLLED SCREEN & CONTEXT OPERATING MODES
