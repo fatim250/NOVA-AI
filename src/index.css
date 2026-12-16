@@ -8,12 +8,14 @@
 
 :root {
   --nova-bg-base: #080a0f;
+  --nova-bg-deep: #05070c;
   --nova-surface-1: #0d1017;
   --nova-surface-2: #131823;
   --nova-surface-elevated: #171d2b;
   --nova-border-subtle: rgba(255, 255, 255, 0.08);
   --nova-border-strong: rgba(255, 255, 255, 0.14);
   --nova-accent-cyan: #38bdf8;
+  --nova-accent-blue: #60a5fa;
   --nova-accent-violet: #8b5cf6;
   --nova-accent-emerald: #34d399;
   --nova-accent-amber: #fbbf24;
@@ -42,7 +44,7 @@
   }
 }
 
-/* NOVA 4.3 Unified Surface Hierarchy */
+/* NOVA 4.4 Unified Surface Hierarchy */
 .nova-surface-card {
   background-color: var(--nova-surface-1);
   border: 1px solid var(--nova-border-subtle);
@@ -58,6 +60,13 @@
   box-shadow:
     0 20px 52px -14px rgba(0, 0, 0, 0.72),
     inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+.nova-ambient-stage {
+  background:
+    radial-gradient(60% 45% at 18% 8%, rgba(56, 189, 248, 0.11) 0%, transparent 72%),
+    radial-gradient(52% 44% at 84% 12%, rgba(139, 92, 246, 0.12) 0%, transparent 70%),
+    linear-gradient(180deg, rgba(8, 10, 15, 0.88) 0%, rgba(5, 7, 12, 0.96) 100%);
 }
 
 /* Precision Optical AI Iris & Compositor-Only Animations */
@@ -79,6 +88,46 @@
   }
   100% {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes nova-orb-idle {
+  0%,
+  100% {
+    transform: scale(0.97);
+    opacity: 0.86;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes nova-orb-listen {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+
+@keyframes nova-orb-speak {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.84;
+  }
+  35% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(1.02);
+    opacity: 0.92;
   }
 }
 
@@ -131,6 +180,26 @@
   animation: iris-orbit 2.4s linear infinite;
 }
 
+.nova-orb-idle {
+  animation: nova-orb-idle 4.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.nova-orb-listen {
+  animation: nova-orb-listen 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.nova-orb-think {
+  animation: iris-orbit 2s linear infinite;
+  will-change: transform;
+}
+
+.nova-orb-speak {
+  animation: nova-orb-speak 0.92s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
 .eq-bar-1 {
   animation: eq-bar 0.85s ease-in-out infinite;
 }
@@ -174,10 +243,10 @@
     rgba(8, 10, 15, 0.97) 100%
   );
   box-shadow:
-    0 24px 56px -12px rgba(0, 0, 0, 0.8),
-    0 8px 20px -6px rgba(0, 0, 0, 0.54),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-    inset 0 -1px 0 0 rgba(56, 189, 248, 0.06);
+    0 24px 56px -12px rgba(0, 0, 0, 0.82),
+    0 8px 20px -6px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 0 rgba(56, 189, 248, 0.08);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -185,6 +254,10 @@
   .iris-breathe,
   .iris-orbit,
   .iris-orbit-fast,
+  .nova-orb-idle,
+  .nova-orb-listen,
+  .nova-orb-think,
+  .nova-orb-speak,
   .eq-bar-1,
   .eq-bar-2,
   .eq-bar-3,

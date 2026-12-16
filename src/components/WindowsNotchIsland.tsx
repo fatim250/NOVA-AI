@@ -17,6 +17,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   Music2,
   RefreshCw,
   Search,
@@ -33,6 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { JangoCompanion } from "./JangoCompanion";
+import { NovaOrb } from "./nova-ui/NovaOrb";
 import {
   AppsTabView,
   ControlTabView,
@@ -88,6 +90,7 @@ interface WindowsNotchIslandProps {
   onHoverLeave: () => void;
   onToggleExpand: () => void;
   onCollapse: () => void;
+  onMinimizeToDroplet?: () => void;
   onPokeJango: () => void;
   onDoubleClickJango: () => void;
   onHoverJango: (hovering: boolean) => void;
@@ -429,15 +432,21 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                 isExpanded ? "h-12 border-b border-white/8" : isPeek ? "h-[54px]" : "h-[46px]"
               }`}
             >
-              {/* Left: Jango Companion + Media Art / Active Task */}
+              {/* Left: NOVA AI Orb + Interactive Companion + Media / Task */}
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="shrink-0 flex items-center"
+                  className="shrink-0 flex items-center gap-1.5"
                 >
+                  <NovaOrb
+                    state={interactionState}
+                    size={isPeek || isExpanded ? "sm" : "xs"}
+                    onClick={onToggleExpand}
+                    title={`NOVA · ${interactionState}`}
+                  />
                   <JangoCompanion
                     mood={jangoMood}
-                    size={isPeek ? 36 : 32}
+                    size={isPeek ? 32 : 28}
                     isPlayingMusic={isPlaying}
                     isSpeaking={voiceStatus === "speaking"}
                     gpuAccelerated={settings.gpuAcceleratedJango}
@@ -638,17 +647,34 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                 </button>
 
                 {isExpanded && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCollapse();
-                    }}
-                    aria-label="Collapse notch"
-                    className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/14 text-slate-300 transition-colors"
-                  >
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCollapse();
+                      }}
+                      title="Minimize to compact bar"
+                      aria-label="Minimize NOVA island"
+                      className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/14 text-slate-300 transition-colors cursor-pointer"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" />
+                    </button>
+                    {props.onMinimizeToDroplet && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          props.onMinimizeToDroplet?.();
+                        }}
+                        title="Close to ambient droplet"
+                        aria-label="Close NOVA island to droplet"
+                        className="p-1 rounded-lg bg-white/[0.06] hover:bg-rose-500/20 hover:text-rose-200 text-slate-300 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -663,6 +689,32 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                   transition={{ duration: 0.18 }}
                   className="px-4 pt-3 pb-4 space-y-3"
                 >
+                  {/* NOVA Conversation & Task Preview Strip */}
+                  {(speechBubble || liveAssistantCaption || liveUserCaption || props.activeTaskSummary) && (
+                    <div className="rounded-xl bg-[#0D111A]/90 border border-white/[0.08] px-3 py-2 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-sky-300 shrink-0">
+                          {interactionState}
+                        </span>
+                        <span className="text-slate-200 truncate">
+                          {liveAssistantCaption ||
+                            liveUserCaption ||
+                            speechBubble ||
+                            props.activeTaskSummary}
+                        </span>
+                      </div>
+                      {speechBubble && (
+                        <button
+                          type="button"
+                          onClick={onDismissBubble}
+                          className="text-[10.5px] text-slate-400 hover:text-white shrink-0 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {/* 9-Tab Single-Row Navigation */}
                   <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
                     {TABS.map((tab) => {

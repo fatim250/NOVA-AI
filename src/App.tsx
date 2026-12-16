@@ -2200,6 +2200,11 @@ export default function App() {
                 bluetoothEnabled: settings.bluetoothEnabled,
                 darkMode: settings.darkMode,
               },
+              attachedDocuments: userDocuments.map((d) => ({
+                name: d.name,
+                kind: d.kind,
+                preview: (d.rawTextExcerpt || d.contentSummary).slice(0, 1500),
+              })),
             },
           }),
         });
@@ -2592,6 +2597,8 @@ export default function App() {
             : "bg-gradient-to-b from-slate-900/30 via-slate-800/20 to-slate-950/50"
         }`}
       />
+      {/* NOVA 4.4 Atmospheric Cyan & Violet Ambient Stage */}
+      <div className="fixed inset-0 pointer-events-none nova-ambient-stage" />
       {/* Live Display Brightness Veil */}
       <div
         className="fixed inset-0 bg-black pointer-events-none transition-opacity duration-200 z-30"
@@ -2617,6 +2624,7 @@ export default function App() {
             setNotchState((s) => (s === "expanded" ? "collapsed" : "expanded"));
           }}
           onCollapse={() => setNotchState("collapsed")}
+          onMinimizeToDroplet={() => setNotchState("droplet")}
           onPokeJango={() => {
             const lines = [
               "Hey! That tickles.",
@@ -3134,7 +3142,7 @@ export default function App() {
       {/* ACTIVE WINDOWS DESKTOP WORKSPACE WINDOW (Synced with Apps Tab & Fullscreen Hide) */}
       <main
         className={`relative z-10 min-h-screen flex flex-col items-center justify-center transition-all duration-300 ${
-          fullscreenAppActive ? "p-0" : "px-6 pt-24 pb-24"
+          fullscreenAppActive ? "p-0" : "px-3 sm:px-6 pt-20 sm:pt-24 pb-24"
         }`}
       >
         {focusedApp && (
@@ -3178,7 +3186,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* NOVA 4.3 Command Center */}
+            {/* NOVA 4.4 Command Center & Cross-Platform Stage */}
             <NovaCommandCenter
               appVersion={NOVA_APP_VERSION}
               userMemory={userMemory}
@@ -3187,15 +3195,20 @@ export default function App() {
               adaptiveRecommendation={adaptiveRecommendation}
               interactionState={novaInteractionState}
               voiceActive={voiceStatus !== "disconnected"}
+              liveUserCaption={liveUserCaption}
+              liveAssistantCaption={liveAssistantCaption}
               aiBusy={aiBusy}
               providers={providersList}
               activeProvider={providerConfig.activeProvider}
               activeModel={providerConfig.activeModel}
               activeTask={activeAutonomyTask}
               taskHistory={autonomyHistory}
+              scheduledTasks={scheduledTasks}
               proactiveSuggestions={proactiveSuggestions}
               conversations={conversations}
               activityJobs={activityJobs}
+              alerts={alerts}
+              userDocuments={userDocuments}
               workspaceDraft={workspaceDraft}
               onChangeWorkspaceDraft={setWorkspaceDraft}
               onSubmitPrompt={(p) => void handleSubmitAssistantPrompt(p)}
@@ -3229,6 +3242,106 @@ export default function App() {
                 });
               }}
               onInspectTask={(rec) => setActiveAutonomyTask(rec)}
+              onPauseTask={() => {
+                const paused = autonomyEngineRef.current?.pauseActiveTask();
+                if (paused && autonomyEngineRef.current) {
+                  setAutonomyHistory(autonomyEngineRef.current.getHistory());
+                }
+              }}
+              onApproveTask={(hash) =>
+                autonomyEngineRef.current?.respondToPendingApproval(true, hash)
+              }
+              onDeclineTask={(hash) =>
+                autonomyEngineRef.current?.respondToPendingApproval(false, hash)
+              }
+              onCancelOrDismissTask={() => {
+                if (
+                  activeAutonomyTask &&
+                  isTerminalTaskStatus(activeAutonomyTask.status) &&
+                  activeAutonomyTask.status !== "Paused"
+                ) {
+                  setActiveAutonomyTask(null);
+                } else {
+                  autonomyEngineRef.current?.cancelActiveTask();
+                }
+              }}
+              onDiscardTask={(taskId) => {
+                const engine = ensureAutonomyEngine();
+                engine.discardTaskFromHistory(taskId);
+                const nextHistory = engine.getHistory();
+                setAutonomyHistory(nextHistory);
+                if (activeAutonomyTask?.taskId === taskId) {
+                  setActiveAutonomyTask(nextHistory[0] ?? null);
+                }
+              }}
+              onToggleSchedule={(id, enabled) => {
+                scheduleManagerRef.current!.toggle(id, enabled);
+                setScheduledTasks(scheduleManagerRef.current!.list());
+              }}
+              onRunScheduledNow={(item) => {
+                void runAutonomousWorkflow(item.goal).then((res) => {
+                  scheduleManagerRef.current!.recordRun(
+                    item.id,
+                    res.status === "Completed"
+                      ? "Completed"
+                      : res.status === "PartiallyCompleted"
+                      ? "PartiallyCompleted"
+                      : res.status === "Cancelled"
+                      ? "Cancelled"
+                      : "Failed",
+                    res.finalReport
+                  );
+                  setScheduledTasks(scheduleManagerRef.current!.list());
+                });
+              }}
+              onAddUserDocument={(doc) => {
+                setUserDocuments((prev) => [doc, ...prev].slice(0, 6));
+              }}
+              onRemoveUserDocument={(id) => {
+                setUserDocuments((prev) => prev.filter((d) => d.id !== id));
+              }}
+              onSetManualAdaptiveMode={(mode) => {
+                setManualAdaptiveMode(mode);
+                try {
+                  window.localStorage.setItem("nova_adaptive_manual_v43", mode ?? "null");
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+              onTogglePhoneLink={() => {
+                setSettings((s) => {
+                  const nextLinked = !s.phoneLinked;
+                  sayAsJango(
+                    nextLinked
+                      ? `Linked ${s.phoneName} over private local Wi-Fi (${s.phoneBatteryPercent}% battery).`
+                      : "Unlinked phone.",
+                    nextLinked ? "happy" : "neutral",
+                    3800
+                  );
+                  return { ...s, phoneLinked: nextLinked };
+                });
+              }}
+              onFindMyPhone={handleFindMyPhone}
+              onRegeneratePhoneCode={() => {
+                const nextCode = String(Math.floor(100000 + Math.random() * 900000));
+                setSettings((s) => ({ ...s, phonePairingCode: nextCode }));
+                sayAsJango(`Generated new 6-digit Phone Link pairing code: ${nextCode}.`, "neutral", 3200);
+              }}
+              onSetPrivacyScope={(scope, enabled) => {
+                const next = privacyControllerRef.current!.setScope(scope, enabled);
+                setPrivacyState(next);
+              }}
+              onMarkAlertDone={(alert) => {
+                setAlerts((prev) =>
+                  prev.map((a) => (a.id === alert.id ? { ...a, unread: false } : a))
+                );
+                setActiveBanners((prev) => prev.filter((b) => b.id !== alert.id));
+                if (alert.todoId) {
+                  setTodos((prev) =>
+                    prev.map((t) => (t.id === alert.todoId ? { ...t, completed: true } : t))
+                  );
+                }
+              }}
             />
           </motion.section>
         )}

@@ -3767,3 +3767,58 @@ test("NOVA 4.3 UI/UX Transformation: Design System tokens, Command Center, Unifi
   assert.ok(read("WindowsNotchPro/App.xaml").includes('x:Key="AccentVioletBrush"'));
 });
 
+test("NOVA 4.4: AI Orb states, Signature Notch controls, Workspace, Task Center, Mobile view & App wiring", () => {
+  const repoRoot = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+  const orbTsx = read("src/components/nova-ui/NovaOrb.tsx");
+  assert.ok(orbTsx.includes('"idle"'));
+  assert.ok(orbTsx.includes('"listening"'));
+  assert.ok(orbTsx.includes('"thinking"'));
+  assert.ok(orbTsx.includes('"speaking"'));
+  assert.ok(orbTsx.includes("nova-orb-think"));
+
+  const css = read("src/index.css");
+  assert.ok(css.includes(".nova-ambient-stage"));
+  assert.ok(css.includes(".nova-orb-idle"));
+  assert.ok(css.includes(".nova-orb-listen"));
+  assert.ok(css.includes(".nova-orb-think"));
+  assert.ok(css.includes(".nova-orb-speak"));
+
+  const aiWorkspace = read("src/components/NovaAiWorkspaceView.tsx");
+  assert.ok(aiWorkspace.includes("UserProvidedDocument"));
+  assert.ok(aiWorkspace.includes("FileReader"));
+  assert.ok(aiWorkspace.includes("liveUserCaption"));
+  assert.ok(aiWorkspace.includes("onCancelPrompt"));
+
+  const taskCenter = read("src/components/NovaTaskCenterView.tsx");
+  assert.ok(taskCenter.includes("<AutonomyTaskCard"));
+  assert.ok(taskCenter.includes("onPauseTask"));
+  assert.ok(taskCenter.includes("scheduledTasks"));
+
+  const mobileView = read("src/components/NovaMobileExperience.tsx");
+  assert.ok(mobileView.includes("min-h-[44px]"));
+  assert.ok(mobileView.includes('"assistant"'));
+  assert.ok(mobileView.includes('"voice"'));
+  assert.ok(mobileView.includes('"camera"'));
+  assert.ok(mobileView.includes('"devices"'));
+  assert.ok(mobileView.includes("getUserMedia"));
+
+  const island = read("src/components/WindowsNotchIsland.tsx");
+  assert.ok(island.includes("<NovaOrb"));
+  assert.ok(island.includes("onMinimizeToDroplet"));
+
+  const cmdCenter = read("src/components/NovaCommandCenter.tsx");
+  assert.ok(cmdCenter.includes("<NovaAiWorkspaceView"));
+  assert.ok(cmdCenter.includes("<NovaTaskCenterView"));
+  assert.ok(cmdCenter.includes("<NovaMobileExperience"));
+  assert.ok(cmdCenter.includes("intelligencePanels"));
+  assert.ok(cmdCenter.includes("Developer Intelligence"));
+  assert.ok(cmdCenter.includes("Messaging Intelligence"));
+
+  const appTsx = read("src/App.tsx");
+  assert.ok(appTsx.includes("nova-ambient-stage"));
+  assert.ok(appTsx.includes("onMinimizeToDroplet="));
+  assert.ok(appTsx.includes("attachedDocuments"));
+  assert.ok(appTsx.includes("onSetManualAdaptiveMode="));
+});
+
