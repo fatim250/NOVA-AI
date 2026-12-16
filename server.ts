@@ -806,6 +806,7 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
+      "RELEASE_NOTES_v4.4.0.md",
       "RELEASE_NOTES_v4.3.0.md",
       "RELEASE_NOTES_v4.2.0.md",
       "RELEASE_NOTES_v4.1.0.md",
@@ -860,23 +861,23 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "4.3.0", files });
+    res.json({ version: "4.4.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "4.3.0",
-      latestVersion: "4.3.0",
+      currentVersion: "4.4.0",
+      latestVersion: "4.4.0",
       upToDate: true,
-      releaseName: "NOVA-AI 4.3.0 — Adaptive Intelligence, Verified Autonomy & Signature UI",
+      releaseName: "NOVA-AI 4.4.0 — Master Visual Recreation & Cross-Platform AI Experience",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Adaptive Intelligence Workspace: context-driven transitions across Coding, Communication, Study, Productivity, Media, Focus, and Private modes with transparent transition reasons and manual override",
-        "Verified Autonomy Timeline: inspects original goal, interpreted objective, plan steps, permission level, payload-bound approvals, pause/cancel/resume controls, and real tool verification evidence",
-        "NOVA Signature UI & Interaction: unified deep-graphite command center, cyan/violet state aura, inline workspace settings, and live cancellation on WPF + Web",
-        "Built atop v4.2.0 Personal Messaging Intelligence (official Meta connectors + visible window assistant), 6-category structured memory, and multi-provider AI routing",
+        "Master Visual Recreation & NOVA AI Orb: deep-graphite smoked-glass environment with cyan/violet ambient lighting and compositor-only Idle, Listening, Thinking, and Speaking orb states",
+        "Signature Notch & Desktop Stage: horizontal Dynamic Island pill with orb, conversation preview, minimize-to-droplet, plus dedicated Command Center, AI Workspace, and Task Center views",
+        "Cross-Device Mobile Experience: thumb-zone 4-tab layout (Assistant, Voice, Camera, Devices), 44px+ touch targets, live browser camera preview, and Phone Link pairing",
+        "Built atop v4.3.0 Adaptive Intelligence Workspace, Verified Autonomy Timeline, Personal Messaging Intelligence, and 6-category structured memory",
       ],
     });
   });
@@ -1387,7 +1388,7 @@ async function startServer() {
   app.get("/api/providers/status", async (_req, res) => {
     const geminiDiscovery = await fetchDynamicGeminiModels(false);
     res.json({
-      version: "4.3.0",
+      version: "4.4.0",
       providers: getServerProviderCatalog(geminiDiscovery.models, geminiDiscovery.source),
       checkedAt: new Date().toISOString(),
     });
@@ -1493,7 +1494,7 @@ async function startServer() {
 
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "NOVA-AI-Updater/4.3.0",
+      "User-Agent": "NOVA-AI-Updater/4.4.0",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     const ghToken = process.env.GITHUB_TOKEN?.trim();
@@ -1654,7 +1655,7 @@ async function startServer() {
     const installedVersion =
       typeof req.query.installedVersion === "string" && parseSemVer(req.query.installedVersion)
         ? req.query.installedVersion.trim().replace(/^v/i, "")
-        : "4.3.0";
+        : "4.4.0";
     const force = req.query.force === "1" || req.query.force === "true";
 
     const cachedEntry = updateCache.get(channel);
@@ -2684,7 +2685,7 @@ Live desktop state: ${contextSummary}`;
     const ai = getGeminiClient();
     res.json({
       brand: "NOVA-AI — Your computer. Your assistant. Your control.",
-      version: "4.3.0",
+      version: "4.4.0",
       runtimeRole: "web_simulator_and_api_backend",
       nativeWindowsExecution: false,
       sdk: "@google/genai",
@@ -3756,7 +3757,7 @@ Live desktop state: ${contextSummary}`;
     res.json({
       ok: true,
       brand: "NOVA — Independent AI Desktop Workspace",
-      version: "4.3.0",
+      version: "4.4.0",
       diagnostics: serverNovaCore.getDiagnosticsSnapshot(),
     });
   });

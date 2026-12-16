@@ -12,10 +12,10 @@
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>WindowsNotch</AssemblyName>
     <RootNamespace>WindowsNotch</RootNamespace>
-    <Version>4.3.0</Version>
-    <AssemblyVersion>4.3.0.0</AssemblyVersion>
-    <FileVersion>4.3.0.0</FileVersion>
-    <InformationalVersion>4.3.0-adaptive-autonomy-ui</InformationalVersion>
+    <Version>4.4.0</Version>
+    <AssemblyVersion>4.4.0.0</AssemblyVersion>
+    <FileVersion>4.4.0.0</FileVersion>
+    <InformationalVersion>4.4.0-master-visual-crossplatform</InformationalVersion>
     <Product>Windows Notch</Product>
     <Company>Windows Notch Contributors</Company>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

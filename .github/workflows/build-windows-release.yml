@@ -1,4 +1,4 @@
-name: Build NOVA-AI v4.3.0 Windows Release (x64)
+name: Build NOVA-AI v4.4.0 Windows Release (x64)
 
 on:
   push:
@@ -13,10 +13,10 @@ jobs:
   build-win-x64:
     runs-on: windows-latest
     env:
-      RELEASE_VERSION: 4.3.0
-      RELEASE_TAG: v4.3.0
-      RELEASE_NAME: NOVA-WindowsNotch-v4.3.0-win-x64
-      PRO_RELEASE_NAME: NOVA-WindowsNotchPro-v4.3.0-win-x64
+      RELEASE_VERSION: 4.4.0
+      RELEASE_TAG: v4.4.0
+      RELEASE_NAME: NOVA-WindowsNotch-v4.4.0-win-x64
+      PRO_RELEASE_NAME: NOVA-WindowsNotchPro-v4.4.0-win-x64
 
     steps:
       - name: Checkout repository
@@ -32,7 +32,7 @@ jobs:
           $channel = if ($isPre) { "prerelease" } else { "stable" }
           $wnName = "NOVA-WindowsNotch-v$ver-win-x64"
           $proName = "NOVA-WindowsNotchPro-v$ver-win-x64"
-          $notesFile = if (Test-Path "RELEASE_NOTES_v$ver.md") { "RELEASE_NOTES_v$ver.md" } else { "RELEASE_NOTES_v4.3.0.md" }
+          $notesFile = if (Test-Path "RELEASE_NOTES_v$ver.md") { "RELEASE_NOTES_v$ver.md" } else { "RELEASE_NOTES_v4.4.0.md" }
 
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append

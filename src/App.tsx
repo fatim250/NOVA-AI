@@ -163,7 +163,7 @@ export default function App() {
       });
       memoryManagerRef.current.addEntry({
         category: "projects",
-        title: "NOVA-AI v4.3.0",
+        title: "NOVA-AI v4.4.0",
         content: "Windows desktop assistant with dual WPF builds (WindowsNotch & WindowsNotchPro), Adaptive Intelligence Workspace, Verified Autonomy Timeline, Personal Messaging Intelligence, and Signature UI.",
         source: "user_explicit",
         approvedByUser: true,

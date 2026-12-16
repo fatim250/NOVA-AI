@@ -500,7 +500,7 @@
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="NOVA Update Center · WindowsNotchPro" Foreground="#F8FAFC" FontSize="11.5" FontWeight="SemiBold" />
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v4.3.0" Foreground="#CBD5E1" FontSize="10" Margin="0,0,10,0" />
+                                                <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v4.4.0" Foreground="#CBD5E1" FontSize="10" Margin="0,0,10,0" />
                                                 <TextBlock x:Name="ProUpdateLatestText" Text="Latest: —" Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,0,10,0" />
                                                 <TextBlock x:Name="ProUpdateLastCheckText" Text="Last check: Never" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
                                             </StackPanel>
