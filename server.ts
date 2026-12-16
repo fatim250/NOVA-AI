@@ -806,6 +806,7 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
+      "RELEASE_NOTES_v4.4.1.md",
       "RELEASE_NOTES_v4.4.0.md",
       "RELEASE_NOTES_v4.3.0.md",
       "RELEASE_NOTES_v4.2.0.md",
@@ -861,23 +862,23 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "4.4.0", files });
+    res.json({ version: "4.4.1", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "4.4.0",
-      latestVersion: "4.4.0",
+      currentVersion: "4.4.1",
+      latestVersion: "4.4.1",
       upToDate: true,
-      releaseName: "NOVA-AI 4.4.0 — Master Visual Recreation & Cross-Platform AI Experience",
+      releaseName: "NOVA-AI 4.4.1 — Signature Notch Redesign & Cross-Device HUD",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Master Visual Recreation & NOVA AI Orb: deep-graphite smoked-glass environment with cyan/violet ambient lighting and compositor-only Idle, Listening, Thinking, and Speaking orb states",
-        "Signature Notch & Desktop Stage: horizontal Dynamic Island pill with orb, conversation preview, minimize-to-droplet, plus dedicated Command Center, AI Workspace, and Task Center views",
-        "Cross-Device Mobile Experience: thumb-zone 4-tab layout (Assistant, Voice, Camera, Devices), 44px+ touch targets, live browser camera preview, and Phone Link pairing",
-        "Built atop v4.3.0 Adaptive Intelligence Workspace, Verified Autonomy Timeline, Personal Messaging Intelligence, and 6-category structured memory",
+        "Signature Notch Compact Pill: dual cyan-violet rim glow with expressive Jango eyes, center lyric + mirrored neon waveform, and right-anchored luminous NOVA AI Orb",
+        "Expanded Weather & Media Banner: atmospheric sky-to-obsidian weather/media header with live temperature, track transport controls, and symmetric audio waveform",
+        "Mobile Vision HUD & Camera Frame: concentric cyan HUD orbital rings on the NOVA AI Orb and viewfinder framing brackets",
+        "Preserves v4.4.0 / v4.3.0 Adaptive Intelligence Workspace, Verified Autonomy Timeline, and Personal Messaging Intelligence",
       ],
     });
   });
@@ -1388,7 +1389,7 @@ async function startServer() {
   app.get("/api/providers/status", async (_req, res) => {
     const geminiDiscovery = await fetchDynamicGeminiModels(false);
     res.json({
-      version: "4.4.0",
+      version: "4.4.1",
       providers: getServerProviderCatalog(geminiDiscovery.models, geminiDiscovery.source),
       checkedAt: new Date().toISOString(),
     });
@@ -1494,7 +1495,7 @@ async function startServer() {
 
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "NOVA-AI-Updater/4.4.0",
+      "User-Agent": "NOVA-AI-Updater/4.4.1",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     const ghToken = process.env.GITHUB_TOKEN?.trim();
@@ -1655,7 +1656,7 @@ async function startServer() {
     const installedVersion =
       typeof req.query.installedVersion === "string" && parseSemVer(req.query.installedVersion)
         ? req.query.installedVersion.trim().replace(/^v/i, "")
-        : "4.4.0";
+        : "4.4.1";
     const force = req.query.force === "1" || req.query.force === "true";
 
     const cachedEntry = updateCache.get(channel);
@@ -2685,7 +2686,7 @@ Live desktop state: ${contextSummary}`;
     const ai = getGeminiClient();
     res.json({
       brand: "NOVA-AI — Your computer. Your assistant. Your control.",
-      version: "4.4.0",
+      version: "4.4.1",
       runtimeRole: "web_simulator_and_api_backend",
       nativeWindowsExecution: false,
       sdk: "@google/genai",
@@ -3757,7 +3758,7 @@ Live desktop state: ${contextSummary}`;
     res.json({
       ok: true,
       brand: "NOVA — Independent AI Desktop Workspace",
-      version: "4.4.0",
+      version: "4.4.1",
       diagnostics: serverNovaCore.getDiagnosticsSnapshot(),
     });
   });

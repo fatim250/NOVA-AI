@@ -140,10 +140,10 @@ export const NovaMobileExperience: React.FC<NovaMobileExperienceProps> = ({
 
   const phoneShell = (
     <div className="w-full max-w-[390px] mx-auto rounded-[38px] bg-[#06080D] border border-white/[0.16] shadow-[0_30px_80px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col min-h-[640px] max-h-[720px]">
-      {/* Compact Top Mobile Dynamic Notch Bar (<= 56px) */}
+      {/* Compact Top Mobile Dynamic Notch Bar with Cyan HUD Reticle Orb */}
       <div className="px-4 pt-3 pb-2.5 flex items-center justify-between gap-2 bg-[#090C13]/95 border-b border-white/[0.07]">
-        <div className="flex items-center gap-2 min-w-0">
-          <NovaOrb state={interactionState} size="xs" />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <NovaOrb state={interactionState} size="sm" hudRings />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-white tracking-tight truncate">
               NOVA Mobile
@@ -309,35 +309,65 @@ export const NovaMobileExperience: React.FC<NovaMobileExperienceProps> = ({
 
         {mobileTab === "camera" && (
           <div className="space-y-4">
-            <div className="rounded-2xl overflow-hidden bg-[#0B0F18] border border-white/[0.1] aspect-[4/3] flex items-center justify-center relative">
+            <div className="rounded-2xl overflow-hidden bg-[#070A10] border border-white/[0.12] aspect-[4/3] flex flex-col justify-between relative">
+              {/* Top HUD Orb Reticle Inside Viewfinder */}
+              <div className="relative z-10 flex items-center justify-between px-3 pt-2.5">
+                <span className="text-[10px] font-mono text-cyan-300/85 tracking-wider uppercase">
+                  NOVA Vision HUD
+                </span>
+                <NovaOrb state={interactionState} size="xs" hudRings />
+              </div>
+
               {cameraActive ? (
                 <video
                   ref={videoRef}
                   autoPlay
                   muted
                   playsInline
-                  className="w-full h-full object-cover"
+                  className="absolute inset-0 w-full h-full object-cover"
                 />
               ) : (
-                <div className="p-5 text-center space-y-2">
-                  <Camera className="w-7 h-7 text-sky-400 mx-auto" />
+                <div className="relative z-10 px-5 text-center space-y-1.5 my-auto">
+                  <Camera className="w-6 h-6 text-sky-400 mx-auto" />
                   <div className="text-xs font-medium text-white">Camera &amp; Visual Context</div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
                     {cameraError ||
-                      "Enable local camera preview with explicit consent. Zero frames leave your device unless you ask NOVA."}
+                      "Tap shutter below for local preview. Zero frames leave your device unless you ask NOVA."}
                   </p>
                 </div>
               )}
-            </div>
 
-            <button
-              type="button"
-              onClick={() => void toggleMobileCamera()}
-              className="w-full min-h-[46px] rounded-2xl bg-sky-500/22 hover:bg-sky-500/32 border border-sky-400/40 text-xs font-medium text-white inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              {cameraActive ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
-              <span>{cameraActive ? "Stop Camera Preview" : "Enable Camera Preview"}</span>
-            </button>
+              {/* Viewfinder Corner Framing Brackets & Center Focus Reticle */}
+              <div aria-hidden="true" className="pointer-events-none absolute inset-5">
+                <span className="absolute top-0 left-0 w-3.5 h-3.5 border-t-2 border-l-2 border-cyan-300/55" />
+                <span className="absolute top-0 right-0 w-3.5 h-3.5 border-t-2 border-r-2 border-cyan-300/55" />
+                <span className="absolute bottom-0 left-0 w-3.5 h-3.5 border-b-2 border-l-2 border-cyan-300/55" />
+                <span className="absolute bottom-0 right-0 w-3.5 h-3.5 border-b-2 border-r-2 border-cyan-300/55" />
+                <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-6 h-6 border border-white/25" />
+              </div>
+
+              {/* Bottom Shutter Control Strip */}
+              <div className="relative z-10 bg-black/55 backdrop-blur-sm px-4 py-2.5 flex items-center justify-between border-t border-white/[0.08]">
+                <span className="text-[10px] font-mono text-slate-300">
+                  {cameraActive ? "LIVE" : "STANDBY"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void toggleMobileCamera()}
+                  aria-label={cameraActive ? "Stop Camera Preview" : "Enable Camera Preview"}
+                  className={`w-10 h-10 rounded-full border-2 flex items-center justify-center cursor-pointer transition-transform active:scale-95 ${
+                    cameraActive
+                      ? "bg-rose-500 border-white text-white"
+                      : "bg-white border-slate-300 text-slate-900"
+                  }`}
+                >
+                  {cameraActive ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+                </button>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {cameraActive ? "LOCAL" : "OFF"}
+                </span>
+              </div>
+            </div>
 
             <div className="rounded-2xl bg-[#10141F] border border-white/[0.08] p-3.5 space-y-2.5">
               <div className="text-xs font-semibold text-white">Context Permissions</div>

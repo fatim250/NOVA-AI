@@ -17,12 +17,11 @@
     <!-- SMOKED-GLASS DYNAMIC ISLAND PILL (CornerRadius="22")             -->
     <!-- ================================================================ -->
     <Border x:Name="NotchShell"
-            Width="416"
-            Height="46"
-            CornerRadius="22"
+            Width="448"
+            Height="50"
+            CornerRadius="25"
             Background="{StaticResource SmokedGlassBrush}"
-            BorderBrush="{StaticResource GlassBorderBrush}"
-            BorderThickness="1"
+            BorderThickness="1.2"
             AllowDrop="True"
             RenderTransformOrigin="0.5,0.0"
             DragOver="NotchShell_DragOver"
@@ -30,8 +29,15 @@
             MouseEnter="NotchShell_MouseEnter"
             MouseLeave="NotchShell_MouseLeave"
             MouseLeftButtonUp="NotchShell_MouseLeftButtonUp">
+      <Border.BorderBrush>
+        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+          <GradientStop Color="#7738BDF8" Offset="0.0"/>
+          <GradientStop Color="#38FFFFFF" Offset="0.5"/>
+          <GradientStop Color="#888B5CF6" Offset="1.0"/>
+        </LinearGradientBrush>
+      </Border.BorderBrush>
       <Border.Effect>
-        <DropShadowEffect BlurRadius="28" ShadowDepth="8" Opacity="0.60" Color="#000000"/>
+        <DropShadowEffect BlurRadius="30" ShadowDepth="8" Opacity="0.65" Color="#1E1B4B"/>
       </Border.Effect>
       <Border.RenderTransform>
         <TransformGroup>
@@ -191,27 +197,27 @@
             <StackPanel x:Name="PillRightCluster" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
               <!-- 5-Bar Lightweight Compositor Audio / Voice Activity Visualizer -->
               <StackPanel x:Name="MediaEqPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0" Visibility="Collapsed">
-                <Border x:Name="EqBar1" Width="2.5" Height="14" CornerRadius="1.2" Background="#E69A6B" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                <Border x:Name="EqBar1" Width="2.5" Height="14" CornerRadius="1.2" Background="#38BDF8" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
                   <Border.RenderTransform>
                     <ScaleTransform x:Name="EqScale1" ScaleY="0.45"/>
                   </Border.RenderTransform>
                 </Border>
-                <Border x:Name="EqBar2" Width="2.5" Height="14" CornerRadius="1.2" Background="#F2AC7E" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                <Border x:Name="EqBar2" Width="2.5" Height="14" CornerRadius="1.2" Background="#7DD3FC" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
                   <Border.RenderTransform>
                     <ScaleTransform x:Name="EqScale2" ScaleY="0.80"/>
                   </Border.RenderTransform>
                 </Border>
-                <Border x:Name="EqBar3" Width="2.5" Height="14" CornerRadius="1.2" Background="#E69A6B" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                <Border x:Name="EqBar3" Width="2.5" Height="14" CornerRadius="1.2" Background="#818CF8" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
                   <Border.RenderTransform>
                     <ScaleTransform x:Name="EqScale3" ScaleY="1.0"/>
                   </Border.RenderTransform>
                 </Border>
-                <Border x:Name="EqBar4" Width="2.5" Height="14" CornerRadius="1.2" Background="#F2AC7E" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                <Border x:Name="EqBar4" Width="2.5" Height="14" CornerRadius="1.2" Background="#A78BFA" Margin="0,0,2,0" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
                   <Border.RenderTransform>
                     <ScaleTransform x:Name="EqScale4" ScaleY="0.65"/>
                   </Border.RenderTransform>
                 </Border>
-                <Border x:Name="EqBar5" Width="2.5" Height="14" CornerRadius="1.2" Background="#E69A6B" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
+                <Border x:Name="EqBar5" Width="2.5" Height="14" CornerRadius="1.2" Background="#C084FC" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1.0">
                   <Border.RenderTransform>
                     <ScaleTransform x:Name="EqScale5" ScaleY="0.50"/>
                   </Border.RenderTransform>
@@ -264,6 +270,29 @@
                       Margin="7,0,0,0"
                       FontSize="10.5"
                       ToolTip="Talk with the Notch (Gemini Live · Ctrl+Alt+T or 4 claps)"/>
+
+              <!-- Right-anchored Luminous NOVA AI Orb -->
+              <Border x:Name="NovaPillOrbHost"
+                      Width="26"
+                      Height="26"
+                      CornerRadius="13"
+                      Margin="6,0,0,0"
+                      Background="#14FFFFFF"
+                      BorderBrush="#44A78BFA"
+                      BorderThickness="1"
+                      VerticalAlignment="Center"
+                      ToolTip="NOVA AI Orb · v4.4.1">
+                <Ellipse Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Ellipse.Fill>
+                    <RadialGradientBrush Center="0.32,0.28" GradientOrigin="0.32,0.28" RadiusX="0.72" RadiusY="0.72">
+                      <GradientStop Color="#F0F9FF" Offset="0.0"/>
+                      <GradientStop Color="#38BDF8" Offset="0.38"/>
+                      <GradientStop Color="#C084FC" Offset="0.74"/>
+                      <GradientStop Color="#1E1B4B" Offset="1.0"/>
+                    </RadialGradientBrush>
+                  </Ellipse.Fill>
+                </Ellipse>
+              </Border>
 
               <Button x:Name="RoamQuickBtn"
                       Content="🤖 Roam"
@@ -680,7 +709,7 @@
                   <!-- Row 4: Weather (🌦), Christmas (🎄), Phone Link, Watch Screen, Camera, Break, Privacy, Wi-Fi, BT & Check Updates -->
                   <Border BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,2,0,6">
                     <DockPanel>
-                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v4.4.0 · Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0" ToolTip="Open Update Center and check GitHub Releases for verified WindowsNotch updates"/>
+                      <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Content="v4.4.1 · Updates" Click="CheckUpdates_Click" Style="{StaticResource GlassButtonStyle}" Padding="9,4" FontSize="11" Margin="6,0,0,0" ToolTip="Open Update Center and check GitHub Releases for verified WindowsNotch updates"/>
                       <WrapPanel VerticalAlignment="Center">
                         <Button x:Name="TileWeatherBackdrop" Tag="WeatherBackdropEnabled" Content="🌦 Weather: ON" Click="ControlTile_Click" Style="{StaticResource AccentButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,3" ToolTip="Toggle live local weather backdrop on Privacy, Standby Clock, and Break screens"/>
                         <Button x:Name="TileChristmasScene" Tag="ChristmasSceneEnabled" Content="🎄 Christmas: ON" Click="ControlTile_Click" Style="{StaticResource EmeraldButtonStyle}" Padding="8,4" FontSize="11" Margin="0,0,5,3" ToolTip="Toggle December Christmas lights, tree, snowbank, and Jango's Santa hat"/>
@@ -803,7 +832,7 @@
                         <StackPanel VerticalAlignment="Center">
                           <TextBlock Text="🔄 NOVA Update Center · WindowsNotch" Foreground="{StaticResource PrimaryInkBrush}" FontSize="11.5" FontWeight="SemiBold"/>
                           <StackPanel Orientation="Horizontal">
-                            <TextBlock x:Name="UpdateInstalledVersionText" Text="Installed: v4.4.0" Foreground="{StaticResource SecondaryInkBrush}" FontSize="10" Margin="0,0,10,0"/>
+                            <TextBlock x:Name="UpdateInstalledVersionText" Text="Installed: v4.4.1" Foreground="{StaticResource SecondaryInkBrush}" FontSize="10" Margin="0,0,10,0"/>
                             <TextBlock x:Name="UpdateLatestVersionText" Text="Latest: —" Foreground="{StaticResource MutedInkBrush}" FontSize="10" Margin="0,0,10,0"/>
                             <TextBlock x:Name="UpdateLastCheckedText" Text="Last check: Never" Foreground="{StaticResource MutedInkBrush}" FontSize="10"/>
                           </StackPanel>

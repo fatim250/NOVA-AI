@@ -6,6 +6,7 @@ export type NovaOrbSize = "xs" | "sm" | "md" | "lg";
 interface NovaOrbProps {
   state?: NovaOrbState;
   size?: NovaOrbSize;
+  hudRings?: boolean;
   onClick?: () => void;
   title?: string;
   ariaLabel?: string;
@@ -13,20 +14,21 @@ interface NovaOrbProps {
 }
 
 const SIZE_MAP: Record<NovaOrbSize, { box: number; core: number; ring: number }> = {
-  xs: { box: 24, core: 14, ring: 22 },
-  sm: { box: 32, core: 18, ring: 30 },
-  md: { box: 44, core: 26, ring: 40 },
-  lg: { box: 84, core: 52, ring: 78 },
+  xs: { box: 26, core: 16, ring: 24 },
+  sm: { box: 36, core: 24, ring: 34 },
+  md: { box: 48, core: 32, ring: 44 },
+  lg: { box: 88, core: 56, ring: 82 },
 };
 
 /**
  * Reusable NOVA AI Orb:
- * Layered luminous cyan/violet optical core with 4 lightweight compositor-only states
+ * Layered luminous cyan/magenta/violet optical core with 4 lightweight compositor-only states
  * (idle, listening, thinking, speaking) safe for modest Windows & mobile GPUs.
  */
 export const NovaOrb: React.FC<NovaOrbProps> = ({
   state = "idle",
   size = "sm",
+  hudRings = false,
   onClick,
   title,
   ariaLabel,
@@ -36,21 +38,21 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
 
   const haloColor =
     state === "speaking"
-      ? "rgba(52, 211, 153, 0.34)"
+      ? "rgba(52, 211, 153, 0.40)"
       : state === "thinking"
-      ? "rgba(139, 92, 246, 0.38)"
+      ? "rgba(168, 85, 247, 0.44)"
       : state === "listening"
-      ? "rgba(56, 189, 248, 0.42)"
-      : "rgba(56, 189, 248, 0.24)";
+      ? "rgba(56, 189, 248, 0.48)"
+      : "rgba(96, 165, 250, 0.34)";
 
   const coreGradient =
     state === "speaking"
-      ? "radial-gradient(circle at 32% 28%, #ecfeff 0%, #34d399 42%, #0ea5e9 78%, #1e1b4b 100%)"
+      ? "radial-gradient(circle at 30% 26%, #f0fdfa 0%, #34d399 34%, #38bdf8 66%, #4f46e5 100%)"
       : state === "thinking"
-      ? "radial-gradient(circle at 32% 28%, #f5f3ff 0%, #8b5cf6 46%, #38bdf8 82%, #0f172a 100%)"
+      ? "radial-gradient(circle at 30% 26%, #faf5ff 0%, #c084fc 36%, #38bdf8 70%, #1e1b4b 100%)"
       : state === "listening"
-      ? "radial-gradient(circle at 32% 28%, #f0f9ff 0%, #38bdf8 46%, #6366f1 84%, #0f172a 100%)"
-      : "radial-gradient(circle at 32% 28%, #e0f2fe 0%, #38bdf8 40%, #8b5cf6 82%, #0b1020 100%)";
+      ? "radial-gradient(circle at 30% 26%, #f0f9ff 0%, #38bdf8 38%, #a855f7 74%, #1e1b4b 100%)"
+      : "radial-gradient(circle at 30% 26%, #f0f9ff 0%, #38bdf8 34%, #c084fc 68%, #4338ca 92%, #0f172a 100%)";
 
   const animClass =
     state === "listening"
@@ -78,17 +80,27 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
         }}
       />
 
+      {/* Concentric Cyan HUD Reticle Ring (used on Phone / Camera HUD & hero) */}
+      {hudRings && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-[-4px] rounded-full border border-dashed border-cyan-300/45 nova-hud-reticle pointer-events-none"
+        />
+      )}
+
       {/* Precision orbital rim (rotates smoothly when thinking, pulses when listening/speaking) */}
       <span
         aria-hidden="true"
         className={`absolute rounded-full border ${
           state === "thinking"
-            ? "nova-orb-think border-violet-300/60 border-t-sky-300 border-r-transparent"
+            ? "nova-orb-think border-violet-300/65 border-t-sky-300 border-r-transparent"
             : state === "listening"
-            ? "nova-orb-listen border-sky-300/65"
+            ? "nova-orb-listen border-sky-300/70"
             : state === "speaking"
-            ? "nova-orb-speak border-emerald-300/65"
-            : "border-white/15"
+            ? "nova-orb-speak border-emerald-300/70"
+            : hudRings
+            ? "border-cyan-300/40"
+            : "border-white/20"
         }`}
         style={{ width: dims.ring, height: dims.ring }}
       />
@@ -96,7 +108,7 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       {/* Layered Optical Glass Core */}
       <span
         aria-hidden="true"
-        className={`relative rounded-full border border-white/30 shadow-[inset_0_1px_2px_rgba(255,255,255,0.55)] ${
+        className={`relative rounded-full border border-white/35 shadow-[inset_0_1px_2px_rgba(255,255,255,0.62)] ${
           state === "idle" ? "nova-orb-idle" : ""
         }`}
         style={{

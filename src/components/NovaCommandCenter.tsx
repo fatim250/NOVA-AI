@@ -381,6 +381,9 @@ export const NovaCommandCenter: React.FC<NovaCommandCenterProps> = ({
           {/* Hero Greeting + Readiness Strip */}
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div className="space-y-1.5 min-w-0">
+              <div className="text-[11px] font-mono tracking-wide text-sky-300/90">
+                NOVA — See. Talk. Call. Connect. · Windows · Android · Linux
+              </div>
               <h1 className="text-2xl md:text-[30px] font-semibold tracking-tight text-white leading-tight [text-wrap:balance]">
                 {getGreeting()}, {userMemory.name || "Operator"}.
               </h1>

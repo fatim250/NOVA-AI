@@ -120,7 +120,7 @@ function nowClock(): string {
 
 export default function App() {
   // Core Notch State Machine: droplet -> collapsed -> peek -> expanded -> hidden
-  const [notchState, setNotchState] = useState<NotchState>("droplet");
+  const [notchState, setNotchState] = useState<NotchState>("collapsed");
   const [activeTab, setActiveTab] = useState<NotchTabId>("media");
   const [jangoMood, setJangoMood] = useState<JangoMood>("happy");
   const [speechBubble, setSpeechBubble] = useState("");
@@ -163,7 +163,7 @@ export default function App() {
       });
       memoryManagerRef.current.addEntry({
         category: "projects",
-        title: "NOVA-AI v4.4.0",
+        title: "NOVA-AI v4.4.1",
         content: "Windows desktop assistant with dual WPF builds (WindowsNotch & WindowsNotchPro), Adaptive Intelligence Workspace, Verified Autonomy Timeline, Personal Messaging Intelligence, and Signature UI.",
         source: "user_explicit",
         approvedByUser: true,

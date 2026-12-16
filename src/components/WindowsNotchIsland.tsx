@@ -9,6 +9,7 @@ import {
   Check,
   CheckSquare,
   ChevronUp,
+  Cloud,
   Copy,
   Edit3,
   FolderKanban,
@@ -19,9 +20,13 @@ import {
   MicOff,
   Minimize2,
   Music2,
+  Pause,
+  Play,
   RefreshCw,
   Search,
   Send,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -392,18 +397,18 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
         initial={{ width: 34, height: 34, borderRadius: 999, y: -14, opacity: 0.7 }}
         animate={
           isDroplet
-            ? { width: 36, height: 36, borderRadius: 999, y: 0, opacity: 1 }
+            ? { width: 38, height: 38, borderRadius: 999, y: 0, opacity: 1 }
             : isExpanded
-            ? { width: "min(94vw, 760px)", height: "auto", borderRadius: 26, y: 0, opacity: 1 }
+            ? { width: "min(94vw, 760px)", height: "auto", borderRadius: 28, y: 0, opacity: 1 }
             : isPeek
-            ? { width: "min(92vw, 520px)", height: 54, borderRadius: 27, y: 0, opacity: 1 }
-            : { width: "min(90vw, 448px)", height: 46, borderRadius: 23, y: 0, opacity: 1 }
+            ? { width: "min(92vw, 548px)", height: 64, borderRadius: 32, y: 0, opacity: 1 }
+            : { width: "min(92vw, 492px)", height: 58, borderRadius: 29, y: 0, opacity: 1 }
         }
         transition={{
           duration: 0.34,
           ease: [0.16, 1, 0.3, 1],
         }}
-        className={`pointer-events-auto relative overflow-hidden bg-[#080A0F]/94 backdrop-blur-2xl border shadow-[0_22px_58px_rgba(0,0,0,0.7)] transition-colors ${
+        className={`pointer-events-auto relative overflow-hidden nova-notch-aura backdrop-blur-2xl border transition-colors ${
           pillDragOver
             ? "border-sky-400/80 ring-2 ring-sky-400/30"
             : adaptiveModeAccentBorder
@@ -411,11 +416,11 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
       >
         {isDroplet ? (
           <div className="w-full h-full flex items-center justify-center">
-            <div className="w-3 h-3 rounded-full bg-sky-400/80" />
+            <NovaOrb state={interactionState} size="xs" />
           </div>
         ) : (
           <div className="flex flex-col">
-            {/* TOP COMPACT PILL ROW */}
+            {/* TOP SIGNATURE PILL ROW: Left Jango Eyes | Center Lyric + Mirrored Waveform | Right NOVA Orb */}
             <div
               onClick={() => {
                 if (!isExpanded) onToggleExpand();
@@ -428,25 +433,19 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                   onToggleExpand();
                 }
               }}
-              className={`flex items-center justify-between gap-2.5 px-3.5 cursor-pointer ${
-                isExpanded ? "h-12 border-b border-white/8" : isPeek ? "h-[54px]" : "h-[46px]"
+              className={`flex items-center justify-between gap-3 px-3.5 cursor-pointer ${
+                isExpanded ? "h-[54px] border-b border-white/10" : isPeek ? "h-[64px]" : "h-[58px]"
               }`}
             >
-              {/* Left: NOVA AI Orb + Interactive Companion + Media / Task */}
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="shrink-0 flex items-center gap-1.5"
-                >
-                  <NovaOrb
-                    state={interactionState}
-                    size={isPeek || isExpanded ? "sm" : "xs"}
-                    onClick={onToggleExpand}
-                    title={`NOVA · ${interactionState}`}
-                  />
+              {/* Left: Luminous Jango Companion Eyes */}
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="shrink-0 flex items-center gap-2"
+              >
+                <div className="rounded-2xl bg-[#05070B]/95 border border-white/[0.12] px-1.5 py-0.5 flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
                   <JangoCompanion
                     mood={jangoMood}
-                    size={isPeek ? 32 : 28}
+                    size={isPeek ? 36 : 32}
                     isPlayingMusic={isPlaying}
                     isSpeaking={voiceStatus === "speaking"}
                     gpuAccelerated={settings.gpuAcceleratedJango}
@@ -456,166 +455,94 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                     onHoverChange={onHoverJango}
                   />
                 </div>
+              </div>
 
-                {/* NOVA Signature Voice Activity Visualizer (Compositor-Only transform/opacity when Listening or Speaking) */}
-                {(interactionState === "listening" || interactionState === "speaking") && (
-                  <div
-                    className="flex items-center gap-[2.5px] h-4 px-1 shrink-0"
-                    aria-label={interactionState === "speaking" ? "NOVA speaking waveform" : "NOVA listening waveform"}
-                  >
-                    <span className={`w-[2.5px] h-2.5 rounded-full nova-wave-1 ${interactionState === "speaking" ? "bg-emerald-400" : "bg-sky-400"}`} />
-                    <span className={`w-[2.5px] h-4 rounded-full nova-wave-2 ${interactionState === "speaking" ? "bg-emerald-300" : "bg-cyan-300"}`} />
-                    <span className={`w-[2.5px] h-3 rounded-full nova-wave-3 ${interactionState === "speaking" ? "bg-emerald-400" : "bg-sky-400"}`} />
-                    <span className={`w-[2.5px] h-4 rounded-full nova-wave-4 ${interactionState === "speaking" ? "bg-teal-300" : "bg-cyan-300"}`} />
-                    <span className={`w-[2.5px] h-2 rounded-full nova-wave-5 ${interactionState === "speaking" ? "bg-emerald-400" : "bg-sky-400"}`} />
+              {/* Center: Live Lyric / Status + Symmetrical Neon Waveform (Signature Notch Reference) */}
+              <div className="min-w-0 flex-1 flex flex-col items-center justify-center text-center px-1">
+                {pillDragOver ? (
+                  <p className="text-xs font-medium text-sky-300 truncate max-w-full">
+                    Drop to pin directly onto Shelf
+                  </p>
+                ) : powerCountdown ? (
+                  <p className="text-xs font-semibold text-amber-200 truncate max-w-full font-mono tabular-nums">
+                    {powerCountdown.action === "restart" ? "Restart" : "Shutdown"} in{" "}
+                    {powerCountdown.secondsLeft}s · Click to cancel
+                  </p>
+                ) : interactionState === "thinking" ? (
+                  <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+                    <Loader2 className="w-3.5 h-3.5 text-violet-300 animate-spin shrink-0" />
+                    <p className="text-xs font-medium text-violet-200 truncate">
+                      Thinking · Analyzing request...
+                    </p>
                   </div>
+                ) : interactionState === "speaking" || interactionState === "listening" ? (
+                  <p className="text-xs font-medium text-sky-100 truncate max-w-full">
+                    {interactionState === "speaking"
+                      ? liveAssistantCaption || `NOVA (${settings.geminiVoiceName || "Kore"})`
+                      : liveUserCaption || liveAssistantCaption || "Listening..."}
+                  </p>
+                ) : isPlaying ? (
+                  <p className="text-[11.5px] font-medium text-slate-100 truncate max-w-full">
+                    🎵 {currentLyric || `${currentTrack.title} · ${currentTrack.artist}`}
+                  </p>
+                ) : activeWorkingJob ? (
+                  <p className="text-[11.5px] font-medium text-white truncate max-w-full">
+                    {activeWorkingJob.app} · <span className="text-slate-300 font-normal">{activeWorkingJob.title}</span>
+                  </p>
+                ) : props.activeTaskSummary ? (
+                  <p className="text-[11.5px] font-medium text-sky-200 truncate max-w-full" title={props.activeTaskSummary}>
+                    Task · {props.activeTaskSummary}
+                  </p>
+                ) : (
+                  <p className="text-[11.5px] font-medium text-slate-100 truncate max-w-full" title={props.adaptiveModeReason || "NOVA Adaptive Workspace"}>
+                    🎵 {currentLyric || `${currentTrack.title} · NOVA ${props.adaptiveModeLabel || "Ready"}`}
+                  </p>
                 )}
 
-                {/* Compact Media Artwork + Compositor Equalizer (Only when Playing & Not Private/Focus Muted) */}
-                {isPlaying && interactionState === "idle" && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <div className="w-7 h-7 rounded-lg overflow-hidden bg-slate-900 border border-white/12 shrink-0">
-                      {currentTrack.artworkUrl ? (
-                        <img
-                          src={currentTrack.artworkUrl}
-                          alt={currentTrack.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : null}
-                    </div>
-                    <div className="flex items-end gap-[2px] h-3.5" aria-hidden="true">
-                      <span className="w-[2.5px] h-2.5 bg-sky-400 rounded-full eq-bar-1" />
-                      <span className="w-[2.5px] h-3.5 bg-cyan-300 rounded-full eq-bar-2" />
-                      <span className="w-[2.5px] h-2.5 bg-sky-300 rounded-full eq-bar-3" />
-                    </div>
-                  </div>
-                )}
-
-                {/* Center Dynamic Headline (Countdown -> Listening/Thinking/Speaking -> Media -> Activity -> Adaptive Idle) */}
-                <div className="min-w-0 flex-1">
-                  {pillDragOver ? (
-                    <p className="text-xs font-medium text-sky-300 truncate">
-                      Drop to pin directly onto Shelf
-                    </p>
-                  ) : powerCountdown ? (
-                    <p className="text-xs font-semibold text-amber-200 truncate font-mono tabular-nums">
-                      {powerCountdown.action === "restart" ? "Restart" : "Shutdown"} in{" "}
-                      {powerCountdown.secondsLeft}s · Click to cancel
-                    </p>
-                  ) : interactionState === "thinking" ? (
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin shrink-0" />
-                      <p className="text-xs font-medium text-amber-200 truncate">
-                        Thinking · Analyzing request...
-                      </p>
-                    </div>
-                  ) : interactionState === "speaking" || interactionState === "listening" ? (
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-sky-200 truncate">
-                        {interactionState === "speaking"
-                          ? `Speaking · ${liveAssistantCaption || `NOVA (${settings.geminiVoiceName || "Kore"})`}`
-                          : liveUserCaption
-                          ? `Listening · ${liveUserCaption}`
-                          : liveAssistantCaption
-                          ? `Listening · ${liveAssistantCaption}`
-                          : `Listening (${settings.geminiVoiceName || "Kore"})...`}
-                      </p>
-                    </div>
-                  ) : isPlaying ? (
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-white truncate">
-                        {currentTrack.title}
-                        <span className="text-slate-400 font-normal">
-                          {" "}
-                          · {currentTrack.artist}
-                        </span>
-                      </p>
-                      {(isPeek || isExpanded || settings.liveCaptionsEnabled) && (
-                        <p className="text-[10px] text-sky-300/90 truncate">
-                          {currentLyric || liveCaptionLine}
-                        </p>
-                      )}
-                    </div>
-                  ) : activeWorkingJob ? (
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-white truncate">
-                        {activeWorkingJob.app}
-                        <span className="text-slate-400 font-normal">
-                          {" "}
-                          · {activeWorkingJob.title}
-                        </span>
-                      </p>
-                      {isPeek && (
-                        <p className="text-[10px] text-slate-400 truncate font-mono tabular-nums">
-                          Working · {Math.floor(activeWorkingJob.elapsedSec / 60)}m{" "}
-                          {String(activeWorkingJob.elapsedSec % 60).padStart(2, "0")}s
-                        </p>
-                      )}
-                    </div>
-                  ) : props.activeTaskSummary ? (
-                    <div className="min-w-0" title={props.activeTaskSummary}>
-                      <p className="text-xs font-medium text-sky-200 truncate">
-                        Task · {props.activeTaskSummary}
-                      </p>
-                      {isPeek && (
-                        <p className="text-[10px] text-slate-400 truncate">
-                          {props.adaptiveModeLabel || "Adaptive"} · Click to expand
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="min-w-0" title={props.adaptiveModeReason || "NOVA Adaptive Workspace"}>
-                      <p className="text-xs font-medium text-slate-100 truncate">
-                        NOVA · {props.adaptiveModeLabel || "Idle"}
-                        <span className="text-slate-400 font-normal"> · Click to expand</span>
-                      </p>
-                    </div>
-                  )}
+                {/* Symmetrical Cyan-Indigo-Violet Mirrored Equalizer Waveform */}
+                <div
+                  className="flex items-center justify-center gap-[2.5px] h-3.5 mt-1"
+                  aria-label={
+                    interactionState === "speaking"
+                      ? "NOVA speaking waveform"
+                      : interactionState === "listening"
+                      ? "NOVA listening waveform"
+                      : "NOVA audio waveform"
+                  }
+                >
+                  {[
+                    { h: "h-1.5", wave: "nova-wave-1", color: "bg-sky-400" },
+                    { h: "h-2.5", wave: "nova-wave-2", color: "bg-cyan-300" },
+                    { h: "h-3.5", wave: "nova-wave-3", color: "bg-sky-300" },
+                    { h: "h-2", wave: "nova-wave-4", color: "bg-indigo-300" },
+                    { h: "h-3.5", wave: "nova-wave-2", color: "bg-sky-400" },
+                    { h: "h-2.5", wave: "nova-wave-5", color: "bg-violet-300" },
+                    { h: "h-3.5", wave: "nova-wave-3", color: "bg-cyan-300" },
+                    { h: "h-2", wave: "nova-wave-1", color: "bg-indigo-400" },
+                    { h: "h-3", wave: "nova-wave-4", color: "bg-violet-400" },
+                    { h: "h-2", wave: "nova-wave-2", color: "bg-purple-300" },
+                    { h: "h-1.5", wave: "nova-wave-5", color: "bg-violet-400" },
+                  ].map((bar, idx) => {
+                    const activeAnim =
+                      isPlaying ||
+                      interactionState === "listening" ||
+                      interactionState === "speaking" ||
+                      interactionState === "thinking";
+                    return (
+                      <span
+                        key={idx}
+                        className={`w-[2px] ${bar.h} rounded-full ${bar.color} ${
+                          activeAnim ? bar.wave : "opacity-45"
+                        }`}
+                      />
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Right: System Telemetry Icons + Battery + Clock */}
+              {/* Right: Quick Controls + Right-Anchored Luminous NOVA AI Orb */}
               <div className="flex items-center gap-2 shrink-0 text-slate-300">
-                <div className="hidden sm:flex items-center gap-1.5 text-slate-400">
-                  {settings.muted ? (
-                    <VolumeX className="w-3.5 h-3.5 text-rose-300" />
-                  ) : (
-                    <Volume2 className="w-3.5 h-3.5" />
-                  )}
-                  <Sun className="w-3.5 h-3.5" />
-                  {settings.wifiEnabled ? (
-                    <Wifi className="w-3.5 h-3.5 text-sky-300/80" />
-                  ) : (
-                    <WifiOff className="w-3.5 h-3.5 text-slate-500" />
-                  )}
-                  {usbDeviceConnected && <Usb className="w-3.5 h-3.5 text-emerald-300/80" />}
-                </div>
-
-                <div className="flex items-center gap-1 text-[11px] font-mono tabular-nums">
-                  {settings.batteryCharging ? (
-                    <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Battery
-                      className={`w-3.5 h-3.5 ${
-                        settings.batteryPercent <= 20 ? "text-rose-400" : "text-slate-300"
-                      }`}
-                    />
-                  )}
-                  <span
-                    className={
-                      settings.batteryCharging
-                        ? "text-emerald-300"
-                        : settings.batteryPercent <= 20
-                        ? "text-rose-300"
-                        : "text-slate-200"
-                    }
-                  >
-                    {settings.batteryPercent}%
-                  </span>
-                </div>
-
-                <span className="text-xs font-mono tabular-nums font-semibold text-white">
+                <span className="hidden md:inline text-[11px] font-mono tabular-nums text-slate-300">
                   {clockText}
                 </span>
 
@@ -631,7 +558,7 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                       : "Talk with the Notch · Gemini Live (Ctrl+Alt+T or 4 claps)"
                   }
                   aria-label={voiceStatus !== "disconnected" ? "Stop Gemini Live" : "Talk with the Notch"}
-                  className={`p-1 rounded-lg border transition-colors ${
+                  className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
                     voiceStatus === "speaking"
                       ? "bg-emerald-500/25 border-emerald-400/50 text-emerald-200 animate-pulse"
                       : voiceStatus !== "disconnected"
@@ -656,7 +583,7 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                       }}
                       title="Minimize to compact bar"
                       aria-label="Minimize NOVA island"
-                      className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/14 text-slate-300 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-xl bg-white/[0.06] hover:bg-white/14 text-slate-300 transition-colors cursor-pointer"
                     >
                       <Minimize2 className="w-3.5 h-3.5" />
                     </button>
@@ -669,13 +596,29 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                         }}
                         title="Close to ambient droplet"
                         aria-label="Close NOVA island to droplet"
-                        className="p-1 rounded-lg bg-white/[0.06] hover:bg-rose-500/20 hover:text-rose-200 text-slate-300 transition-colors cursor-pointer"
+                        className="p-1.5 rounded-xl bg-white/[0.06] hover:bg-rose-500/20 hover:text-rose-200 text-slate-300 transition-colors cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
                 )}
+
+                {/* Right-anchored Frosted Housing + Glowing NOVA AI Orb */}
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleExpand();
+                  }}
+                  className="rounded-2xl bg-white/[0.06] border border-white/[0.14] p-1 flex items-center justify-center shadow-[0_0_18px_rgba(139,92,246,0.28)] cursor-pointer"
+                >
+                  <NovaOrb
+                    state={interactionState}
+                    size="sm"
+                    onClick={onToggleExpand}
+                    title={`NOVA · ${interactionState}`}
+                  />
+                </div>
               </div>
             </div>
 
@@ -689,6 +632,107 @@ export const WindowsNotchIsland: React.FC<WindowsNotchIslandProps> = (props) => 
                   transition={{ duration: 0.18 }}
                   className="px-4 pt-3 pb-4 space-y-3"
                 >
+                  {/* Signature Atmospheric Weather + Media Card (Desktop Monitor Reference) */}
+                  <div className="rounded-2xl overflow-hidden nova-weather-sky-banner border border-white/[0.16] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    {/* Left: Live Local Weather */}
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <div className="w-9 h-9 rounded-full bg-amber-300/20 border border-amber-200/35 flex items-center justify-center">
+                        {props.localWeather.kind === "clear" ? (
+                          <Sun className="w-5 h-5 text-amber-200" />
+                        ) : (
+                          <Cloud className="w-5 h-5 text-sky-100" />
+                        )}
+                      </div>
+                      <div>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-xl font-semibold text-white tracking-tight font-mono tabular-nums">
+                            {Math.round((props.localWeather.temperatureC * 9) / 5 + 32)}°
+                          </span>
+                          <span className="text-xs font-medium text-sky-100/90">
+                            {props.localWeather.conditionLabel}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-slate-200/75 truncate max-w-[140px]">
+                          {props.localWeather.locationName} · {settings.batteryPercent}% Battery
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Center: Scrubbing Track Line + Crisp White Transport Controls */}
+                    <div className="flex-1 min-w-0 flex flex-col items-center gap-1.5">
+                      <div className="w-full max-w-[260px]">
+                        <div className="h-[3px] w-full rounded-full bg-white/25 overflow-hidden relative">
+                          <div
+                            className="h-full rounded-full bg-white transition-all"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.max(
+                                  6,
+                                  Math.round(
+                                    (progressSec / Math.max(1, currentTrack.durationSec)) * 100
+                                  )
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={props.onPrevTrack}
+                          aria-label="Previous track"
+                          className="p-1.5 rounded-lg text-white/85 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                        >
+                          <SkipBack className="w-4 h-4 fill-current" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={props.onTogglePlay}
+                          aria-label={isPlaying ? "Pause" : "Play"}
+                          className="p-2 rounded-full bg-white/18 hover:bg-white/28 border border-white/25 text-white transition-colors cursor-pointer"
+                        >
+                          {isPlaying ? (
+                            <Pause className="w-4 h-4 fill-current" />
+                          ) : (
+                            <Play className="w-4 h-4 fill-current" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={props.onNextTrack}
+                          aria-label="Next track"
+                          className="p-1.5 rounded-lg text-white/85 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                        >
+                          <SkipForward className="w-4 h-4 fill-current" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Right: Mirrored Symmetric Audio Waveform Bars */}
+                    <div className="hidden sm:flex items-center justify-end gap-[2.5px] h-7 shrink-0 px-1" aria-hidden="true">
+                      {[
+                        "h-2 nova-wave-1",
+                        "h-4 nova-wave-2",
+                        "h-6 nova-wave-3",
+                        "h-3 nova-wave-4",
+                        "h-7 nova-wave-2",
+                        "h-5 nova-wave-5",
+                        "h-6 nova-wave-3",
+                        "h-3 nova-wave-1",
+                        "h-5 nova-wave-4",
+                        "h-2.5 nova-wave-5",
+                      ].map((cls, idx) => (
+                        <span
+                          key={idx}
+                          className={`w-[2.5px] rounded-full bg-white/85 ${
+                            isPlaying || interactionState !== "idle" ? cls : "h-2 opacity-45"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
                   {/* NOVA Conversation & Task Preview Strip */}
                   {(speechBubble || liveAssistantCaption || liveUserCaption || props.activeTaskSummary) && (
                     <div className="rounded-xl bg-[#0D111A]/90 border border-white/[0.08] px-3 py-2 flex items-center justify-between gap-3 text-xs">
