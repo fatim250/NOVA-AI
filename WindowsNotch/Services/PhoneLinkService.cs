@@ -2,16 +2,16 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Nova.Core.Companion;
+using Nova.Core.Security;
 
 namespace WindowsNotch.Services;
 
@@ -28,16 +28,18 @@ public sealed record PhoneQueuedCommand(
     JsonObject Payload);
 
 /// <summary>
-/// Private LAN-only Phone Link service for Notch Island (Android) over the same Wi-Fi network.
-/// - Zero internet relay: binds strictly to local private LAN subnets with a per-pairing 256-bit secret key.
-/// - Supports 6-digit pairing code, UDP LAN discovery ("Find my PC"), battery heads-up, notification/chat mirror + Reply,
-///   30s loud "Find my phone" ring, PC->Phone file/link transfer (Download/Notch), and Phone->PC transfer (Downloads\From phone).
+/// Private LAN-only Phone Link service for NOVA Companion (Android foundation) over the same Wi-Fi network.
+/// Backed by Nova.Core.Companion.NovaCompanionRegistry:
+/// - Brute-force PIN lockout (5 invalid attempts -> 120s cooldown & PIN rotation).
+/// - Per-device SHA-256 hashed pairing keys, capability scopes, instant revocation, and 25 MB upload limit.
+/// - Zero internet relay: binds strictly to local private LAN subnets.
 /// </summary>
 public sealed class PhoneLinkService : IDisposable
 {
     public const int DiscoveryUdpPort = 47621;
     public const int LocalHttpPort = 47622;
 
+    private readonly NovaCompanionRegistry _registry = new();
     private readonly ConcurrentQueue<PhoneQueuedCommand> _commandQueue = new();
     private readonly ConcurrentDictionary<string, string> _stagedOutboundFiles = new(StringComparer.OrdinalIgnoreCase);
 
@@ -45,7 +47,6 @@ public sealed class PhoneLinkService : IDisposable
     private UdpClient? _udpListener;
     private HttpListener? _httpListener;
 
-    private string _pairingCode = string.Empty;
     private string _pairedKey = string.Empty;
     private bool _lowBatteryNotified;
     private bool _fullBatteryNotified;
@@ -54,9 +55,10 @@ public sealed class PhoneLinkService : IDisposable
     public string PairedDeviceName { get; private set; } = string.Empty;
     public int? PhoneBatteryPercent { get; private set; }
     public bool PhoneCharging { get; private set; }
-    public string PairingCode => _pairingCode;
+    public string PairingCode => _registry.CurrentPairingCode;
     public string LocalLanAddress { get; private set; } = "127.0.0.1";
     public bool IsServerListening { get; private set; }
+    public bool IsPairingLockedOut => _registry.IsLockedOut();
 
     public event Action<string, string>? PairedWithKey; // (deviceName, sharedKey)
     public event Action<int, bool, string?>? BatteryUpdated; // (pct, charging, headsUpMessageOrNull)
@@ -66,7 +68,6 @@ public sealed class PhoneLinkService : IDisposable
 
     public PhoneLinkService()
     {
-        RegeneratePairingCode();
         LocalLanAddress = "127.0.0.1";
     }
 
@@ -76,16 +77,12 @@ public sealed class PhoneLinkService : IDisposable
         {
             _pairedKey = decryptedKey.Trim();
             PairedDeviceName = string.IsNullOrWhiteSpace(deviceName) ? "Android Phone" : deviceName.Trim();
+            _registry.RegisterPreExistingKey(PairedDeviceName, _pairedKey);
             IsLinked = true;
         }
     }
 
-    public string RegeneratePairingCode()
-    {
-        int code = RandomNumberGenerator.GetInt32(100000, 1000000);
-        _pairingCode = code.ToString();
-        return _pairingCode;
-    }
+    public string RegeneratePairingCode() => _registry.RegeneratePairingCode();
 
     public void Unlink()
     {
@@ -94,7 +91,22 @@ public sealed class PhoneLinkService : IDisposable
         PairedDeviceName = string.Empty;
         PhoneBatteryPercent = null;
         PhoneCharging = false;
-        RegeneratePairingCode();
+        _registry.RevokeAll();
+        _stagedOutboundFiles.Clear();
+        while (_commandQueue.TryDequeue(out _)) { }
+        _registry.RegeneratePairingCode();
+    }
+
+    public IReadOnlyList<PairedCompanionDevice> GetPairedDevices() => _registry.ListDevices();
+
+    public bool RevokeDevice(string deviceId)
+    {
+        bool ok = _registry.RevokeDevice(deviceId);
+        if (ok && !_registry.ListDevices().Any(d => d.IsActive))
+        {
+            Unlink();
+        }
+        return ok;
     }
 
     public void Start()
@@ -223,7 +235,6 @@ public sealed class PhoneLinkService : IDisposable
             if (bytes[0] == 169 && bytes[1] == 254) return true;
             return false;
         }
-        // IPv6 link-local (fe80::/10) or unique local (fc00::/7)
         if (bytes.Length == 16)
         {
             return (bytes[0] & 0xFE) == 0xFC || (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80);
@@ -263,14 +274,16 @@ public sealed class PhoneLinkService : IDisposable
                 if (!IsPrivateLanAddress(res.RemoteEndPoint.Address)) continue;
 
                 var msg = Encoding.UTF8.GetString(res.Buffer).Trim();
-                if (!msg.StartsWith("NOTCH_FIND_PC", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!msg.StartsWith("NOTCH_FIND_PC", StringComparison.OrdinalIgnoreCase) &&
+                    !msg.StartsWith("NOVA_FIND_PC", StringComparison.OrdinalIgnoreCase)) continue;
 
                 var reply = new JsonObject
                 {
                     ["pcName"] = Environment.MachineName,
                     ["ip"] = DetectPrivateLanIpv4(),
                     ["port"] = LocalHttpPort,
-                    ["protocol"] = "windows-notch-lan-v1"
+                    ["protocol"] = NovaCompanionRegistry.ProtocolVersion,
+                    ["maxUploadBytes"] = NovaCompanionRegistry.MaxLanUploadBytes
                 };
                 var bytes = Encoding.UTF8.GetBytes(reply.ToJsonString());
                 await _udpListener.SendAsync(bytes, bytes.Length, res.RemoteEndPoint);
@@ -336,33 +349,57 @@ public sealed class PhoneLinkService : IDisposable
                 var code = body?["code"]?.GetValue<string>()?.Trim() ?? string.Empty;
                 var deviceName = body?["deviceName"]?.GetValue<string>()?.Trim() ?? "Android Phone";
 
-                if (!FixedTimeEquals(code, _pairingCode))
+                var outcome = _registry.TryCompletePairing(code, deviceName);
+                if (!outcome.Succeeded)
                 {
-                    await WriteJsonResponseAsync(ctx.Response, 401, new JsonObject { ["error"] = "Invalid 6-digit pairing code." });
+                    int status = outcome.LockedOut ? 429 : 401;
+                    await WriteJsonResponseAsync(ctx.Response, status, new JsonObject
+                    {
+                        ["error"] = outcome.Message,
+                        ["lockedOut"] = outcome.LockedOut
+                    });
                     return;
                 }
 
-                var keyBytes = RandomNumberGenerator.GetBytes(32);
-                _pairedKey = Convert.ToBase64String(keyBytes);
+                _pairedKey = outcome.IssuedSharedKey ?? string.Empty;
                 PairedDeviceName = deviceName;
                 IsLinked = true;
-                RegeneratePairingCode();
                 PairedWithKey?.Invoke(PairedDeviceName, _pairedKey);
 
                 await WriteJsonResponseAsync(ctx.Response, 200, new JsonObject
                 {
                     ["paired"] = true,
+                    ["deviceId"] = outcome.DeviceId,
                     ["pcName"] = Environment.MachineName,
-                    ["pairKey"] = _pairedKey
+                    ["pairKey"] = _pairedKey,
+                    ["protocol"] = NovaCompanionRegistry.ProtocolVersion
                 });
                 return;
             }
 
-            // All other endpoints strictly require the paired LAN key
-            var providedKey = ctx.Request.Headers["X-Notch-Pair-Key"] ?? string.Empty;
-            if (!IsLinked || !FixedTimeEquals(providedKey, _pairedKey))
+            var requiredCap = path switch
             {
-                await WriteJsonResponseAsync(ctx.Response, 401, new JsonObject { ["error"] = "Unauthorized pairing key." });
+                "/battery" => CompanionCapability.BatteryTelemetry,
+                "/notification" => CompanionCapability.NotificationsRead,
+                "/upload-file" => CompanionCapability.FileShare,
+                "/download-file" => CompanionCapability.FileShare,
+                _ => CompanionCapability.None,
+            };
+
+            var providedKey = ctx.Request.Headers["X-Notch-Pair-Key"]
+                ?? ExtractBearerToken(ctx.Request.Headers["Authorization"]);
+
+            var authorizedDevice = _registry.AuthorizeRequest(providedKey, requiredCap);
+            if (!IsLinked || authorizedDevice is null)
+            {
+                await WriteJsonResponseAsync(ctx.Response, 401, new JsonObject { ["error"] = "Unauthorized or revoked companion key." });
+                return;
+            }
+
+            if (path == "/revoke" && ctx.Request.HttpMethod == "POST")
+            {
+                RevokeDevice(authorizedDevice.DeviceId);
+                await WriteJsonResponseAsync(ctx.Response, 200, new JsonObject { ["revoked"] = true });
                 return;
             }
 
@@ -404,9 +441,9 @@ public sealed class PhoneLinkService : IDisposable
                 using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
                 var body = JsonNode.Parse(await reader.ReadToEndAsync());
                 var payload = new PhoneNotificationPayload(
-                    AppName: body?["app"]?.GetValue<string>() ?? "Phone",
-                    Sender: body?["sender"]?.GetValue<string>() ?? "Notification",
-                    Message: body?["message"]?.GetValue<string>() ?? string.Empty,
+                    AppName: NovaSecretRedactor.Redact(body?["app"]?.GetValue<string>() ?? "Phone"),
+                    Sender: NovaSecretRedactor.Redact(body?["sender"]?.GetValue<string>() ?? "Notification"),
+                    Message: NovaSecretRedactor.Redact(body?["message"]?.GetValue<string>() ?? string.Empty),
                     ReplyKey: body?["replyKey"]?.GetValue<string>() ?? string.Empty,
                     Timestamp: DateTime.Now.ToString("HH:mm"));
                 NotificationReceived?.Invoke(payload);
@@ -432,6 +469,15 @@ public sealed class PhoneLinkService : IDisposable
 
             if (path == "/upload-file" && ctx.Request.HttpMethod == "POST")
             {
+                if (ctx.Request.ContentLength64 > NovaCompanionRegistry.MaxLanUploadBytes)
+                {
+                    await WriteJsonResponseAsync(ctx.Response, 413, new JsonObject
+                    {
+                        ["error"] = $"Upload exceeds 25 MB safety limit ({NovaCompanionRegistry.MaxLanUploadBytes} bytes)."
+                    });
+                    return;
+                }
+
                 var rawName = ctx.Request.Headers["X-File-Name"] ?? $"phone-file-{DateTime.Now:HHmmss}.bin";
                 var safeName = SanitizeFileName(rawName);
                 var destDir = Path.Combine(
@@ -440,12 +486,41 @@ public sealed class PhoneLinkService : IDisposable
                     "From phone");
                 Directory.CreateDirectory(destDir);
                 var destPath = DocumentWriterService.GetNonOverwritingPath(Path.Combine(destDir, safeName));
+
+                long totalWritten = 0;
+                bool exceeded = false;
                 using (var fs = File.Create(destPath))
                 {
-                    await ctx.Request.InputStream.CopyToAsync(fs);
+                    var buffer = new byte[65536];
+                    int read;
+                    while ((read = await ctx.Request.InputStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                    {
+                        totalWritten += read;
+                        if (totalWritten > NovaCompanionRegistry.MaxLanUploadBytes)
+                        {
+                            exceeded = true;
+                            break;
+                        }
+                        await fs.WriteAsync(buffer, 0, read);
+                    }
                 }
+
+                if (exceeded)
+                {
+                    try { File.Delete(destPath); } catch { }
+                    await WriteJsonResponseAsync(ctx.Response, 413, new JsonObject
+                    {
+                        ["error"] = "Upload aborted: stream exceeded 25 MB limit."
+                    });
+                    return;
+                }
+
                 FileReceivedFromPhone?.Invoke(Path.GetFileName(destPath), destPath);
-                await WriteJsonResponseAsync(ctx.Response, 200, new JsonObject { ["savedPath"] = destPath });
+                await WriteJsonResponseAsync(ctx.Response, 200, new JsonObject
+                {
+                    ["savedPath"] = destPath,
+                    ["bytes"] = totalWritten
+                });
                 return;
             }
 
@@ -474,6 +549,15 @@ public sealed class PhoneLinkService : IDisposable
         }
     }
 
+    private static string ExtractBearerToken(string? authHeader)
+    {
+        if (string.IsNullOrWhiteSpace(authHeader)) return string.Empty;
+        const string prefix = "Bearer ";
+        return authHeader.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? authHeader[prefix.Length..].Trim()
+            : string.Empty;
+    }
+
     private static async Task WriteJsonResponseAsync(HttpListenerResponse resp, int status, JsonObject obj)
     {
         var bytes = Encoding.UTF8.GetBytes(obj.ToJsonString());
@@ -482,14 +566,6 @@ public sealed class PhoneLinkService : IDisposable
         resp.ContentLength64 = bytes.Length;
         await resp.OutputStream.WriteAsync(bytes);
         resp.Close();
-    }
-
-    private static bool FixedTimeEquals(string a, string b)
-    {
-        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
-        var ba = Encoding.UTF8.GetBytes(a);
-        var bb = Encoding.UTF8.GetBytes(b);
-        return ba.Length == bb.Length && CryptographicOperations.FixedTimeEquals(ba, bb);
     }
 
     private static string SanitizeFileName(string name)

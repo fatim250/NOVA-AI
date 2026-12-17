@@ -83,6 +83,7 @@ public sealed class ProfileAndMemoryService
     public List<TalkExchangeRecord> Exchanges { get; private set; }
     public List<TalkLongTermNote> LongTermNotes { get; private set; }
     public List<StructuredMemoryEntry> StructuredMemories { get; private set; }
+    public Nova.Core.Memory.NovaActivityHistoryStore VerifiedActivityStore { get; }
 
     public ProfileAndMemoryService(string dataDirectory)
     {
@@ -91,6 +92,8 @@ public sealed class ProfileAndMemoryService
         _memoryPath = Path.Combine(dataDirectory, "talk-memory.json");
         _notesPath = Path.Combine(dataDirectory, "talk-notes.json");
         _structuredPath = Path.Combine(dataDirectory, "structured-memory.json");
+        VerifiedActivityStore = new Nova.Core.Memory.NovaActivityHistoryStore(
+            Path.Combine(dataDirectory, "verified-activity.jsonl"));
 
         Profile = LoadJson(_profilePath, new UserProfileRecord());
         if (string.IsNullOrWhiteSpace(Profile.AssistantName)) Profile.AssistantName = "Notch";
@@ -336,9 +339,7 @@ public sealed class ProfileAndMemoryService
 
     public static string SanitizeUntrustedContext(string source, string rawText)
     {
-        var redacted = NovaAuditRedactor.Redact((rawText ?? string.Empty).Trim());
-        if (redacted.Length > 2000) redacted = redacted[..2000] + "…";
-        return $"<untrusted_context source=\"{source}\">{redacted}</untrusted_context>";
+        return Nova.Core.Security.NovaPromptInjectionShield.WrapUntrustedContext(source, rawText).WrappedPromptBlock;
     }
 
     public string ExportStructuredMemoriesJson()
@@ -435,34 +436,63 @@ public sealed class ProfileAndMemoryService
         }
     }
 
-    public List<StructuredMemoryEntry> RetrieveAuthorizedMemories(string query, int limit = 5)
+    public List<StructuredMemoryEntry> SearchStructuredMemories(
+        string? query,
+        StructuredMemoryCategory? categoryFilter = null,
+        int limit = 8)
     {
         PruneExpiredStructuredMemories();
         var terms = (query ?? string.Empty)
             .ToLowerInvariant()
-            .Split(new[] { ' ', ',', '.', '/', '\\', '-', '_' }, StringSplitOptions.RemoveEmptyEntries)
+            .Split(new[] { ' ', ',', '.', '/', '\\', '-', '_', ':' }, StringSplitOptions.RemoveEmptyEntries)
             .Where(t => t.Length >= 2)
+            .Distinct()
+            .Take(12)
             .ToArray();
 
+        var now = DateTimeOffset.UtcNow;
         lock (_memoryLock)
         {
             var eligible = StructuredMemories
-                .Where(e => e.ApprovedByUser || e.Category == StructuredMemoryCategory.CompletedTasks)
+                .Where(e => (e.ApprovedByUser || e.Category == StructuredMemoryCategory.CompletedTasks)
+                    && (categoryFilter is null || e.Category == categoryFilter.Value))
                 .ToList();
 
-            if (terms.Length == 0) return eligible.Take(limit).ToList();
+            if (terms.Length == 0) return eligible.Take(Math.Clamp(limit, 1, 50)).ToList();
 
-            var scored = eligible
-                .Select(e => (Entry: e, Score: terms.Count(t =>
-                    e.Title.Contains(t, StringComparison.OrdinalIgnoreCase) ||
-                    e.Content.Contains(t, StringComparison.OrdinalIgnoreCase))))
+            return eligible
+                .Select(e =>
+                {
+                    double kw = 0;
+                    foreach (var t in terms)
+                    {
+                        if (e.Title.Contains(t, StringComparison.OrdinalIgnoreCase)) kw += 2.5;
+                        else if (e.Content.Contains(t, StringComparison.OrdinalIgnoreCase)) kw += 1.25;
+                    }
+                    double freshness = ComputeFreshnessScore(e, now);
+                    double score = kw > 0 ? (kw * e.Confidence * Math.Max(0.25, freshness)) + Math.Min(0.4, (e.ReinforcementCount - 1) * 0.1) : 0;
+                    return (Entry: e, Score: score);
+                })
                 .Where(x => x.Score > 0)
                 .OrderByDescending(x => x.Score)
-                .Take(limit)
+                .ThenByDescending(x => x.Entry.UpdatedAtUtc)
+                .Take(Math.Clamp(limit, 1, 50))
                 .Select(x => x.Entry)
                 .ToList();
+        }
+    }
 
-            return scored.Count > 0 ? scored : eligible.Take(Math.Min(2, limit)).ToList();
+    public List<StructuredMemoryEntry> RetrieveAuthorizedMemories(string query, int limit = 5)
+    {
+        var matches = SearchStructuredMemories(query, null, limit);
+        if (matches.Count > 0) return matches;
+
+        lock (_memoryLock)
+        {
+            return StructuredMemories
+                .Where(e => e.ApprovedByUser || e.Category == StructuredMemoryCategory.CompletedTasks)
+                .Take(Math.Min(2, limit))
+                .ToList();
         }
     }
 

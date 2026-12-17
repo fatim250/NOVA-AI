@@ -393,38 +393,38 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v4.4.1 release metadata: WindowsNotch & WindowsNotchPro v4.4.1 workflow, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
+test("v4.5.0 release metadata: WindowsNotch & WindowsNotchPro v4.5.0 workflow, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
   const proRoot = path.join(repoRoot, "WindowsNotchPro");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "4.4.1");
-  assert.equal(NOVA_APP_VERSION, "4.4.1");
+  assert.equal(pkg.version, "4.5.0");
+  assert.equal(NOVA_APP_VERSION, "4.5.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>4.4.1</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>4.4.1.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>4.4.1.0</FileVersion>"));
+  assert.ok(csproj.includes("<Version>4.5.0</Version>"));
+  assert.ok(csproj.includes("<AssemblyVersion>4.5.0.0</AssemblyVersion>"));
+  assert.ok(csproj.includes("<FileVersion>4.5.0.0</FileVersion>"));
   assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const proCsproj = fs.readFileSync(path.join(proRoot, "WindowsNotchPro.csproj"), "utf8");
-  assert.ok(proCsproj.includes("<Version>4.4.1</Version>"));
-  assert.ok(proCsproj.includes("<AssemblyVersion>4.4.1.0</AssemblyVersion>"));
-  assert.ok(proCsproj.includes("<FileVersion>4.4.1.0</FileVersion>"));
+  assert.ok(proCsproj.includes("<Version>4.5.0</Version>"));
+  assert.ok(proCsproj.includes("<AssemblyVersion>4.5.0.0</AssemblyVersion>"));
+  assert.ok(proCsproj.includes("<FileVersion>4.5.0.0</FileVersion>"));
   assert.equal(proCsproj.includes("<PackageReference"), false, "WindowsNotchPro.csproj must stay zero-NuGet");
 
   const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="4.4.1.0"'));
+  assert.ok(manifest.includes('version="4.5.0.0"'));
   const proManifest = fs.readFileSync(path.join(proRoot, "app.manifest"), "utf8");
-  assert.ok(proManifest.includes('version="4.4.1.0"'));
+  assert.ok(proManifest.includes('version="4.5.0.0"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v4.4.1-win-x64"));
-  assert.ok(workflow.includes("WindowsNotchPro-v4.4.1-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v4.4.1"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v4.4.1.md"));
+  assert.ok(workflow.includes("WindowsNotch-v4.5.0-win-x64"));
+  assert.ok(workflow.includes("WindowsNotchPro-v4.5.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v4.5.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v4.5.0.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest:"));
   assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
@@ -604,9 +604,9 @@ test("v4.4.1 release metadata: WindowsNotch & WindowsNotchPro v4.4.1 workflow, S
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v4.4.1.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v4.5.0.md")),
     true,
-    "RELEASE_NOTES_v4.4.1.md must exist at repository root"
+    "RELEASE_NOTES_v4.5.0.md must exist at repository root"
   );
 
   // Anti-freeze / "Not Responding" regression guards
@@ -2101,7 +2101,7 @@ test("Phase 3 dual-app native WPF parity, zero duplicate C# public types, and se
   assert.ok(serverTs.includes('app.post("/api/providers/test"'));
   assert.ok(serverTs.includes('app.post("/api/phase3/context-assist"'));
   assert.ok(serverTs.includes('app.post("/api/phase3/document-analyze"'));
-  assert.ok(serverTs.includes('version: "4.4.1"'));
+  assert.ok(serverTs.includes('version: "4.5.0"'));
 
   const workspaceTsx = fs.readFileSync(path.join(repoRoot, "src/components/NovaWorkspacePanel.tsx"), "utf8");
   assert.equal(workspaceTsx.includes('type="password"'), false, "Web UI must never render API key password inputs");
@@ -3827,4 +3827,56 @@ test("NOVA 4.4: AI Orb states, Signature Notch controls, Workspace, Task Center,
   assert.ok(appTsx.includes("attachedDocuments"));
   assert.ok(appTsx.includes("onSetManualAdaptiveMode="));
 });
+
+test("NOVA 4.5: Shared zero-NuGet Nova.Core, WindowsNotch/Pro parity, Privacy Posture pills, Companion security & dead TSX cleanup", () => {
+  const repoRoot = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+
+  // 1. Nova.Core exists with net8.0 and zero NuGet packages, referenced by both WPF apps
+  const coreCsproj = read("Nova.Core/Nova.Core.csproj");
+  assert.ok(coreCsproj.includes("<TargetFramework>net8.0</TargetFramework>"));
+  assert.equal(coreCsproj.includes("<PackageReference"), false, "Nova.Core must stay zero-NuGet");
+  assert.ok(read("WindowsNotch/WindowsNotch.csproj").includes("..\\Nova.Core\\Nova.Core.csproj"));
+  assert.ok(read("WindowsNotchPro/WindowsNotchPro.csproj").includes("..\\Nova.Core\\Nova.Core.csproj"));
+
+  // 2. Both native apps delegate core primitives cleanly and align Live Voice & Privacy UI
+  assert.ok(read("WindowsNotch/Services/NovaCoreOrchestratorService.cs").includes("Nova.Core.Orchestration"));
+  assert.ok(read("WindowsNotchPro/Services/NovaCoreOrchestratorService.cs").includes("Nova.Core.Orchestration"));
+  assert.ok(read("WindowsNotch/Services/NovaAutonomyEngine.cs").includes("Nova.Core.Security"));
+  assert.ok(read("WindowsNotchPro/Services/NovaAutonomyEngine.cs").includes("Nova.Core.Security"));
+  assert.ok(read("WindowsNotch/Services/ProfileAndMemoryService.cs").includes("NovaPromptInjectionShield.WrapUntrustedContext"));
+  assert.ok(read("WindowsNotchPro/Services/NovaContextIntelligenceService.cs").includes("NovaPromptInjectionShield.WrapUntrustedContext"));
+  assert.ok(read("WindowsNotch/Services/WindowsPlatformCapabilities.cs").includes("INovaPlatformCapabilities"));
+  assert.ok(read("WindowsNotchPro/Services/WindowsPlatformCapabilities.cs").includes("INovaPlatformCapabilities"));
+  assert.equal(read("WindowsNotchPro/Services/GeminiLiveVoiceService.cs").includes("gemini-2.0-flash-exp"), false);
+  assert.ok(read("WindowsNotchPro/Services/SettingsStore.cs").includes('= "gemini-4-live"'));
+  assert.ok(read("WindowsNotchPro/Services/SettingsStore.cs").includes("NormalizeGeminiModel"));
+
+  // 3. Explicit Privacy Posture badges in both WPF UIs
+  assert.ok(read("WindowsNotch/MainWindow.xaml").includes("NovaPrivacyBadgeText"));
+  assert.ok(read("WindowsNotchPro/MainWindow.xaml").includes("ProPrivacyBadgeText"));
+  assert.ok(read("WindowsNotchPro/MainWindow.xaml").includes("CollapsedPrivacyText"));
+
+  // 4. Phase 5 Companion hardening & Phase 7 no raw Thread.Sleep regression check
+  const phoneCs = read("WindowsNotch/Services/PhoneLinkService.cs");
+  assert.ok(phoneCs.includes("NovaCompanionRegistry"));
+  assert.ok(phoneCs.includes("MaxLanUploadBytes"));
+  assert.equal(read("WindowsNotch/Services/SafeAppManager.cs").includes("Thread.Sleep("), false);
+  assert.equal(read("WindowsNotchPro/Services/MediaController.cs").includes("Thread.Sleep("), false);
+
+  // 5. xUnit test suite, CI integration, architecture audit doc & dead TSX removal
+  assert.equal(fs.existsSync(path.join(repoRoot, "tests/Nova.Core.Tests/Nova.Core.Tests.csproj")), true);
+  assert.equal(fs.existsSync(path.join(repoRoot, "docs/NOVA_4_5_ARCHITECTURE_AND_AUDIT.md")), true);
+  assert.ok(read(".github/workflows/build-windows-release.yml").includes("dotnet test tests\\Nova.Core.Tests\\Nova.Core.Tests.csproj"));
+  for (const deadFile of [
+    "src/components/AuditLogView.tsx",
+    "src/components/DesktopSimulator.tsx",
+    "src/components/MemoryBufferView.tsx",
+    "src/components/SecurityVaultModal.tsx",
+    "src/components/SourceCodeView.tsx",
+  ]) {
+    assert.equal(fs.existsSync(path.join(repoRoot, deadFile)), false, `Dead legacy TSX should stay removed: ${deadFile}`);
+  }
+});
+
 

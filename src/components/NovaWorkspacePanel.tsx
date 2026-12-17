@@ -18,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Send,
   Settings,
   Shield,
@@ -239,6 +240,7 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
 
   // Memory form
   const [memCategoryFilter, setMemCategoryFilter] = useState<StructuredMemoryCategory | "all">("all");
+  const [memSearchQuery, setMemSearchQuery] = useState("");
   const [memCategoryNew, setMemCategoryNew] = useState<StructuredMemoryCategory>("preferences");
   const [memTitle, setMemTitle] = useState("");
   const [memContent, setMemContent] = useState("");
@@ -624,10 +626,31 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
     }
   };
 
-  const filteredMemories =
-    memCategoryFilter === "all"
-      ? memories
-      : memories.filter((m) => m.category === memCategoryFilter);
+  const filteredMemories = useMemo(() => {
+    const base =
+      memCategoryFilter === "all"
+        ? memories
+        : memories.filter((m) => m.category === memCategoryFilter);
+    const terms = memSearchQuery
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2);
+    if (terms.length === 0) return base;
+    return base
+      .map((m) => {
+        const tLower = m.title.toLowerCase();
+        const cLower = m.content.toLowerCase();
+        let score = 0;
+        for (const t of terms) {
+          if (tLower.includes(t)) score += 2.5;
+          else if (cLower.includes(t)) score += 1.25;
+        }
+        return { m, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.m);
+  }, [memories, memCategoryFilter, memSearchQuery]);
 
   return (
     <div
@@ -1140,6 +1163,33 @@ export const NovaWorkspacePanel: React.FC<NovaWorkspacePanelProps> = ({
                       Save Approved Memory
                     </button>
                   </div>
+                </div>
+
+                {/* Search & Filter */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="relative flex-1 max-w-sm">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      value={memSearchQuery}
+                      onChange={(e) => setMemSearchQuery(e.target.value)}
+                      placeholder="Search memories by keyword, project, or category..."
+                      aria-label="Search memories"
+                      className="w-full bg-[#111622] border border-white/15 rounded-md pl-8 pr-7 py-1.5 text-xs text-slate-100"
+                    />
+                    {memSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setMemSearchQuery("")}
+                        aria-label="Clear memory search"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                    Showing {filteredMemories.length} of {memories.length}
+                  </span>
                 </div>
 
                 {/* Filter tabs */}

@@ -64,15 +64,14 @@ public sealed class GeminiLiveVoiceService : IDisposable
         _cts = new CancellationTokenSource();
         _setupCompleted = false;
 
-        var primaryModel = string.IsNullOrWhiteSpace(_settings.Current.GeminiLiveModel)
-            ? "gemini-3.8-live"
-            : _settings.Current.GeminiLiveModel.Trim();
+        var primaryModel = Nova.Core.Providers.NovaProviderRegistry.NormalizeGeminiModel(
+            _settings.Current.GeminiLiveModel,
+            live: true);
 
         string[] modelsToTry =
         {
             primaryModel,
-            "gemini-2.5-flash-native-audio-preview-12-2025",
-            "gemini-2.0-flash-exp"
+            "gemini-2.5-flash-native-audio-preview-12-2025"
         };
 
         Exception? lastError = null;

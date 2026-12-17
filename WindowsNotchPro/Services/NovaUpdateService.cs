@@ -71,7 +71,7 @@ public sealed class NovaUpdateSnapshot
 {
     public string Product { get; set; } = "WindowsNotchPro";
     public NovaUpdateState State { get; set; } = NovaUpdateState.UpToDate;
-    public string InstalledVersion { get; set; } = "4.4.1";
+    public string InstalledVersion { get; set; } = "4.5.0";
     public string? AvailableVersion { get; set; }
     public string AvailableChannel { get; set; } = "stable";
     public string ReleaseNotes { get; set; } = string.Empty;
@@ -182,7 +182,7 @@ public sealed class NovaUpdateService
         {
             Timeout = TimeSpan.FromMinutes(5),
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("NOVA-AI-Updater/4.4.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("NOVA-AI-Updater/4.5.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
@@ -190,7 +190,7 @@ public sealed class NovaUpdateService
     public static string DetectInstalledVersion()
     {
         var v = Assembly.GetExecutingAssembly().GetName().Version;
-        if (v is null) return "4.4.1";
+        if (v is null) return "4.5.0";
         return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 
@@ -798,52 +798,14 @@ public sealed class NovaUpdateService
         return true;
     }
 
-    public static bool IsTrustedReleaseUrl(string? url)
-    {
-        if (string.IsNullOrWhiteSpace(url)) return false;
-        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return false;
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
-        if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
-        if (!TrustedHosts.Contains(uri.Host)) return false;
-        if (uri.AbsolutePath.Contains("..", StringComparison.Ordinal)) return false;
+    public static bool IsTrustedReleaseUrl(string? url) =>
+        Nova.Core.Updates.NovaUpdateSecurity.IsTrustedReleaseUrl(url);
 
-        if (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
-            !uri.AbsolutePath.StartsWith($"/{RepoOwner}/{RepoName}/releases/download/", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        if (uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase) &&
-            !uri.AbsolutePath.StartsWith($"/repos/{RepoOwner}/{RepoName}/releases/", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        return true;
-    }
+    public static int CompareSemVer(string a, string b) =>
+        Nova.Core.Updates.NovaUpdateSecurity.CompareVersions(a, b);
 
-    public static int CompareSemVer(string a, string b)
-    {
-        var ma = SemVerRegex.Match((a ?? string.Empty).Trim());
-        var mb = SemVerRegex.Match((b ?? string.Empty).Trim());
-        if (!ma.Success || !mb.Success) return 0;
-
-        for (int i = 1; i <= 3; i++)
-        {
-            int diff = int.Parse(ma.Groups[i].Value).CompareTo(int.Parse(mb.Groups[i].Value));
-            if (diff != 0) return diff;
-        }
-        var preA = ma.Groups[4].Value;
-        var preB = mb.Groups[4].Value;
-        if (string.IsNullOrEmpty(preA) && string.IsNullOrEmpty(preB)) return 0;
-        if (string.IsNullOrEmpty(preA)) return 1;
-        if (string.IsNullOrEmpty(preB)) return -1;
-        return string.CompareOrdinal(preA, preB);
-    }
-
-    public static bool IsPrerelease(string version)
-    {
-        var m = SemVerRegex.Match((version ?? string.Empty).Trim());
-        return m.Success && !string.IsNullOrEmpty(m.Groups[4].Value);
-    }
+    public static bool IsPrerelease(string version) =>
+        Nova.Core.Updates.NovaSemVer.TryParse(version, out var v) && v.IsPrerelease;
 
     private static void ExtractZipSafely(string zipPath, string destinationDir)
     {
@@ -852,7 +814,7 @@ public sealed class NovaUpdateService
         foreach (var entry in archive.Entries)
         {
             var rawName = entry.FullName.Replace('\\', '/');
-            if (string.IsNullOrWhiteSpace(rawName) || rawName.StartsWith('/') || rawName.Contains(':') || rawName.Contains(".."))
+            if (!Nova.Core.Updates.NovaUpdateSecurity.IsSafeArchiveEntryPath(rawName))
             {
                 throw new InvalidOperationException($"Unsafe archive entry blocked: {entry.FullName}");
             }
@@ -977,18 +939,17 @@ public sealed class NovaUpdateService
         return Convert.ToHexString(sha.ComputeHash(fs)).ToLowerInvariant();
     }
 
-    private static bool FixedTimeHexEquals(string a, string b)
-    {
-        var ba = Encoding.ASCII.GetBytes((a ?? string.Empty).Trim().ToLowerInvariant());
-        var bb = Encoding.ASCII.GetBytes((b ?? string.Empty).Trim().ToLowerInvariant());
-        return ba.Length == bb.Length && CryptographicOperations.FixedTimeEquals(ba, bb);
-    }
+    private static bool FixedTimeHexEquals(string a, string b) =>
+        Nova.Core.Updates.NovaUpdateSecurity.VerifySha256HexMatch(a, b);
 
     private static string SanitizePathToken(string token) =>
         Regex.Replace(token ?? "unknown", @"[^0-9A-Za-z.\-_]", "_");
 
-    private static string SanitizeReleaseNotes(string raw) =>
-        string.IsNullOrWhiteSpace(raw) ? "No release notes provided." : (raw.Length > 4000 ? raw[..4000] + "..." : raw.Trim());
+    private static string SanitizeReleaseNotes(string raw)
+    {
+        var clean = Nova.Core.Updates.NovaUpdateSecurity.SanitizeReleaseNotes(raw);
+        return string.IsNullOrWhiteSpace(clean) ? "No release notes provided." : clean;
+    }
 
     private void PersistLastCheck()
     {

@@ -53,6 +53,10 @@ import {
   analyzeDeveloperManifests,
   type DeveloperFileEntry,
 } from "./src/utils/novaCoreArchitecture";
+import {
+  StructuredMemoryManager,
+  type StructuredMemoryCategory,
+} from "./src/utils/novaPhase3Engine";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -366,7 +370,8 @@ CRITICAL CAPABILITIES & CONSTRAINTS:
 3. Voice-First Conciseness:
    - Keep "spokenReply" crisp, natural, and under 28 words.`;
 
-async function startServer() {
+export async function createNovaApp(options: { enableVite?: boolean } = {}) {
+  const enableVite = options.enableVite ?? process.env.NODE_ENV !== "production";
   const app = express();
   app.use(express.json({ limit: "2mb" }));
 
@@ -806,11 +811,19 @@ async function startServer() {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
+      "RELEASE_NOTES_v4.5.0.md",
       "RELEASE_NOTES_v4.4.1.md",
       "RELEASE_NOTES_v4.4.0.md",
-      "RELEASE_NOTES_v4.3.0.md",
-      "RELEASE_NOTES_v4.2.0.md",
-      "RELEASE_NOTES_v4.1.0.md",
+      "docs/NOVA_4_5_ARCHITECTURE_AND_AUDIT.md",
+      "Nova.Core/Nova.Core.csproj",
+      "Nova.Core/Security/NovaSecurityPrimitives.cs",
+      "Nova.Core/Orchestration/NovaOrchestrationEngine.cs",
+      "Nova.Core/Memory/NovaMemoryAndActivityStore.cs",
+      "Nova.Core/Permissions/NovaPermissionAndAutonomyContracts.cs",
+      "Nova.Core/Providers/NovaProviderRegistry.cs",
+      "Nova.Core/Updates/NovaUpdateSecurity.cs",
+      "Nova.Core/Companion/NovaCompanionRegistry.cs",
+      "Nova.Core/Platform/NovaPlatformAbstractions.cs",
       "WindowsNotch/WindowsNotch.csproj",
       "WindowsNotch/app.manifest",
       "WindowsNotch/App.xaml",
@@ -845,12 +858,14 @@ async function startServer() {
       "WindowsNotch/Services/NovaPhase3IntelligenceService.cs",
       "WindowsNotch/Services/NovaMessagingIntelligenceService.cs",
       "WindowsNotch/Services/NovaCoreOrchestratorService.cs",
+      "WindowsNotch/Services/WindowsPlatformCapabilities.cs",
       "WindowsNotchPro/WindowsNotchPro.csproj",
       "WindowsNotchPro/Services/AiBrainService.cs",
       "WindowsNotchPro/Services/NovaAutonomyEngine.cs",
       "WindowsNotchPro/Services/NovaContextIntelligenceService.cs",
       "WindowsNotchPro/Services/NovaMessagingIntelligenceService.cs",
       "WindowsNotchPro/Services/NovaCoreOrchestratorService.cs",
+      "WindowsNotchPro/Services/WindowsPlatformCapabilities.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
     for (const relPath of allowlistedFiles) {
@@ -862,23 +877,23 @@ async function startServer() {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "4.4.1", files });
+    res.json({ version: "4.5.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "4.4.1",
-      latestVersion: "4.4.1",
+      currentVersion: "4.5.0",
+      latestVersion: "4.5.0",
       upToDate: true,
-      releaseName: "NOVA-AI 4.4.1 — Signature Notch Redesign & Cross-Device HUD",
+      releaseName: "NOVA-AI 4.5.0 — Shared Nova.Core, Native Parity, Security & Performance Upgrade",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Signature Notch Compact Pill: dual cyan-violet rim glow with expressive Jango eyes, center lyric + mirrored neon waveform, and right-anchored luminous NOVA AI Orb",
-        "Expanded Weather & Media Banner: atmospheric sky-to-obsidian weather/media header with live temperature, track transport controls, and symmetric audio waveform",
-        "Mobile Vision HUD & Camera Frame: concentric cyan HUD orbital rings on the NOVA AI Orb and viewfinder framing brackets",
-        "Preserves v4.4.0 / v4.3.0 Adaptive Intelligence Workspace, Verified Autonomy Timeline, and Personal Messaging Intelligence",
+        "Shared zero-NuGet Nova.Core (.NET 8) uniting security redaction, prompt-injection shield, memory search, autonomy verification, provider models, update checks, and companion registry",
+        "Unified WindowsNotch & WindowsNotchPro v4.5.0 identity, explicit Privacy Posture badges, Gemini 4 Live model alignment, and i5-6200U / 8 GB RAM optimization fixes",
+        "Hardened Android LAN Companion protocol (nova-companion-v2) with 5-attempt PIN lockout, per-device capability revocation, and 25 MB upload limit",
+        "Searchable 6-category long-term memory, verified activity history API, Linux INovaPlatformCapabilities architecture, and automated CI unit tests",
       ],
     });
   });
@@ -1389,7 +1404,7 @@ async function startServer() {
   app.get("/api/providers/status", async (_req, res) => {
     const geminiDiscovery = await fetchDynamicGeminiModels(false);
     res.json({
-      version: "4.4.1",
+      version: "4.5.0",
       providers: getServerProviderCatalog(geminiDiscovery.models, geminiDiscovery.source),
       checkedAt: new Date().toISOString(),
     });
@@ -1495,7 +1510,7 @@ async function startServer() {
 
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "NOVA-AI-Updater/4.4.1",
+      "User-Agent": "NOVA-AI-Updater/4.5.0",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     const ghToken = process.env.GITHUB_TOKEN?.trim();
@@ -1656,7 +1671,7 @@ async function startServer() {
     const installedVersion =
       typeof req.query.installedVersion === "string" && parseSemVer(req.query.installedVersion)
         ? req.query.installedVersion.trim().replace(/^v/i, "")
-        : "4.4.1";
+        : "4.5.0";
     const force = req.query.force === "1" || req.query.force === "true";
 
     const cachedEntry = updateCache.get(channel);
@@ -2686,7 +2701,7 @@ Live desktop state: ${contextSummary}`;
     const ai = getGeminiClient();
     res.json({
       brand: "NOVA-AI — Your computer. Your assistant. Your control.",
-      version: "4.4.1",
+      version: "4.5.0",
       runtimeRole: "web_simulator_and_api_backend",
       nativeWindowsExecution: false,
       sdk: "@google/genai",
@@ -3754,12 +3769,90 @@ Live desktop state: ${contextSummary}`;
     ".md",
   ]);
 
+  const serverMemoryStore = new StructuredMemoryManager({ maxEntries: 150, retentionDays: 90 });
+  serverMemoryStore.addEntry({
+    category: "projects",
+    title: "NOVA-AI v4.5.0 Architecture",
+    content: "Shared Nova.Core (.NET 8) powers security redaction, prompt-injection shield, searchable memory, autonomy verification, and companion pairing.",
+    source: "user_explicit",
+    approvedByUser: true,
+  });
+
   app.get("/api/core/architecture", (_req, res) => {
     res.json({
       ok: true,
       brand: "NOVA — Independent AI Desktop Workspace",
-      version: "4.4.1",
+      version: "4.5.0",
       diagnostics: serverNovaCore.getDiagnosticsSnapshot(),
+    });
+  });
+
+  app.get("/api/core/activity", (req, res) => {
+    const query = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+    const limitRaw = Number(req.query.limit ?? 20);
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(60, limitRaw)) : 20;
+    const events = serverNovaCore.eventBus
+      .getRecentEvents(60)
+      .filter((e) => !query || e.summary.toLowerCase().includes(query) || e.topic.toLowerCase().includes(query))
+      .slice(0, limit);
+    res.json({ ok: true, count: events.length, events });
+  });
+
+  app.post("/api/memory/search", (req, res) => {
+    const body = (req.body ?? {}) as {
+      query?: unknown;
+      category?: unknown;
+      limit?: unknown;
+      entries?: unknown;
+    };
+    const query = typeof body.query === "string" ? redactSensitiveSecrets(body.query).trim().slice(0, 200) : "";
+    const validCategories = new Set<StructuredMemoryCategory>([
+      "preferences",
+      "workflows",
+      "projects",
+      "completed_tasks",
+      "reference",
+      "temp_context",
+    ]);
+    const category =
+      typeof body.category === "string" && validCategories.has(body.category as StructuredMemoryCategory)
+        ? (body.category as StructuredMemoryCategory)
+        : undefined;
+    const limit = typeof body.limit === "number" && Number.isFinite(body.limit)
+      ? Math.max(1, Math.min(30, Math.round(body.limit)))
+      : 8;
+
+    let store = serverMemoryStore;
+    if (Array.isArray(body.entries)) {
+      const tempStore = new StructuredMemoryManager({ maxEntries: 120, retentionDays: 90 });
+      for (const item of body.entries.slice(0, 120)) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Record<string, unknown>;
+        const cat =
+          typeof rec.category === "string" && validCategories.has(rec.category as StructuredMemoryCategory)
+            ? (rec.category as StructuredMemoryCategory)
+            : "reference";
+        const title = typeof rec.title === "string" ? rec.title.trim() : "";
+        const content = typeof rec.content === "string" ? rec.content.trim() : "";
+        if (!title || !content) continue;
+        tempStore.addEntry({
+          category: cat,
+          title,
+          content,
+          source: "user_explicit",
+          approvedByUser: rec.approvedByUser !== false,
+        });
+      }
+      store = tempStore;
+    }
+
+    const hits = store.searchEntries(query, category, limit);
+    res.json({
+      ok: true,
+      query,
+      category: category ?? "all",
+      count: hits.length,
+      hits,
     });
   });
 
@@ -3983,7 +4076,7 @@ Live desktop state: ${contextSummary}`;
     res.json(report);
   });
 
-  if (process.env.NODE_ENV !== "production") {
+  if (enableVite) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: {
@@ -3994,7 +4087,7 @@ Live desktop state: ${contextSummary}`;
       appType: "spa",
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (process.env.NODE_ENV === "production") {
     const distPath = path.resolve(__dirname, "dist");
     app.use(express.static(distPath));
     app.get("*", (_req, res) => {
@@ -4515,12 +4608,23 @@ Live desktop state: ${contextSummary}`;
     }
   });
 
-  httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`Windows Notch server listening on http://0.0.0.0:${PORT}`);
-  });
+  return { app, httpServer };
 }
 
-startServer().catch((err) => {
-  console.error("Failed to start dev server:", err);
-  process.exit(1);
-});
+export async function startServer() {
+  const { app, httpServer } = await createNovaApp();
+  await new Promise<void>((resolve) => {
+    httpServer.listen(PORT, "0.0.0.0", () => {
+      console.log(`Windows Notch server listening on http://0.0.0.0:${PORT}`);
+      resolve();
+    });
+  });
+  return { app, httpServer };
+}
+
+if (process.env.NOVA_DISABLE_AUTOSTART !== "1") {
+  startServer().catch((err) => {
+    console.error("Failed to start dev server:", err);
+    process.exit(1);
+  });
+}

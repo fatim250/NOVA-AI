@@ -254,13 +254,28 @@
                                        FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis" />
 
-                            <TextBlock x:Name="CollapsedClockText"
-                                       Grid.Column="2"
-                                       VerticalAlignment="Center"
-                                       Text="12:00"
-                                       Foreground="{StaticResource MutedTextBrush}"
-                                       FontFamily="Cascadia Mono, Consolas"
-                                       FontSize="11" />
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border x:Name="CollapsedPrivacyPill"
+                                        Background="#22F43F5E"
+                                        BorderBrush="#44F43F5E"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="5,1"
+                                        Margin="0,0,6,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="CollapsedPrivacyText"
+                                               Text="PRIV"
+                                               Foreground="#FDA4AF"
+                                               FontSize="8.5"
+                                               FontWeight="SemiBold" />
+                                </Border>
+                                <TextBlock x:Name="CollapsedClockText"
+                                           VerticalAlignment="Center"
+                                           Text="12:00"
+                                           Foreground="{StaticResource MutedTextBrush}"
+                                           FontFamily="Cascadia Mono, Consolas"
+                                           FontSize="11" />
+                            </StackPanel>
                         </Grid>
 
                         <!-- 2. EXPANDED FROSTED-GLASS BENTO & CONVERSATIONAL AI CARD -->
@@ -340,6 +355,20 @@
                                                     </Border.RenderTransform>
                                                 </Border>
                                             </StackPanel>
+                                            <Border x:Name="ProPrivacyBadgeBorder"
+                                                    Background="#24F43F5E"
+                                                    BorderBrush="#55F43F5E"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="6,1"
+                                                    Margin="8,0,0,0"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock x:Name="ProPrivacyBadgeText"
+                                                           Text="Privacy: Private"
+                                                           Foreground="#FDA4AF"
+                                                           FontSize="9.2"
+                                                           FontWeight="SemiBold" />
+                                            </Border>
                                         </StackPanel>
                                         <TextBlock x:Name="VoiceStateSubtitle"
                                                    Text="Idle · Productivity"
@@ -506,7 +535,7 @@
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="NOVA Update Center · WindowsNotchPro" Foreground="#F8FAFC" FontSize="11.5" FontWeight="SemiBold" />
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v4.4.1" Foreground="#CBD5E1" FontSize="10" Margin="0,0,10,0" />
+                                                <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v4.5.0" Foreground="#CBD5E1" FontSize="10" Margin="0,0,10,0" />
                                                 <TextBlock x:Name="ProUpdateLatestText" Text="Latest: —" Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,0,10,0" />
                                                 <TextBlock x:Name="ProUpdateLastCheckText" Text="Last check: Never" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
                                             </StackPanel>
@@ -633,7 +662,7 @@
 
                                     <TextBlock x:Name="CommandPlaceholder"
                                                Grid.Column="0"
-                                               Text="Ask Notch AI anything..."
+                                               Text="Ask NOVA AI anything..."
                                                Foreground="#64748B"
                                                FontSize="13"
                                                VerticalAlignment="Center"

@@ -98,6 +98,7 @@ public sealed class NovaContextIntelligenceService : IDisposable
     public bool IsCaptureActive => _captureActive;
     public string? SelectedWindowTitle => _selectedWindowTitle;
     public bool StoreScreenshotsPermanently => false;
+    public Nova.Core.Memory.NovaActivityHistoryStore VerifiedActivityStore { get; }
 
     public NovaContextIntelligenceService(SettingsStore settingsStore, AuditLogger audit)
     {
@@ -109,6 +110,8 @@ public sealed class NovaContextIntelligenceService : IDisposable
         Directory.CreateDirectory(dir);
         _memoryPath = Path.Combine(dir, "structured-memory.json");
         _schedulesPath = Path.Combine(dir, "scheduled-tasks.json");
+        VerifiedActivityStore = new Nova.Core.Memory.NovaActivityHistoryStore(
+            Path.Combine(dir, "verified-activity.jsonl"));
 
         var cfg = _settingsStore.Load();
         CurrentPrivacyMode = Enum.TryParse<PrivacyOperatingMode>(cfg.PrivacyMode, true, out var m)
@@ -156,9 +159,7 @@ public sealed class NovaContextIntelligenceService : IDisposable
 
     public static string SanitizeUntrustedContext(string source, string rawText)
     {
-        var redacted = NovaAuditRedactor.Redact((rawText ?? string.Empty).Trim());
-        if (redacted.Length > 2000) redacted = redacted[..2000] + "…";
-        return $"<untrusted_context source=\"{source}\">{redacted}</untrusted_context>";
+        return Nova.Core.Security.NovaPromptInjectionShield.WrapUntrustedContext(source, rawText).WrappedPromptBlock;
     }
 
     public (bool Allowed, string Reason) AuthorizeWindowCapture(string windowTitle)
@@ -347,30 +348,67 @@ public sealed class NovaContextIntelligenceService : IDisposable
         }
     }
 
-    public List<string> RetrieveAuthorizedMemoryHints(string query, int limit = 5)
+    public List<StructuredMemoryEntry> SearchStructuredMemories(
+        string? query,
+        StructuredMemoryCategory? categoryFilter = null,
+        int limit = 8)
     {
         PruneExpiredMemories();
         var terms = (query ?? string.Empty).ToLowerInvariant()
-            .Split(new[] { ' ', ',', '.', '/', '\\', '-' }, StringSplitOptions.RemoveEmptyEntries)
-            .Where(t => t.Length >= 2).ToArray();
+            .Split(new[] { ' ', ',', '.', '/', '\\', '-', ':' }, StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t.Length >= 2)
+            .Distinct()
+            .Take(12)
+            .ToArray();
+
+        var now = DateTimeOffset.UtcNow;
+        lock (_sync)
+        {
+            var eligible = _memories
+                .Where(m => (m.ApprovedByUser || m.Category == StructuredMemoryCategory.CompletedTasks)
+                    && (categoryFilter is null || m.Category == categoryFilter.Value))
+                .ToList();
+
+            if (terms.Length == 0) return eligible.Take(Math.Clamp(limit, 1, 50)).ToList();
+
+            return eligible
+                .Select(m =>
+                {
+                    double kw = 0;
+                    foreach (var t in terms)
+                    {
+                        if (m.Title.Contains(t, StringComparison.OrdinalIgnoreCase)) kw += 2.5;
+                        else if (m.Content.Contains(t, StringComparison.OrdinalIgnoreCase)) kw += 1.25;
+                    }
+                    double ageDays = Math.Max(0, (now - m.UpdatedAtUtc).TotalDays);
+                    double freshness = Math.Max(0.25, Math.Exp(-ageDays / 45.0));
+                    double score = kw > 0 ? (kw * m.Confidence * freshness) + Math.Min(0.4, (m.ReinforcementCount - 1) * 0.1) : 0;
+                    return (Entry: m, Score: score);
+                })
+                .Where(x => x.Score > 0)
+                .OrderByDescending(x => x.Score)
+                .ThenByDescending(x => x.Entry.UpdatedAtUtc)
+                .Take(Math.Clamp(limit, 1, 50))
+                .Select(x => x.Entry)
+                .ToList();
+        }
+    }
+
+    public List<string> RetrieveAuthorizedMemoryHints(string query, int limit = 5)
+    {
+        var matches = SearchStructuredMemories(query, null, limit);
+        if (matches.Count > 0)
+        {
+            return matches.Select(m => $"[{m.Category}] {m.Title}: {m.Content}").ToList();
+        }
 
         lock (_sync)
         {
-            var eligible = _memories.Where(m => m.ApprovedByUser || m.Category == StructuredMemoryCategory.CompletedTasks).ToList();
-            if (terms.Length == 0)
-            {
-                return eligible.Take(limit).Select(m => $"[{m.Category}] {m.Title}: {m.Content}").ToList();
-            }
-            var ranked = eligible
-                .Select(m => (Entry: m, Score: terms.Count(t =>
-                    m.Title.Contains(t, StringComparison.OrdinalIgnoreCase) ||
-                    m.Content.Contains(t, StringComparison.OrdinalIgnoreCase))))
-                .Where(x => x.Score > 0)
-                .OrderByDescending(x => x.Score)
-                .Take(limit)
-                .Select(x => $"[{x.Entry.Category}] {x.Entry.Title}: {x.Entry.Content}")
+            return _memories
+                .Where(m => m.ApprovedByUser || m.Category == StructuredMemoryCategory.CompletedTasks)
+                .Take(Math.Min(2, limit))
+                .Select(m => $"[{m.Category}] {m.Title}: {m.Content}")
                 .ToList();
-            return ranked.Count > 0 ? ranked : eligible.Take(Math.Min(2, limit)).Select(m => $"[{m.Category}] {m.Title}: {m.Content}").ToList();
         }
     }
 

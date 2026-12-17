@@ -116,6 +116,7 @@ public sealed class MediaController : IDisposable
         var getResults = opType.GetMethod("GetResults");
         if (statusProp is null || getResults is null) return null;
 
+        using var waitEvt = new ManualResetEventSlim(false);
         for (int i = 0; i < 40; i++)
         {
             var status = statusProp.GetValue(asyncOp)?.ToString();
@@ -128,7 +129,7 @@ public sealed class MediaController : IDisposable
             {
                 return null;
             }
-            Thread.Sleep(25);
+            waitEvt.Wait(25);
         }
         return null;
     }

@@ -725,6 +725,28 @@ public partial class MainWindow
             _ => "Idle",
         };
 
+        if (NovaPrivacyBadgeText is not null && NovaPrivacyBadgeBorder is not null)
+        {
+            var rawPrivacy = _settingsStore?.Current.PrivacyMode ?? "Private";
+            var isPrivate = string.Equals(rawPrivacy, "Private", StringComparison.OrdinalIgnoreCase);
+            var isAssistant = string.Equals(rawPrivacy, "Assistant", StringComparison.OrdinalIgnoreCase);
+            NovaPrivacyBadgeText.Text = isPrivate
+                ? "Privacy: Private"
+                : isAssistant
+                    ? "Privacy: Assistant"
+                    : "Privacy: Context";
+            NovaPrivacyBadgeText.Foreground = (Brush)Application.Current.Resources[
+                isPrivate ? "AccentRoseBrush" : isAssistant ? "AccentEmeraldBrush" : "AccentCyanBrush"];
+            NovaPrivacyBadgeBorder.Background = new SolidColorBrush(
+                isPrivate ? Color.FromArgb(0x26, 0xF4, 0x3F, 0x5E)
+                : isAssistant ? Color.FromArgb(0x24, 0x34, 0xD3, 0x99)
+                : Color.FromArgb(0x24, 0x38, 0xBD, 0xF8));
+            NovaPrivacyBadgeBorder.BorderBrush = new SolidColorBrush(
+                isPrivate ? Color.FromArgb(0x55, 0xF4, 0x3F, 0x5E)
+                : isAssistant ? Color.FromArgb(0x55, 0x34, 0xD3, 0x99)
+                : Color.FromArgb(0x55, 0x38, 0xBD, 0xF8));
+        }
+
         if (NovaInteractionBadgeText is not null)
         {
             NovaInteractionBadgeText.Text = $"{stateLabel} · {modeLabel}";

@@ -12,14 +12,18 @@
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <AssemblyName>WindowsNotch</AssemblyName>
     <RootNamespace>WindowsNotch</RootNamespace>
-    <Version>4.4.1</Version>
-    <AssemblyVersion>4.4.1.0</AssemblyVersion>
-    <FileVersion>4.4.1.0</FileVersion>
-    <InformationalVersion>4.4.1-signature-notch-hud</InformationalVersion>
-    <Product>Windows Notch</Product>
-    <Company>Windows Notch Contributors</Company>
+    <Version>4.5.0</Version>
+    <AssemblyVersion>4.5.0.0</AssemblyVersion>
+    <FileVersion>4.5.0.0</FileVersion>
+    <InformationalVersion>4.5.0-unified-core</InformationalVersion>
+    <Product>NOVA</Product>
+    <Company>NOVA Systems</Company>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Nova.Core\Nova.Core.csproj" />
+  </ItemGroup>
 
   <ItemGroup>
     <None Include="icon.ico" Condition="Exists('icon.ico')">

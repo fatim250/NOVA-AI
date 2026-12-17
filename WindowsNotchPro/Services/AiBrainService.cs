@@ -163,6 +163,7 @@ public sealed class AiBrainService
         var m = (model ?? string.Empty).Trim();
         if (m.StartsWith("models/", StringComparison.OrdinalIgnoreCase)) m = m[7..];
         if (string.IsNullOrEmpty(m)) return false;
+        if (Nova.Core.Providers.NovaProviderRegistry.IsDeprecatedGeminiModel(m)) return true;
         if (DeprecatedGeminiModels.Contains(m)) return true;
         return m.StartsWith("gemini-1.0", StringComparison.OrdinalIgnoreCase) ||
                m.StartsWith("gemini-1.5-", StringComparison.OrdinalIgnoreCase) ||

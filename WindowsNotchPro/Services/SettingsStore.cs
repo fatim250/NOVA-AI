@@ -25,7 +25,7 @@ public sealed class NotchSettings
     public string FallbackAiProvider { get; set; } = "None";
     public string FallbackAiModel { get; set; } = "gpt-4o-mini";
     public string OllamaEndpoint { get; set; } = "http://127.0.0.1:11434";
-    public string GeminiLiveModel { get; set; } = "gemini-3.8-live";
+    public string GeminiLiveModel { get; set; } = "gemini-4-live";
     public string GeminiVoice { get; set; } = "Kore";
     public string EncryptedApiKeyBase64 { get; set; } = string.Empty;
     public Dictionary<string, string> EncryptedProviderKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -163,9 +163,7 @@ public sealed class SettingsStore
             FallbackAiProvider = string.IsNullOrWhiteSpace(raw.FallbackAiProvider) ? "None" : raw.FallbackAiProvider.Trim(),
             FallbackAiModel = string.IsNullOrWhiteSpace(raw.FallbackAiModel) ? "gpt-4o-mini" : raw.FallbackAiModel.Trim(),
             OllamaEndpoint = string.IsNullOrWhiteSpace(raw.OllamaEndpoint) ? "http://127.0.0.1:11434" : raw.OllamaEndpoint.Trim(),
-            GeminiLiveModel = string.IsNullOrWhiteSpace(raw.GeminiLiveModel)
-                ? "gemini-3.8-live"
-                : raw.GeminiLiveModel.Trim(),
+            GeminiLiveModel = Nova.Core.Providers.NovaProviderRegistry.NormalizeGeminiModel(raw.GeminiLiveModel, live: true),
             GeminiVoice = string.IsNullOrWhiteSpace(raw.GeminiVoice) ? "Kore" : raw.GeminiVoice.Trim(),
             EncryptedApiKeyBase64 = raw.EncryptedApiKeyBase64 ?? string.Empty,
             EncryptedProviderKeys = raw.EncryptedProviderKeys is null

@@ -643,11 +643,12 @@ public sealed class SafeAppManager
     private static IntPtr WaitForAndFocusProcessWindow(string processName, int timeoutMs)
     {
         var deadline = Environment.TickCount64 + Math.Clamp(timeoutMs, 150, 2500);
+        using var waitEvt = new ManualResetEventSlim(false);
         while (Environment.TickCount64 < deadline)
         {
             var h = TryFocusRunningProcess(new[] { processName }, string.Empty);
             if (h != IntPtr.Zero) return h;
-            Thread.Sleep(110);
+            waitEvt.Wait(110);
         }
         return IntPtr.Zero;
     }

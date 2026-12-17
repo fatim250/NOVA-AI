@@ -611,6 +611,48 @@ public partial class MainWindow : Window
                 : detail;
         }
 
+        var privacyMode = _contextIntelligence?.CurrentPrivacyMode ?? PrivacyOperatingMode.Private;
+        if (ProPrivacyBadgeText is not null && ProPrivacyBadgeBorder is not null)
+        {
+            ProPrivacyBadgeText.Text = privacyMode switch
+            {
+                PrivacyOperatingMode.Private => "Privacy: Private",
+                PrivacyOperatingMode.Assistant => "Privacy: Assistant",
+                _ => "Privacy: Context",
+            };
+            ProPrivacyBadgeText.Foreground = new SolidColorBrush(privacyMode switch
+            {
+                PrivacyOperatingMode.Private => Color.FromRgb(0xFD, 0xA4, 0xAF),
+                PrivacyOperatingMode.Assistant => Color.FromRgb(0x6E, 0xE7, 0xB7),
+                _ => Color.FromRgb(0x7D, 0xD3, 0xFC),
+            });
+            ProPrivacyBadgeBorder.Background = new SolidColorBrush(privacyMode switch
+            {
+                PrivacyOperatingMode.Private => Color.FromArgb(0x26, 0xF4, 0x3F, 0x5E),
+                PrivacyOperatingMode.Assistant => Color.FromArgb(0x24, 0x34, 0xD3, 0x99),
+                _ => Color.FromArgb(0x24, 0x38, 0xBD, 0xF8),
+            });
+            ProPrivacyBadgeBorder.BorderBrush = new SolidColorBrush(privacyMode switch
+            {
+                PrivacyOperatingMode.Private => Color.FromArgb(0x55, 0xF4, 0x3F, 0x5E),
+                PrivacyOperatingMode.Assistant => Color.FromArgb(0x55, 0x34, 0xD3, 0x99),
+                _ => Color.FromArgb(0x55, 0x38, 0xBD, 0xF8),
+            });
+        }
+
+        if (CollapsedPrivacyText is not null && CollapsedPrivacyPill is not null)
+        {
+            CollapsedPrivacyText.Text = privacyMode switch
+            {
+                PrivacyOperatingMode.Private => "PRIV",
+                PrivacyOperatingMode.Assistant => "ASST",
+                _ => "CTX",
+            };
+            CollapsedPrivacyText.Foreground = ProPrivacyBadgeText?.Foreground ?? Brushes.White;
+            CollapsedPrivacyPill.Background = ProPrivacyBadgeBorder?.Background ?? Brushes.Transparent;
+            CollapsedPrivacyPill.BorderBrush = ProPrivacyBadgeBorder?.BorderBrush ?? Brushes.Transparent;
+        }
+
         if (ProVoiceWavePanel is not null)
         {
             bool showWave = state is ProInteractionState.Listening or ProInteractionState.Speaking;

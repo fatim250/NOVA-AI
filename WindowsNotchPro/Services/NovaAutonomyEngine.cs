@@ -245,15 +245,8 @@ public sealed record AutonomyPlanValidationResult(bool Valid, IReadOnlyList<stri
 
 public static class NovaAuditRedactor
 {
-    private static readonly Regex SecretPatterns = new(
-        @"(AIza[0-9A-Za-z_\-]{20,}|sk-[0-9A-Za-z_\-]{16,}|Bearer\s+[0-9A-Za-z._\-]{12,}|(?:api[_-]?key|password|passphrase|secret|token)\s*[:=]\s*\S+)",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    public static string Redact(string? input)
-    {
-        if (string.IsNullOrEmpty(input)) return string.Empty;
-        return SecretPatterns.Replace(input, "[REDACTED]");
-    }
+    public static string Redact(string? input) =>
+        Nova.Core.Security.NovaSecretRedactor.Redact(input);
 }
 
 public static class NovaToolRegistry
@@ -566,8 +559,7 @@ public static class NovaPermissionPolicy
             canonical[kv.Key] = kv.Value ?? string.Empty;
         }
         var raw = $"{taskId.Trim()}|{stepId.Trim()}|rev:{planRevision}|{toolName.Trim().ToLowerInvariant()}|{(target ?? string.Empty).Trim()}|{JsonSerializer.Serialize(canonical)}";
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
-        return Convert.ToHexString(bytes).ToLowerInvariant();
+        return Nova.Core.Security.NovaPayloadIntegrity.ComputeSha256Hex(raw);
     }
 
     public static string FormatStatusBadge(AutonomyTaskStatus status) => status switch

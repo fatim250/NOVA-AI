@@ -2,15 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using CoreOrch = Nova.Core.Orchestration;
+using CoreSec = Nova.Core.Security;
 
 namespace WindowsNotchPro.Services;
 
 // ---------------------------------------------------------------------------
-// 1. Secret-Redacted Event Bus
+// 1. Secret-Redacted Event Bus (backed by Nova.Core.Orchestration.NovaEventBus)
 // ---------------------------------------------------------------------------
 
 public enum NovaEventTopic
@@ -33,68 +33,58 @@ public sealed record NovaEventRecord(
 
 public sealed class NovaEventBus
 {
-    private static readonly Regex SecretRegex = new(
-        @"(AIza[0-9A-Za-z\-_]{20,}|sk-[A-Za-z0-9\-_]{16,}|ghp_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    private readonly object _lock = new();
-    private readonly List<NovaEventRecord> _history = new();
-    private readonly int _maxHistory;
-
+    private readonly CoreOrch.NovaEventBus _core;
     public event Action<NovaEventRecord>? EventPublished;
 
     public NovaEventBus(int maxHistory = 120)
     {
-        _maxHistory = Math.Clamp(maxHistory, 16, 500);
+        _core = new CoreOrch.NovaEventBus(maxHistory);
+        _core.EventPublished += coreRecord =>
+        {
+            EventPublished?.Invoke(MapFromCore(coreRecord));
+        };
     }
 
-    public static string RedactSecrets(string? input)
+    public static string RedactSecrets(string? input) => CoreSec.NovaSecretRedactor.Redact(input);
+
+    public NovaEventRecord Emit(NovaEventTopic topic, string source, string summary) =>
+        MapFromCore(_core.Emit(MapTopic(topic), source, summary));
+
+    public IReadOnlyList<NovaEventRecord> GetRecentEvents(int limit = 25) =>
+        _core.GetRecentEvents(limit).Select(MapFromCore).ToList();
+
+    private static CoreOrch.NovaEventTopic MapTopic(NovaEventTopic topic) => topic switch
     {
-        if (string.IsNullOrEmpty(input)) return string.Empty;
-        return SecretRegex.Replace(input, "[REDACTED]");
-    }
+        NovaEventTopic.ContextChanged => CoreOrch.NovaEventTopic.ContextChanged,
+        NovaEventTopic.MemoryUpdated => CoreOrch.NovaEventTopic.MemoryUpdated,
+        NovaEventTopic.TaskProgressed => CoreOrch.NovaEventTopic.TaskProgressed,
+        NovaEventTopic.MessagingReceived => CoreOrch.NovaEventTopic.MessagingReceived,
+        NovaEventTopic.DeveloperWorkspaceAnalyzed => CoreOrch.NovaEventTopic.DeveloperWorkspaceAnalyzed,
+        NovaEventTopic.WorkspaceAdapted => CoreOrch.NovaEventTopic.WorkspaceAdapted,
+        NovaEventTopic.SecurityBlocked => CoreOrch.NovaEventTopic.SecurityBlocked,
+        _ => CoreOrch.NovaEventTopic.ContextChanged,
+    };
 
-    public NovaEventRecord Emit(NovaEventTopic topic, string source, string summary)
-    {
-        var record = new NovaEventRecord(
-            Guid.NewGuid().ToString("N")[..10],
-            topic,
-            DateTimeOffset.UtcNow,
-            RedactSecrets(source),
-            RedactSecrets(summary));
-
-        lock (_lock)
+    private static NovaEventRecord MapFromCore(CoreOrch.NovaEventRecord r) => new(
+        r.Id,
+        r.Topic switch
         {
-            _history.Insert(0, record);
-            if (_history.Count > _maxHistory)
-            {
-                _history.RemoveRange(_maxHistory, _history.Count - _maxHistory);
-            }
-        }
-
-        try
-        {
-            EventPublished?.Invoke(record);
-        }
-        catch
-        {
-            // Keep core orchestration isolated from listener exceptions
-        }
-
-        return record;
-    }
-
-    public IReadOnlyList<NovaEventRecord> GetRecentEvents(int limit = 25)
-    {
-        lock (_lock)
-        {
-            return _history.Take(Math.Clamp(limit, 1, _maxHistory)).ToList();
-        }
-    }
+            CoreOrch.NovaEventTopic.ContextChanged => NovaEventTopic.ContextChanged,
+            CoreOrch.NovaEventTopic.MemoryUpdated => NovaEventTopic.MemoryUpdated,
+            CoreOrch.NovaEventTopic.TaskProgressed => NovaEventTopic.TaskProgressed,
+            CoreOrch.NovaEventTopic.MessagingReceived => NovaEventTopic.MessagingReceived,
+            CoreOrch.NovaEventTopic.DeveloperWorkspaceAnalyzed => NovaEventTopic.DeveloperWorkspaceAnalyzed,
+            CoreOrch.NovaEventTopic.WorkspaceAdapted => NovaEventTopic.WorkspaceAdapted,
+            CoreOrch.NovaEventTopic.SecurityBlocked => NovaEventTopic.SecurityBlocked,
+            _ => NovaEventTopic.ContextChanged,
+        },
+        r.TimestampUtc,
+        r.Source,
+        r.Summary);
 }
 
 // ---------------------------------------------------------------------------
-// 2. Developer Intelligence Service (Bounded, Read-Only, Offline-Capable)
+// 2. Developer Intelligence Service (backed by Nova.Core.Orchestration)
 // ---------------------------------------------------------------------------
 
 public sealed record DeveloperHotspot(
@@ -126,15 +116,7 @@ public sealed record DeveloperWorkspaceReport(
 
 public sealed class DeveloperIntelligenceService
 {
-    private static readonly HashSet<string> IgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".git", "node_modules", "dist", "build", "bin", "obj", ".vs", ".idea", "coverage", "__pycache__", ".venv"
-    };
-
-    private static readonly HashSet<string> CodeExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".cs", ".xaml", ".csproj", ".sln", ".ts", ".tsx", ".js", ".jsx", ".py", ".rs", ".go", ".json", ".yml", ".yaml", ".md"
-    };
+    private readonly CoreOrch.DeveloperIntelligenceService _core = new();
 
     public async Task<DeveloperWorkspaceReport> AnalyzeWorkspaceAsync(
         string rootDirectory,
@@ -142,234 +124,34 @@ public sealed class DeveloperIntelligenceService
         int maxFiles = 450,
         int maxDepth = 4)
     {
-        return await Task.Run(() => AnalyzeWorkspaceSync(rootDirectory, ct, maxFiles, maxDepth), ct);
-    }
-
-    private static DeveloperWorkspaceReport AnalyzeWorkspaceSync(
-        string rootDirectory,
-        CancellationToken ct,
-        int maxFiles,
-        int maxDepth)
-    {
-        if (string.IsNullOrWhiteSpace(rootDirectory) || !Directory.Exists(rootDirectory))
+        return await Task.Run(() =>
         {
+            var r = _core.AnalyzeWorkspace(rootDirectory, ct);
+            var dotnetProjects = r.SuggestedCommands
+                .Where(c => c.Category == "build" && c.Command.StartsWith("dotnet build ", StringComparison.OrdinalIgnoreCase))
+                .Select(c => c.Command.Replace("dotnet build ", string.Empty, StringComparison.OrdinalIgnoreCase).Trim('"'))
+                .ToList();
+
             return new DeveloperWorkspaceReport(
-                false,
-                "Unknown",
-                rootDirectory ?? string.Empty,
-                false,
-                0,
-                0,
-                Array.Empty<string>(),
-                Array.Empty<string>(),
-                Array.Empty<string>(),
-                Array.Empty<DeveloperHotspot>(),
-                Array.Empty<string>(),
-                Array.Empty<DeveloperSuggestedCommand>(),
-                "Selected workspace folder does not exist.");
-        }
-
-        var rootFull = Path.GetFullPath(rootDirectory);
-        var workspaceName = Path.GetFileName(rootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var stacks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var frameworks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var dotnetProjects = new List<string>();
-        var hotspots = new List<DeveloperHotspot>();
-        var filesByBasename = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        var commands = new List<DeveloperSuggestedCommand>();
-
-        var queue = new Queue<(string Dir, int Depth)>();
-        queue.Enqueue((rootFull, 0));
-
-        int filesScanned = 0;
-        int totalLines = 0;
-        bool truncated = false;
-        string? rootPackageJsonPath = null;
-
-        while (queue.Count > 0 && !truncated)
-        {
-            ct.ThrowIfCancellationRequested();
-            var (currentDir, depth) = queue.Dequeue();
-
-            string[] entries;
-            try
-            {
-                entries = Directory.GetFileSystemEntries(currentDir);
-            }
-            catch
-            {
-                continue;
-            }
-
-            foreach (var entry in entries)
-            {
-                ct.ThrowIfCancellationRequested();
-                var name = Path.GetFileName(entry);
-
-                if (Directory.Exists(entry))
-                {
-                    if (depth < maxDepth && !IgnoredDirs.Contains(name))
-                    {
-                        queue.Enqueue((entry, depth + 1));
-                    }
-                    continue;
-                }
-
-                var ext = Path.GetExtension(entry);
-                if (!CodeExtensions.Contains(ext)) continue;
-
-                filesScanned++;
-                if (filesScanned > maxFiles)
-                {
-                    truncated = true;
-                    break;
-                }
-
-                var relPath = Path.GetRelativePath(rootFull, entry).Replace('\\', '/');
-                if (relPath.Equals("package.json", StringComparison.OrdinalIgnoreCase))
-                {
-                    rootPackageJsonPath = entry;
-                }
-
-                if (ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase))
-                {
-                    dotnetProjects.Add(relPath);
-                    stacks.Add(".NET / C#");
-                    frameworks.Add(".NET 8 Windows Desktop SDK");
-                }
-                else if (ext.Equals(".xaml", StringComparison.OrdinalIgnoreCase))
-                {
-                    stacks.Add("WPF / XAML");
-                    frameworks.Add("Windows Presentation Foundation");
-                }
-                else if (ext.Equals(".ts", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tsx", StringComparison.OrdinalIgnoreCase))
-                {
-                    stacks.Add("TypeScript");
-                }
-                else if (ext.Equals(".py", StringComparison.OrdinalIgnoreCase))
-                {
-                    stacks.Add("Python");
-                }
-
-                int lines = CountLinesSafe(entry, maxBytes: 256 * 1024);
-                totalLines += lines;
-
-                if (lines >= 750 && !relPath.Contains(".test.", StringComparison.OrdinalIgnoreCase))
-                {
-                    hotspots.Add(new DeveloperHotspot(
-                        relPath,
-                        lines,
-                        lines >= 2000 ? "high" : lines >= 1200 ? "warning" : "info",
-                        lines >= 2000
-                            ? "Large monolithic file (>2,000 lines); isolate new logic into modular services."
-                            : "Large module (>750 lines); candidate for incremental splitting."));
-                }
-
-                if ((ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) || ext.Equals(".ts", StringComparison.OrdinalIgnoreCase)) &&
-                    !name.Equals("App.xaml.cs", StringComparison.OrdinalIgnoreCase) &&
-                    !name.Equals("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!filesByBasename.TryGetValue(name, out var list))
-                    {
-                        list = new List<string>();
-                        filesByBasename[name] = list;
-                    }
-                    list.Add(relPath);
-                }
-            }
-        }
-
-        if (rootPackageJsonPath != null)
-        {
-            TryInspectPackageJson(rootPackageJsonPath, frameworks, commands);
-        }
-
-        foreach (var proj in dotnetProjects.Take(3))
-        {
-            commands.Add(new DeveloperSuggestedCommand(
-                $"Build {Path.GetFileName(proj)} (Release)",
-                $"dotnet build \"{proj}\" -c Release",
-                "build",
-                RequiresApproval: false));
-        }
-
-        var duplication = filesByBasename
-            .Where(kv => kv.Value.Count > 1)
-            .Select(kv => $"Shared module \"{kv.Key}\" appears in {kv.Value.Count} locations ({string.Join(", ", kv.Value.Take(3))}).")
-            .Take(8)
-            .ToList();
-
-        return new DeveloperWorkspaceReport(
-            Ok: true,
-            WorkspaceName: string.IsNullOrWhiteSpace(workspaceName) ? rootFull : workspaceName,
-            RootPathDisplay: rootFull,
-            TruncatedByCap: truncated,
-            TotalFilesScanned: filesScanned,
-            TotalLinesMeasured: totalLines,
-            DetectedStacks: stacks.ToList(),
-            FrameworksAndRuntimes: frameworks.ToList(),
-            DotnetProjects: dotnetProjects,
-            TopHotspots: hotspots.OrderByDescending(h => h.LineCount).Take(6).ToList(),
-            DuplicationSignals: duplication,
-            SuggestedCommands: commands);
-    }
-
-    private static int CountLinesSafe(string path, int maxBytes)
-    {
-        try
-        {
-            var info = new FileInfo(path);
-            if (!info.Exists || info.Length > maxBytes) return 0;
-            int count = 0;
-            using var reader = new StreamReader(path);
-            while (reader.ReadLine() != null)
-            {
-                count++;
-            }
-            return count;
-        }
-        catch
-        {
-            return 0;
-        }
-    }
-
-    private static void TryInspectPackageJson(
-        string packageJsonPath,
-        HashSet<string> frameworks,
-        List<DeveloperSuggestedCommand> commands)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(packageJsonPath));
-            if (doc.RootElement.TryGetProperty("scripts", out var scripts))
-            {
-                if (scripts.TryGetProperty("test", out _))
-                    commands.Add(new DeveloperSuggestedCommand("Run Automated Tests", "npm test", "test", false));
-                if (scripts.TryGetProperty("lint", out _))
-                    commands.Add(new DeveloperSuggestedCommand("Run TypeScript Lint", "npm run lint", "lint", false));
-                if (scripts.TryGetProperty("build", out _))
-                    commands.Add(new DeveloperSuggestedCommand("Build Web Production Bundle", "npm run build", "build", false));
-            }
-
-            foreach (var sectionName in new[] { "dependencies", "devDependencies" })
-            {
-                if (!doc.RootElement.TryGetProperty(sectionName, out var deps)) continue;
-                if (deps.TryGetProperty("react", out _)) frameworks.Add("React");
-                if (deps.TryGetProperty("vite", out _)) frameworks.Add("Vite");
-                if (deps.TryGetProperty("express", out _)) frameworks.Add("Express");
-                if (deps.TryGetProperty("@google/genai", out _)) frameworks.Add("Google Gen AI SDK");
-            }
-        }
-        catch
-        {
-            // Ignore malformed package.json safely
-        }
+                r.Ok,
+                r.WorkspaceName,
+                r.RootPathDisplay,
+                r.TruncatedByCap,
+                r.TotalFilesScanned,
+                r.TotalLinesMeasured,
+                r.DetectedStacks,
+                r.FrameworksAndRuntimes,
+                dotnetProjects,
+                r.TopHotspots.Select(h => new DeveloperHotspot(h.RelativePath, h.LineCount, h.Severity, h.Reason)).ToList(),
+                r.DuplicationSignals,
+                r.SuggestedCommands.Select(c => new DeveloperSuggestedCommand(c.Label, c.Command, c.Category, c.RequiresApproval)).ToList(),
+                r.ErrorMessage);
+        }, ct);
     }
 }
 
 // ---------------------------------------------------------------------------
-// 3. Adaptive Workspace Engine (7 Modes, Authorization-Gated, Zero Continuous Polling)
+// 3. Adaptive Workspace Engine (backed by Nova.Core.Orchestration)
 // ---------------------------------------------------------------------------
 
 public enum AdaptiveWorkspaceMode
@@ -405,44 +187,12 @@ public sealed record AdaptiveWorkspaceRecommendation(
 
 public sealed class AdaptiveWorkspaceEngine
 {
-    public static AdaptiveWorkspaceMode? ParseManualMode(string? input)
-    {
-        if (string.IsNullOrWhiteSpace(input)) return null;
-        return input.Trim().ToLowerInvariant().Replace("-", "_").Replace(" ", "_") switch
-        {
-            "coding" or "developer" or "dev" => AdaptiveWorkspaceMode.Coding,
-            "communication" or "comms" or "messages" => AdaptiveWorkspaceMode.Communication,
-            "study" or "research" or "learning" => AdaptiveWorkspaceMode.Study,
-            "productivity" or "operations" or "tasks" => AdaptiveWorkspaceMode.Productivity,
-            "media" or "music" or "playback" => AdaptiveWorkspaceMode.Media,
-            "focus" or "break" => AdaptiveWorkspaceMode.Focus,
-            "privacy_lockdown" or "privacylockdown" or "private" or "privacy" => AdaptiveWorkspaceMode.PrivacyLockdown,
-            _ => null
-        };
-    }
+    private readonly CoreOrch.AdaptiveWorkspaceEngine _core = new();
 
-    public AdaptiveWorkspaceRecommendation Evaluate(
-        PrivacyOperatingMode privacyMode,
-        string? activeAppName,
-        string? activeWindowTitle,
-        int unreadMessageCount,
-        bool hasActiveTask,
-        bool isFocusOrBreakActive,
-        bool onBatteryPower) =>
-        Evaluate(
-            privacyMode,
-            activeAppName,
-            activeWindowTitle,
-            unreadMessageCount,
-            hasActiveTask,
-            isFocusOrBreakActive,
-            onBatteryPower,
-            contextCollectionAuthorized: privacyMode != PrivacyOperatingMode.Private,
-            isMediaPlaying: false,
-            mediaTitle: null,
-            autoAdaptationEnabled: true,
-            manualMode: null,
-            previousMode: AdaptiveWorkspaceMode.Productivity);
+    public static AdaptiveWorkspaceMode? ParseManualMode(string? input) =>
+        CoreOrch.AdaptiveWorkspaceEngine.TryParseMode(input, out var parsed)
+            ? MapMode(parsed)
+            : null;
 
     public AdaptiveWorkspaceRecommendation Evaluate(
         PrivacyOperatingMode privacyMode,
@@ -452,175 +202,47 @@ public sealed class AdaptiveWorkspaceEngine
         bool hasActiveTask,
         bool isFocusOrBreakActive,
         bool onBatteryPower,
-        bool contextCollectionAuthorized,
-        bool isMediaPlaying,
-        string? mediaTitle,
-        bool autoAdaptationEnabled,
-        string? manualMode,
+        bool contextCollectionAuthorized = true,
+        bool isMediaPlaying = false,
+        string? mediaTitle = null,
+        bool autoAdaptationEnabled = true,
+        string? manualModeOverride = null,
         AdaptiveWorkspaceMode previousMode = AdaptiveWorkspaceMode.Productivity)
     {
-        var now = DateTimeOffset.UtcNow;
-        var isPrivate = privacyMode == PrivacyOperatingMode.Private;
-        var authorized = !isPrivate && contextCollectionAuthorized;
-        var manual = ParseManualMode(manualMode);
+        var coreRec = _core.Evaluate(new CoreOrch.AdaptiveWorkspaceInput(
+            PrivacyMode: privacyMode.ToString().ToUpperInvariant(),
+            ActiveAppName: activeAppName,
+            ActiveWindowTitle: activeWindowTitle,
+            UnreadMessageCount: unreadMessageCount,
+            HasActiveAutonomyTask: hasActiveTask,
+            IsFocusOrBreakActive: isFocusOrBreakActive,
+            OnBatteryPower: onBatteryPower,
+            ContextCollectionAuthorized: contextCollectionAuthorized,
+            AutoAdaptationEnabled: autoAdaptationEnabled,
+            ManualModeOverride: manualModeOverride,
+            IsMediaPlaying: isMediaPlaying,
+            MediaTitle: mediaTitle));
 
-        var posture = isPrivate || onBatteryPower || isFocusOrBreakActive
-            ? "eco_low_cpu"
-            : privacyMode == PrivacyOperatingMode.Assistant
-            ? "active_assistant"
-            : "balanced";
-
-        if (isPrivate)
+        var mappedMode = MapMode(coreRec.Mode);
+        if (!autoAdaptationEnabled && string.IsNullOrWhiteSpace(manualModeOverride) && privacyMode != PrivacyOperatingMode.Private)
         {
-            return new AdaptiveWorkspaceRecommendation(
-                AdaptiveWorkspaceMode.PrivacyLockdown,
-                "Private",
-                "Private Mode (Privacy Lockdown)",
-                "eco_low_cpu",
-                BackgroundPollingPaused: true,
-                ContinuousScreenPolling: false,
-                ContextAuthorized: false,
-                AutoAdaptationEnabled: autoAdaptationEnabled,
-                IsManualOverride: manual == AdaptiveWorkspaceMode.PrivacyLockdown,
-                "Private Mode is active — context reading, automatic adaptation, and background polling are paused.",
-                now);
-        }
-
-        if (manual.HasValue)
-        {
-            var m = manual.Value;
-            return BuildForMode(
-                m,
-                m is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown ? "eco_low_cpu" : posture,
-                BackgroundPollingPaused: m is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown || onBatteryPower,
-                authorized && m != AdaptiveWorkspaceMode.PrivacyLockdown,
-                autoAdaptationEnabled,
-                isManualOverride: true,
-                autoAdaptationEnabled
-                    ? $"Manually pinned to {GetLabel(m)} mode by user selection."
-                    : $"Auto-adaptation disabled; staying in user-selected {GetLabel(m)} mode.",
-                hasActiveTask,
-                now);
-        }
-
-        if (!autoAdaptationEnabled)
-        {
-            var held = previousMode == AdaptiveWorkspaceMode.PrivacyLockdown
+            mappedMode = previousMode == AdaptiveWorkspaceMode.PrivacyLockdown
                 ? AdaptiveWorkspaceMode.Productivity
                 : previousMode;
-            return BuildForMode(
-                held,
-                posture,
-                BackgroundPollingPaused: onBatteryPower,
-                authorized,
-                autoAdaptationEnabled: false,
-                isManualOverride: false,
-                "Automatic workspace adaptation is disabled; holding current workspace mode until manually changed.",
-                hasActiveTask,
-                now);
         }
 
-        if (!authorized)
-        {
-            return BuildForMode(
-                AdaptiveWorkspaceMode.PrivacyLockdown,
-                "eco_low_cpu",
-                BackgroundPollingPaused: true,
-                contextAuthorized: false,
-                autoAdaptationEnabled: true,
-                isManualOverride: false,
-                "Active context collection is not authorized; grant Context/Assistant access or choose a manual mode.",
-                hasActiveTask,
-                now);
-        }
-
-        if (isFocusOrBreakActive)
-        {
-            return BuildForMode(
-                AdaptiveWorkspaceMode.Focus,
-                "eco_low_cpu",
-                BackgroundPollingPaused: true,
-                contextAuthorized: true,
-                autoAdaptationEnabled: true,
-                isManualOverride: false,
-                "Switched to Focus Mode to reduce CPU overhead and interruptions during deep work.",
-                hasActiveTask,
-                now);
-        }
-
-        var combined = $"{activeAppName} {activeWindowTitle}";
-        if (Regex.IsMatch(combined, @"(code|visual studio|rider|powershell|terminal|cmd|git|github|\.cs|\.ts|\.py)", RegexOptions.IgnoreCase))
-        {
-            return BuildForMode(
-                AdaptiveWorkspaceMode.Coding,
-                posture,
-                BackgroundPollingPaused: onBatteryPower,
-                contextAuthorized: true,
-                autoAdaptationEnabled: true,
-                isManualOverride: false,
-                $"Switched to Coding mode because authorized foreground app \"{activeAppName ?? "IDE/terminal"}\" is active.",
-                hasActiveTask,
-                now);
-        }
-
-        if (unreadMessageCount > 0 || Regex.IsMatch(combined, @"(instagram|whatsapp|messenger|teams|slack|discord|outlook|mail)", RegexOptions.IgnoreCase))
-        {
-            return BuildForMode(
-                AdaptiveWorkspaceMode.Communication,
-                posture,
-                BackgroundPollingPaused: false,
-                contextAuthorized: true,
-                autoAdaptationEnabled: true,
-                isManualOverride: false,
-                unreadMessageCount > 0
-                    ? $"Switched to Communication mode ({unreadMessageCount} unread authorized message(s))."
-                    : $"Switched to Communication mode for \"{activeAppName ?? "messaging"}\".",
-                hasActiveTask,
-                now);
-        }
-
-        if (Regex.IsMatch(combined, @"(notion|obsidian|anki|onenote|kindle|coursera|edx|canvas|zotero|arxiv|wikipedia|pdf|lecture|study|research)", RegexOptions.IgnoreCase))
-        {
-            return BuildForMode(
-                AdaptiveWorkspaceMode.Study,
-                posture,
-                BackgroundPollingPaused: onBatteryPower,
-                contextAuthorized: true,
-                autoAdaptationEnabled: true,
-                isManualOverride: false,
-                $"Switched to Study mode for reading/note workspace \"{activeAppName ?? "study document"}\".",
-                hasActiveTask,
-                now);
-        }
-
-        if (isMediaPlaying || Regex.IsMatch(combined, @"(spotify|vlc|netflix|apple music|itunes|foobar|musicbee|youtube)", RegexOptions.IgnoreCase))
-        {
-            return BuildForMode(
-                AdaptiveWorkspaceMode.Media,
-                onBatteryPower ? "eco_low_cpu" : posture,
-                BackgroundPollingPaused: onBatteryPower,
-                contextAuthorized: true,
-                autoAdaptationEnabled: true,
-                isManualOverride: false,
-                !string.IsNullOrWhiteSpace(mediaTitle)
-                    ? $"Switched to Media mode for active playback ({mediaTitle})."
-                    : $"Switched to Media mode for \"{activeAppName ?? "media player"}\".",
-                hasActiveTask,
-                now);
-        }
-
-        return BuildForMode(
-            AdaptiveWorkspaceMode.Productivity,
-            posture,
-            BackgroundPollingPaused: onBatteryPower,
-            contextAuthorized: true,
-            autoAdaptationEnabled: true,
-            isManualOverride: false,
-            hasActiveTask
-                ? "Switched to Productivity mode while an autonomous task timeline is running."
-                : $"Switched to Productivity mode{(string.IsNullOrWhiteSpace(activeAppName) ? "" : $" for \"{activeAppName}\"")}.",
-            hasActiveTask,
-            now);
+        return new AdaptiveWorkspaceRecommendation(
+            mappedMode,
+            GetLabel(mappedMode),
+            coreRec.Title,
+            coreRec.ResourcePosture == CoreOrch.AdaptiveResourcePosture.EcoLowCpu ? "eco_low_cpu" : "balanced",
+            coreRec.BackgroundPollingPaused,
+            coreRec.ContinuousScreenPolling,
+            coreRec.ContextAuthorized,
+            coreRec.AutoAdaptationEnabled,
+            coreRec.IsManualOverride,
+            coreRec.AdaptationReason,
+            coreRec.EvaluatedAtUtc);
     }
 
     public static string GetLabel(AdaptiveWorkspaceMode mode) => mode switch
@@ -635,43 +257,21 @@ public sealed class AdaptiveWorkspaceEngine
         _ => "Productivity"
     };
 
-    private static AdaptiveWorkspaceRecommendation BuildForMode(
-        AdaptiveWorkspaceMode mode,
-        string posture,
-        bool BackgroundPollingPaused,
-        bool contextAuthorized,
-        bool autoAdaptationEnabled,
-        bool isManualOverride,
-        string reason,
-        bool hasActiveTask,
-        DateTimeOffset now)
+    internal static AdaptiveWorkspaceMode MapMode(CoreOrch.AdaptiveWorkspaceMode m) => m switch
     {
-        var title = mode switch
-        {
-            AdaptiveWorkspaceMode.Coding => "Coding & Engineering Workspace",
-            AdaptiveWorkspaceMode.Communication => "Communication & Reply Workspace",
-            AdaptiveWorkspaceMode.Study => "Study & Research Workspace",
-            AdaptiveWorkspaceMode.Productivity => hasActiveTask ? "Productivity · Active Autonomy" : "Productivity & Planning Workspace",
-            AdaptiveWorkspaceMode.Media => "Media & Listening Workspace",
-            AdaptiveWorkspaceMode.Focus => "Focus & Low-Overhead Mode",
-            AdaptiveWorkspaceMode.PrivacyLockdown => "Private Mode (Privacy Lockdown)",
-            _ => "Productivity & Planning Workspace"
-        };
-
-        return new AdaptiveWorkspaceRecommendation(
-            mode,
-            GetLabel(mode),
-            title,
-            posture,
-            BackgroundPollingPaused,
-            ContinuousScreenPolling: false,
-            contextAuthorized,
-            autoAdaptationEnabled,
-            isManualOverride,
-            reason,
-            now);
-    }
+        CoreOrch.AdaptiveWorkspaceMode.Coding => AdaptiveWorkspaceMode.Coding,
+        CoreOrch.AdaptiveWorkspaceMode.Communication => AdaptiveWorkspaceMode.Communication,
+        CoreOrch.AdaptiveWorkspaceMode.Study => AdaptiveWorkspaceMode.Study,
+        CoreOrch.AdaptiveWorkspaceMode.Media => AdaptiveWorkspaceMode.Media,
+        CoreOrch.AdaptiveWorkspaceMode.Focus => AdaptiveWorkspaceMode.Focus,
+        CoreOrch.AdaptiveWorkspaceMode.PrivacyLockdown => AdaptiveWorkspaceMode.PrivacyLockdown,
+        _ => AdaptiveWorkspaceMode.Productivity,
+    };
 }
+
+// ---------------------------------------------------------------------------
+// 4. Unified NovaCoreOrchestrator (Edition Adapter over Nova.Core)
+// ---------------------------------------------------------------------------
 
 public sealed class NovaCoreOrchestrator
 {

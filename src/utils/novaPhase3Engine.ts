@@ -4,7 +4,7 @@ import {
   type AutonomyTaskRecord,
 } from "./novaAutonomyEngine";
 
-export const NOVA_APP_VERSION = "4.4.1";
+export const NOVA_APP_VERSION = "4.5.0";
 
 // ============================================================================
 // 1. PRIVACY-CONTROLLED SCREEN & CONTEXT OPERATING MODES
@@ -811,30 +811,71 @@ export class StructuredMemoryManager {
     return removed;
   }
 
-  retrieveRelevant(query: string, limit = 5, nowMs = Date.now()): StructuredMemoryEntry[] {
+  searchEntries(
+    query: string,
+    categoryFilter?: StructuredMemoryCategory,
+    limit = 8,
+    nowMs = Date.now()
+  ): Array<{ entry: StructuredMemoryEntry; score: number; matchedTerms: number }> {
     this.pruneExpired(nowMs);
-    const eligible = this.entries.filter((e) => e.approvedByUser || e.category === "completed_tasks");
-    const tokens = query
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 2);
+    const eligible = this.entries.filter(
+      (e) =>
+        (e.approvedByUser || e.category === "completed_tasks") &&
+        (!categoryFilter || e.category === categoryFilter)
+    );
+    const tokens = Array.from(
+      new Set(
+        query
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length >= 2)
+      )
+    );
 
     if (tokens.length === 0) {
-      return eligible.slice(0, limit).map((e) => ({ ...e }));
+      return eligible.slice(0, limit).map((entry) => ({ entry: { ...entry }, score: 1, matchedTerms: 0 }));
     }
 
-    const scored = eligible
+    return eligible
       .map((entry) => {
-        const hay = `${entry.title} ${entry.content} ${entry.category}`.toLowerCase();
-        const score = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
-        return { entry, score };
+        const titleLower = entry.title.toLowerCase();
+        const contentLower = entry.content.toLowerCase();
+        const catLower = entry.category.toLowerCase();
+        let kw = 0;
+        let matchedTerms = 0;
+        for (const tok of tokens) {
+          if (titleLower.includes(tok)) {
+            kw += 2.5;
+            matchedTerms++;
+          } else if (contentLower.includes(tok)) {
+            kw += 1.25;
+            matchedTerms++;
+          } else if (catLower.includes(tok)) {
+            kw += 1.0;
+            matchedTerms++;
+          }
+        }
+        if (matchedTerms === 0) return null;
+        const ageDays = Math.max(0, (nowMs - Date.parse(entry.updatedAtIso)) / 86_400_000);
+        const freshness = Number.isFinite(ageDays) ? Math.max(0.25, Math.exp(-ageDays / 45)) : 1;
+        return {
+          entry: { ...entry },
+          score: Number((kw * freshness).toFixed(3)),
+          matchedTerms,
+        };
       })
-      .filter((s) => s.score > 0)
+      .filter((x): x is { entry: StructuredMemoryEntry; score: number; matchedTerms: number } => x !== null)
       .sort((a, b) => b.score - a.score)
-      .slice(0, limit)
-      .map((s) => ({ ...s.entry }));
+      .slice(0, limit);
+  }
 
-    return scored.length > 0 ? scored : eligible.slice(0, Math.min(2, limit)).map((e) => ({ ...e }));
+  retrieveRelevant(query: string, limit = 5, nowMs = Date.now()): StructuredMemoryEntry[] {
+    const hits = this.searchEntries(query, undefined, limit, nowMs);
+    if (hits.length > 0 && query.trim().length > 0) {
+      return hits.map((h) => h.entry);
+    }
+    const eligible = this.entries.filter((e) => e.approvedByUser || e.category === "completed_tasks");
+    return eligible.slice(0, Math.min(2, limit)).map((e) => ({ ...e }));
   }
 
   private persist(): void {
@@ -1609,16 +1650,16 @@ export const DEVICE_INTEGRATION_REGISTRY: DeviceIntegrationCapability[] = [
   },
   {
     id: "android_notification_relay",
-    name: "Android Companion Notification & Quick-Reply Bridge",
+    name: "Android Companion Protocol & Security Registry (nova-companion-v2)",
     status: "planned",
-    transport: "Encrypted Local Companion App (Planned)",
-    description: "Architecture interface reserved in PhoneLinkService; requires native Android companion APK in a future release.",
+    transport: "LAN HTTP + 5-Attempt PIN Lockout + Scoped Device Revocation",
+    description: "Server-side companion protocol, PIN brute-force protection, and 25 MB LAN transfer enforcement are implemented in Nova.Core & PhoneLinkService; standalone native Android APK build remains planned.",
   },
   {
     id: "wearable_iot_bridge",
     name: "Wearable & Smart Home Controls",
     status: "unsupported",
     transport: "None",
-    description: "Not implemented in v4.1.0. NOVA does not simulate fake hardware or device telemetry.",
+    description: "Not implemented in v4.5.0. NOVA never simulates hardware or device telemetry.",
   },
 ];
