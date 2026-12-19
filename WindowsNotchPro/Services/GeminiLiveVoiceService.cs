@@ -89,11 +89,22 @@ public sealed class GeminiLiveVoiceService : IDisposable
             }
         }
 
-        var msg = lastError?.Message ?? "Could not connect to Gemini Live Voice.";
+        var msg = RedactLiveError(lastError?.Message ?? "Could not connect to Gemini Live Voice.", apiKey);
         AuditLogger.Instance.Log("voice", "gemini_live_failed", "warning", msg);
         ErrorOccurred?.Invoke(msg);
         Stop();
         return false;
+    }
+
+    private static string RedactLiveError(string? message, string? apiKey)
+    {
+        var safe = Nova.Core.Security.NovaSecretRedactor.Redact(NovaAuditRedactor.Redact(message ?? string.Empty));
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            safe = safe.Replace(apiKey, "[REDACTED]", StringComparison.Ordinal);
+            safe = safe.Replace(Uri.EscapeDataString(apiKey), "[REDACTED]", StringComparison.OrdinalIgnoreCase);
+        }
+        return safe;
     }
 
     private async Task<bool> ConnectWithModelAsync(string apiKey, string model, CancellationToken ct)
@@ -207,7 +218,7 @@ public sealed class GeminiLiveVoiceService : IDisposable
         }
         catch (Exception ex)
         {
-            ErrorOccurred?.Invoke($"Failed to send live message: {ex.Message}");
+            ErrorOccurred?.Invoke($"Failed to send live message: {RedactLiveError(ex.Message, _settings.GetApiKey())}");
         }
     }
 
@@ -262,7 +273,7 @@ public sealed class GeminiLiveVoiceService : IDisposable
         {
             if (!ct.IsCancellationRequested)
             {
-                ErrorOccurred?.Invoke($"Gemini Live disconnected: {ex.Message}");
+                ErrorOccurred?.Invoke($"Gemini Live disconnected: {RedactLiveError(ex.Message, _settings.GetApiKey())}");
             }
         }
         finally
@@ -356,7 +367,16 @@ public sealed class GeminiLiveVoiceService : IDisposable
         {
             var id = call.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString("N");
             var name = call.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? string.Empty : string.Empty;
-            var args = call.TryGetProperty("args", out var argsProp) ? argsProp.Clone() : JsonDocument.Parse("{}").RootElement;
+            JsonElement args;
+            if (call.TryGetProperty("args", out var argsProp))
+            {
+                args = argsProp.Clone();
+            }
+            else
+            {
+                using var emptyDoc = JsonDocument.Parse("{}");
+                args = emptyDoc.RootElement.Clone();
+            }
 
             string result;
             try
@@ -365,10 +385,10 @@ public sealed class GeminiLiveVoiceService : IDisposable
             }
             catch (Exception ex)
             {
-                result = $"Tool error: {ex.Message}";
+                result = $"Tool error: {RedactLiveError(ex.Message, _settings.GetApiKey())}";
             }
 
-            AuditLogger.Instance.Log("voice_tool", name, "allowed", result);
+            AuditLogger.Instance.Log("voice_tool", name, "allowed", RedactLiveError(result, _settings.GetApiKey()));
             responses.Add(new
             {
                 id,

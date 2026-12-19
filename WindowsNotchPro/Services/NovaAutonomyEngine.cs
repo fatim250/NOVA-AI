@@ -837,7 +837,7 @@ public sealed class NovaAutonomyEngine
         _telemetry = telemetry;
 
         var dir = string.IsNullOrWhiteSpace(dataDirectory)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowsNotchPro")
+            ? Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir
             : dataDirectory;
         _historyStore = new AutonomyTaskHistoryStore(dir, _policy.MaxHistoryEntries);
 

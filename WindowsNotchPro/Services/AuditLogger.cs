@@ -16,11 +16,10 @@ public sealed class AuditLogger
 
     private AuditLogger()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WindowsNotchPro");
+        var dir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
         Directory.CreateDirectory(dir);
         _logPath = Path.Combine(dir, "audit.jsonl");
+        _prevHash = LoadLastEntryHash(_logPath);
     }
 
     public void Log(string category, string eventName, string status, string detail, string actor = "nova")
@@ -49,5 +48,43 @@ public sealed class AuditLogger
             File.AppendAllText(_logPath, line + Environment.NewLine, Encoding.UTF8);
             _prevHash = entryHash;
         }
+    }
+
+    public void LogSecurityDecision(string action, string decision, string detail, string actor = "nova")
+    {
+        var normalized = (decision ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "denied" => "denied",
+            "approved" => "approved",
+            "executed" => "executed",
+            "approval_required" => "approval_required",
+            _ => "allowed",
+        };
+        Log("security", action, normalized, detail, actor);
+    }
+
+    private static string LoadLastEntryHash(string logPath)
+    {
+        try
+        {
+            if (!File.Exists(logPath)) return "0000000000000000";
+            string? lastLine = null;
+            foreach (var line in File.ReadLines(logPath, Encoding.UTF8))
+            {
+                if (!string.IsNullOrWhiteSpace(line)) lastLine = line;
+            }
+            if (string.IsNullOrWhiteSpace(lastLine)) return "0000000000000000";
+            using var doc = JsonDocument.Parse(lastLine);
+            if (doc.RootElement.TryGetProperty("entryHash", out var hashEl))
+            {
+                var h = hashEl.GetString();
+                if (!string.IsNullOrWhiteSpace(h)) return h;
+            }
+        }
+        catch
+        {
+            // Keep genesis hash if existing file cannot be parsed
+        }
+        return "0000000000000000";
     }
 }

@@ -151,7 +151,19 @@ public sealed class CompanionServer : IDisposable
             if (body is null) return;
             try
             {
-                var incoming = JsonSerializer.Deserialize<NotchSettings>(body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var existing = _settingsStore.Load();
+                var incoming = JsonSerializer.Deserialize<NotchSettings>(body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new NotchSettings();
+                if (string.IsNullOrWhiteSpace(incoming.EncryptedApiKeyBase64))
+                    incoming.EncryptedApiKeyBase64 = existing.EncryptedApiKeyBase64;
+                if (incoming.EncryptedProviderKeys is null || incoming.EncryptedProviderKeys.Count == 0)
+                    incoming.EncryptedProviderKeys = existing.EncryptedProviderKeys;
+                if (string.IsNullOrWhiteSpace(incoming.EncryptedInstagramToken))
+                    incoming.EncryptedInstagramToken = existing.EncryptedInstagramToken;
+                if (string.IsNullOrWhiteSpace(incoming.EncryptedPhoneLinkKey))
+                    incoming.EncryptedPhoneLinkKey = existing.EncryptedPhoneLinkKey;
+                if (incoming.GrantedPermissions is null || incoming.GrantedPermissions.Count == 0)
+                    incoming.GrantedPermissions = existing.GrantedPermissions;
+
                 var normalized = SettingsStore.Normalize(incoming);
                 _settingsStore.Save(normalized);
                 OnSettingsUpdated?.Invoke(normalized);

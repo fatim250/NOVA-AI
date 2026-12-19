@@ -198,6 +198,7 @@ public sealed class NovaModuleRegistry : IDisposable
     private readonly HashSet<string> _grantedPermissions = new(StringComparer.OrdinalIgnoreCase);
 
     public event Action<NovaModuleSnapshot>? ModuleStateChanged;
+    public event Action<string, string, bool, string>? PermissionChecked;
 
     public static IReadOnlyList<NovaModuleDescriptor> CreateDefaultCatalog() =>
     [
@@ -223,6 +224,38 @@ public sealed class NovaModuleRegistry : IDisposable
         lock (_sync)
         {
             _grantedPermissions.Add(permission.Trim());
+        }
+    }
+
+    public void RevokePermission(string permission)
+    {
+        if (string.IsNullOrWhiteSpace(permission)) return;
+        lock (_sync)
+        {
+            _grantedPermissions.Remove(permission.Trim());
+        }
+    }
+
+    public void ApplyGrantedPermissions(IEnumerable<string>? permissions)
+    {
+        if (permissions is null) return;
+        lock (_sync)
+        {
+            foreach (var perm in permissions)
+            {
+                if (!string.IsNullOrWhiteSpace(perm))
+                {
+                    _grantedPermissions.Add(perm.Trim());
+                }
+            }
+        }
+    }
+
+    public IReadOnlyList<string> ExportGrantedPermissions()
+    {
+        lock (_sync)
+        {
+            return _grantedPermissions.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
         }
     }
 
@@ -406,14 +439,61 @@ public sealed class NovaModuleRegistry : IDisposable
 
     public bool HasRequiredPermission(string moduleId, string permission)
     {
+        bool allowed;
+        string reason;
+        lock (_sync)
+        {
+            if (!_states.TryGetValue(moduleId, out var st) || st != NovaModuleState.Enabled)
+            {
+                allowed = false;
+                reason = "module_disabled";
+            }
+            else if (!_modules.TryGetValue(moduleId, out var module))
+            {
+                allowed = false;
+                reason = "module_not_registered";
+            }
+            else
+            {
+                bool declared = module.Descriptor.RequiredPermissions.Any(p =>
+                    string.Equals(p, permission, StringComparison.OrdinalIgnoreCase));
+                if (!declared)
+                {
+                    allowed = false;
+                    reason = "permission_not_declared";
+                }
+                else if (_grantedPermissions.Contains(permission))
+                {
+                    allowed = true;
+                    reason = "permission_granted";
+                }
+                else
+                {
+                    allowed = false;
+                    reason = "permission_not_granted";
+                }
+            }
+        }
+
+        PermissionChecked?.Invoke(moduleId, permission, allowed, reason);
+        return allowed;
+    }
+
+    public bool HasAllRequiredPermissions(string moduleId)
+    {
+        string[] required;
         lock (_sync)
         {
             if (!_states.TryGetValue(moduleId, out var st) || st != NovaModuleState.Enabled) return false;
             if (!_modules.TryGetValue(moduleId, out var module)) return false;
-            bool declared = module.Descriptor.RequiredPermissions.Any(p =>
-                string.Equals(p, permission, StringComparison.OrdinalIgnoreCase));
-            return declared && (_grantedPermissions.Count == 0 || _grantedPermissions.Contains(permission));
+            required = module.Descriptor.RequiredPermissions.ToArray();
         }
+
+        foreach (var perm in required)
+        {
+            if (!HasRequiredPermission(moduleId, perm)) return false;
+        }
+        return true;
     }
 
     public IReadOnlyList<NovaModuleSnapshot> GetSnapshots()

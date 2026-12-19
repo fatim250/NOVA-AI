@@ -217,8 +217,10 @@ public sealed class AiBrainService
 
         try
         {
-            var url = $"https://generativelanguage.googleapis.com/v1beta/models?pageSize=50&key={Uri.EscapeDataString(apiKey)}";
-            using var resp = await Http.GetAsync(url, ct);
+            const string url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=50";
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey.Trim());
+            using var resp = await Http.SendAsync(req, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
             {
@@ -326,9 +328,9 @@ public sealed class AiBrainService
             "openai" => CallOpenAiCompatibleAsync("OpenAI", "https://api.openai.com/v1/chat/completions", model, prompt, executeTool, ct),
             "deepseek" => CallOpenAiCompatibleAsync("DeepSeek", "https://api.deepseek.com/v1/chat/completions", string.IsNullOrWhiteSpace(model) ? "deepseek-chat" : model, prompt, executeTool, ct),
             "openrouter" => CallOpenAiCompatibleAsync("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", string.IsNullOrWhiteSpace(model) ? "google/gemini-2.5-flash" : model, prompt, executeTool, ct),
-            "anthropic" => CallAnthropicAsync(model, prompt, ct),
+            "anthropic" => CallAnthropicAsync(model, prompt, executeTool, ct),
             "ollama" => CallOllamaAsync(prompt, model, ct),
-            _ => Task.FromResult(("AI provider is not configured. Open AI Provider Manager to configure Google Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter, or Ollama.", (string?)null))
+            _ => Task.FromResult(($"Unsupported AI provider '{provider}'. Configure Google Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter, or Ollama in Settings.", (string?)null))
         };
     }
 
@@ -463,11 +465,20 @@ public sealed class AiBrainService
 
         var messages = new List<object>
         {
-            new { role = "system", content = BuildSystemPrompt() }
+            new
+            {
+                role = "system",
+                content = BuildSystemPrompt() + " Note: PC-control tool calling is not supported on Ollama in this build; do not claim you performed system actions."
+            }
         };
-        foreach (var h in _history.Where(x => x.Role is "user" or "assistant").TakeLast(8))
+        var recent = _history.Where(x => x.Role is "user" or "assistant").TakeLast(10).ToList();
+        foreach (var h in recent)
         {
             messages.Add(new { role = h.Role, content = h.Text });
+        }
+        if (recent.Count == 0 || !string.Equals(recent[^1].Role, "user", StringComparison.Ordinal))
+        {
+            messages.Add(new { role = "user", content = prompt });
         }
 
         var payload = new
@@ -481,9 +492,9 @@ public sealed class AiBrainService
         if (doc.RootElement.TryGetProperty("message", out var msg) &&
             msg.TryGetProperty("content", out var content))
         {
-            return (content.GetString()?.Trim() ?? "Empty response from Ollama.", null);
+            return (content.GetString()?.Trim() ?? "Empty response from Ollama.", "Capability note: Ollama runs in text-only mode (tool calling unsupported).");
         }
-        return ("No response from Ollama.", null);
+        return ("No response from Ollama.", "Capability note: Ollama runs in text-only mode (tool calling unsupported).");
     }
 
     private async Task<(string Reply, string? ToolTrace)> CallOpenAiCompatibleAsync(
@@ -500,31 +511,118 @@ public sealed class AiBrainService
             throw new InvalidOperationException($"{providerName} API key is missing.");
         }
 
-        var chosenModel = string.IsNullOrWhiteSpace(model) ? "gpt-4o-mini" : model.Trim();
-        var payload = new
+        if (!Nova.Core.Providers.NovaProviderRegistry.IsAllowedEndpointUrl(endpointUrl))
         {
-            model = chosenModel,
-            messages = new object[]
-            {
-                new { role = "system", content = BuildSystemPrompt() },
-                new { role = "user", content = prompt },
-            },
-            temperature = 0.4,
-            max_tokens = 360,
-        };
-
-        using var doc = await PostJsonAsync(endpointUrl, payload, bearerToken: apiKey, providerLabel: providerName, model: chosenModel, ct: ct);
-        if (doc.RootElement.TryGetProperty("choices", out var choices) &&
-            choices.GetArrayLength() > 0 &&
-            choices[0].TryGetProperty("message", out var msg) &&
-            msg.TryGetProperty("content", out var content))
-        {
-            return (content.GetString()?.Trim() ?? "Done.", null);
+            throw new InvalidOperationException($"{providerName} endpoint URL rejected by HTTPS security policy.");
         }
-        return ($"No response from {providerName}.", null);
+
+        var chosenModel = string.IsNullOrWhiteSpace(model) ? "gpt-4o-mini" : model.Trim();
+        var messages = new List<object>
+        {
+            new { role = "system", content = BuildSystemPrompt() }
+        };
+        var recent = _history.Where(x => x.Role is "user" or "assistant").TakeLast(10).ToList();
+        foreach (var h in recent)
+        {
+            messages.Add(new { role = h.Role, content = h.Text });
+        }
+        if (recent.Count == 0 || !string.Equals(recent[^1].Role, "user", StringComparison.Ordinal))
+        {
+            messages.Add(new { role = "user", content = prompt });
+        }
+
+        var tools = BuildOpenAiTools();
+        var toolTraces = new List<string>();
+
+        for (int round = 0; round < 2; round++)
+        {
+            var payload = new Dictionary<string, object>
+            {
+                ["model"] = chosenModel,
+                ["messages"] = messages,
+                ["tools"] = tools,
+                ["tool_choice"] = "auto",
+                ["temperature"] = 0.4,
+                ["max_tokens"] = 360,
+            };
+
+            using var doc = await PostJsonAsync(endpointUrl, payload, bearerToken: apiKey, providerLabel: providerName, model: chosenModel, ct: ct);
+            if (!doc.RootElement.TryGetProperty("choices", out var choices) || choices.GetArrayLength() == 0)
+            {
+                return ($"No response from {providerName}.", toolTraces.Count > 0 ? string.Join(" | ", toolTraces) : null);
+            }
+
+            var msg = choices[0].GetProperty("message");
+            if (msg.TryGetProperty("tool_calls", out var toolCalls) &&
+                toolCalls.ValueKind == JsonValueKind.Array &&
+                toolCalls.GetArrayLength() > 0)
+            {
+                var assistantCalls = new List<object>();
+                var toolResults = new List<object>();
+
+                foreach (var call in toolCalls.EnumerateArray())
+                {
+                    var callId = call.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString("N");
+                    if (!call.TryGetProperty("function", out var fn)) continue;
+                    var fnName = fn.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
+                    var rawArgs = fn.TryGetProperty("arguments", out var aEl) ? aEl.GetString() ?? "{}" : "{}";
+                    JsonElement parsedArgs;
+                    try
+                    {
+                        using var argDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(rawArgs) ? "{}" : rawArgs);
+                        parsedArgs = argDoc.RootElement.Clone();
+                    }
+                    catch
+                    {
+                        using var emptyDoc = JsonDocument.Parse("{}");
+                        parsedArgs = emptyDoc.RootElement.Clone();
+                    }
+
+                    string toolResult = await executeTool(fnName, parsedArgs);
+                    toolTraces.Add($"Tool: {fnName} -> {toolResult}");
+
+                    assistantCalls.Add(new
+                    {
+                        id = callId,
+                        type = "function",
+                        function = new { name = fnName, arguments = rawArgs }
+                    });
+                    toolResults.Add(new
+                    {
+                        role = "tool",
+                        tool_call_id = callId,
+                        content = toolResult
+                    });
+                }
+
+                if (assistantCalls.Count > 0)
+                {
+                    messages.Add(new
+                    {
+                        role = "assistant",
+                        content = msg.TryGetProperty("content", out var cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null,
+                        tool_calls = assistantCalls
+                    });
+                    messages.AddRange(toolResults);
+                    continue;
+                }
+            }
+
+            if (msg.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
+            {
+                return (content.GetString()?.Trim() ?? "Done.", toolTraces.Count > 0 ? string.Join(" | ", toolTraces) : null);
+            }
+            return ($"Done.", toolTraces.Count > 0 ? string.Join(" | ", toolTraces) : null);
+        }
+
+        return (toolTraces.Count > 0 ? toolTraces[^1] : $"No final response from {providerName}.", toolTraces.Count > 0 ? string.Join(" | ", toolTraces) : null);
     }
 
-    private async Task<(string Reply, string? ToolTrace)> CallAnthropicAsync(string model, string prompt, CancellationToken ct = default)
+    private async Task<(string Reply, string? ToolTrace)> CallAnthropicAsync(
+        string model,
+        string prompt,
+        Func<string, JsonElement, Task<string>> executeTool,
+        CancellationToken ct = default)
     {
         var apiKey = _settings.GetApiKeyForProvider("Anthropic");
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -533,31 +631,105 @@ public sealed class AiBrainService
         }
 
         var chosenModel = string.IsNullOrWhiteSpace(model) ? "claude-3-5-haiku-latest" : model.Trim();
-        using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages");
-        req.Headers.Add("x-api-key", apiKey);
-        req.Headers.Add("anthropic-version", "2023-06-01");
-        req.Content = new StringContent(JsonSerializer.Serialize(new
+        var messages = new List<object>();
+        var recent = _history.Where(x => x.Role is "user" or "assistant").TakeLast(10).ToList();
+        foreach (var h in recent)
         {
-            model = chosenModel,
-            max_tokens = 360,
-            system = BuildSystemPrompt(),
-            messages = new[] { new { role = "user", content = prompt } },
-        }), Encoding.UTF8, "application/json");
+            messages.Add(new { role = h.Role, content = h.Text });
+        }
+        if (recent.Count == 0 || !string.Equals(recent[^1].Role, "user", StringComparison.Ordinal))
+        {
+            messages.Add(new { role = "user", content = prompt });
+        }
 
-        using var resp = await Http.SendAsync(req, ct);
-        var body = await resp.Content.ReadAsStringAsync(ct);
-        if (!resp.IsSuccessStatusCode)
+        var tools = BuildAnthropicTools();
+        var toolTraces = new List<string>();
+
+        for (int round = 0; round < 2; round++)
         {
-            throw new InvalidOperationException(ClassifyHttpError("Anthropic Claude", (int)resp.StatusCode, body, chosenModel));
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages");
+            req.Headers.Add("x-api-key", apiKey.Trim());
+            req.Headers.Add("anthropic-version", "2023-06-01");
+            req.Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                model = chosenModel,
+                max_tokens = 360,
+                system = BuildSystemPrompt(),
+                tools,
+                messages,
+            }), Encoding.UTF8, "application/json");
+
+            using var resp = await Http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(ClassifyHttpError("Anthropic Claude", (int)resp.StatusCode, body, chosenModel));
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("content", out var blocks) || blocks.ValueKind != JsonValueKind.Array || blocks.GetArrayLength() == 0)
+            {
+                return ("No response from Anthropic.", toolTraces.Count > 0 ? string.Join(" | ", toolTraces) : null);
+            }
+
+            var assistantBlocks = new List<object>();
+            var toolResultBlocks = new List<object>();
+            var textSb = new StringBuilder();
+
+            foreach (var block in blocks.EnumerateArray())
+            {
+                var blockType = block.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? string.Empty : string.Empty;
+                if (blockType == "text" && block.TryGetProperty("text", out var txt))
+                {
+                    var s = txt.GetString() ?? string.Empty;
+                    textSb.Append(s);
+                    assistantBlocks.Add(new { type = "text", text = s });
+                }
+                else if (blockType == "tool_use")
+                {
+                    var id = block.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString("N");
+                    var fnName = block.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
+                    JsonElement fnArgs;
+                    if (block.TryGetProperty("input", out var inEl))
+                    {
+                        fnArgs = inEl.Clone();
+                    }
+                    else
+                    {
+                        using var emptyDoc = JsonDocument.Parse("{}");
+                        fnArgs = emptyDoc.RootElement.Clone();
+                    }
+                    assistantBlocks.Add(new
+                    {
+                        type = "tool_use",
+                        id,
+                        name = fnName,
+                        input = JsonSerializer.Deserialize<object>(fnArgs.GetRawText()) ?? new { }
+                    });
+
+                    string toolResult = await executeTool(fnName, fnArgs);
+                    toolTraces.Add($"Tool: {fnName} -> {toolResult}");
+                    toolResultBlocks.Add(new
+                    {
+                        type = "tool_result",
+                        tool_use_id = id,
+                        content = toolResult
+                    });
+                }
+            }
+
+            if (toolResultBlocks.Count > 0)
+            {
+                messages.Add(new { role = "assistant", content = assistantBlocks });
+                messages.Add(new { role = "user", content = toolResultBlocks });
+                continue;
+            }
+
+            var replyText = textSb.ToString().Trim();
+            return (string.IsNullOrWhiteSpace(replyText) ? "Done." : replyText, toolTraces.Count > 0 ? string.Join(" | ", toolTraces) : null);
         }
-        using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.TryGetProperty("content", out var blocks) &&
-            blocks.GetArrayLength() > 0 &&
-            blocks[0].TryGetProperty("text", out var txt))
-        {
-            return (txt.GetString()?.Trim() ?? "Done.", null);
-        }
-        return ("No response from Anthropic.", null);
+
+        return (toolTraces.Count > 0 ? toolTraces[^1] : "No final response from Anthropic.", toolTraces.Count > 0 ? string.Join(" | ", toolTraces) : null);
     }
 
     private static async Task<JsonDocument> PostJsonAsync(
@@ -604,7 +776,16 @@ public sealed class AiBrainService
             if (part.TryGetProperty("functionCall", out var fc))
             {
                 var name = fc.GetProperty("name").GetString() ?? string.Empty;
-                var args = fc.TryGetProperty("args", out var a) ? a.Clone() : JsonDocument.Parse("{}").RootElement;
+                JsonElement args;
+                if (fc.TryGetProperty("args", out var a))
+                {
+                    args = a.Clone();
+                }
+                else
+                {
+                    using var emptyDoc = JsonDocument.Parse("{}");
+                    args = emptyDoc.RootElement.Clone();
+                }
                 return (textSb.ToString().Trim(), name, args);
             }
             if (part.TryGetProperty("text", out var t))
@@ -615,39 +796,40 @@ public sealed class AiBrainService
         return (textSb.ToString().Trim(), string.Empty, default);
     }
 
-    private static object[] BuildGeminiTools() => new object[]
+    private sealed record ToolSchemaSpec(string Name, string Description, object Parameters);
+
+    private static IReadOnlyList<ToolSchemaSpec> CanonicalToolSchemas { get; } = new[]
     {
-        new
-        {
-            functionDeclarations = new object[]
-            {
-                new { name = "open_app", description = "Open a Windows application by name", parameters = new { type = "OBJECT", properties = new { name = new { type = "STRING" } }, required = new[] { "name" } } },
-                new { name = "close_app", description = "Close a running non-critical Windows application", parameters = new { type = "OBJECT", properties = new { name = new { type = "STRING" } }, required = new[] { "name" } } },
-                new { name = "create_folder", description = "Create a folder in Desktop, Documents, or Downloads", parameters = new { type = "OBJECT", properties = new { name = new { type = "STRING" }, root = new { type = "STRING" } }, required = new[] { "name" } } },
-                new { name = "set_volume", description = "Set master Windows volume percentage 0 to 100", parameters = new { type = "OBJECT", properties = new { percent = new { type = "INTEGER" } }, required = new[] { "percent" } } },
-                new { name = "media_control", description = "Control media playback: play_pause, next, previous, stop", parameters = new { type = "OBJECT", properties = new { action = new { type = "STRING" } }, required = new[] { "action" } } },
-                new { name = "get_system_stats", description = "Get current CPU, RAM, and battery telemetry", parameters = new { type = "OBJECT", properties = new { } } },
-                new { name = "set_focus_timer", description = "Start a Pomodoro focus timer in minutes", parameters = new { type = "OBJECT", properties = new { minutes = new { type = "INTEGER" } }, required = new[] { "minutes" } } },
-                new { name = "set_keep_awake", description = "Enable or disable keep-awake mode", parameters = new { type = "OBJECT", properties = new { enabled = new { type = "BOOLEAN" } }, required = new[] { "enabled" } } },
-                new { name = "web_search", description = "Open a web search in the default browser", parameters = new { type = "OBJECT", properties = new { query = new { type = "STRING" } }, required = new[] { "query" } } },
-                new { name = "lock_pc", description = "Lock the Windows workstation immediately", parameters = new { type = "OBJECT", properties = new { } } }
-            }
-        }
+        new ToolSchemaSpec("open_app", "Open a Windows application by name", new { type = "object", properties = new { name = new { type = "string" } }, required = new[] { "name" } }),
+        new ToolSchemaSpec("close_app", "Close a running non-critical application (requires Level-3 user approval)", new { type = "object", properties = new { name = new { type = "string" } }, required = new[] { "name" } }),
+        new ToolSchemaSpec("focus_app", "Bring a running application window to the foreground by name", new { type = "object", properties = new { name = new { type = "string" } }, required = new[] { "name" } }),
+        new ToolSchemaSpec("list_running_apps", "List currently open desktop applications and memory usage", new { type = "object", properties = new { } }),
+        new ToolSchemaSpec("window_action", "Control windows: show_desktop, maximize, minimize, snap_left, snap_right, switch_window, task_view, close_active", new { type = "object", properties = new { action = new { type = "string" } }, required = new[] { "action" } }),
+        new ToolSchemaSpec("set_volume", "Set master volume percentage (0-100)", new { type = "object", properties = new { percent = new { type = "integer" } }, required = new[] { "percent" } }),
+        new ToolSchemaSpec("toggle_mute", "Mute or unmute Windows master audio", new { type = "object", properties = new { muted = new { type = "boolean" } }, required = new[] { "muted" } }),
+        new ToolSchemaSpec("set_brightness", "Set display screen brightness percentage (5-100)", new { type = "object", properties = new { percent = new { type = "integer" } }, required = new[] { "percent" } }),
+        new ToolSchemaSpec("media_control", "Control media: play_pause, next, previous, stop", new { type = "object", properties = new { action = new { type = "string" } }, required = new[] { "action" } }),
+        new ToolSchemaSpec("open_settings", "Open a Windows Settings page", new { type = "object", properties = new { page = new { type = "string" } }, required = new[] { "page" } }),
+        new ToolSchemaSpec("power_action", "System power: lock, sleep, shutdown, restart, cancel_shutdown, empty_recycle_bin (high-impact actions require Level-3 approval)", new { type = "object", properties = new { action = new { type = "string" } }, required = new[] { "action" } }),
+        new ToolSchemaSpec("take_screenshot", "Capture a full-screen screenshot", new { type = "object", properties = new { } }),
+        new ToolSchemaSpec("create_folder", "Create a folder in Desktop, Documents, or Downloads", new { type = "object", properties = new { name = new { type = "string" }, root = new { type = "string" } }, required = new[] { "name" } }),
+        new ToolSchemaSpec("delete_folder", "Move a folder to Recycle Bin (requires Level-3 user approval)", new { type = "object", properties = new { name = new { type = "string" }, root = new { type = "string" } }, required = new[] { "name" } }),
+        new ToolSchemaSpec("read_text_file", "Read a text file from Desktop, Documents, or Downloads", new { type = "object", properties = new { fileName = new { type = "string" }, root = new { type = "string" } }, required = new[] { "fileName" } }),
+        new ToolSchemaSpec("write_text_file", "Create or overwrite a text file (requires Level-3 user approval)", new { type = "object", properties = new { fileName = new { type = "string" }, content = new { type = "string" }, root = new { type = "string" } }, required = new[] { "fileName", "content" } }),
+        new ToolSchemaSpec("clipboard_action", "Read ('get') or write ('set' with text, Level-3 approval) the clipboard", new { type = "object", properties = new { action = new { type = "string" }, text = new { type = "string" } }, required = new[] { "action" } }),
+        new ToolSchemaSpec("open_url", "Open an HTTP/HTTPS website URL in the default browser", new { type = "object", properties = new { url = new { type = "string" } }, required = new[] { "url" } }),
+        new ToolSchemaSpec("web_search", "Open web search in browser", new { type = "object", properties = new { query = new { type = "string" } }, required = new[] { "query" } }),
+        new ToolSchemaSpec("get_system_stats", "Read live CPU, RAM, and battery stats", new { type = "object", properties = new { } }),
+        new ToolSchemaSpec("set_focus_timer", "Start focus timer in minutes", new { type = "object", properties = new { minutes = new { type = "integer" } }, required = new[] { "minutes" } }),
+        new ToolSchemaSpec("set_keep_awake", "Toggle keep-awake", new { type = "object", properties = new { enabled = new { type = "boolean" } }, required = new[] { "enabled" } }),
+        new ToolSchemaSpec("lock_pc", "Lock Windows workstation (requires Level-3 user approval)", new { type = "object", properties = new { } }),
     };
 
-    private static object[] BuildOpenAiTools() => new object[]
-    {
-        MakeOpenAiTool("open_app", "Open a Windows application by name", new { type = "object", properties = new { name = new { type = "string" } }, required = new[] { "name" } }),
-        MakeOpenAiTool("close_app", "Close a running non-critical application", new { type = "object", properties = new { name = new { type = "string" } }, required = new[] { "name" } }),
-        MakeOpenAiTool("create_folder", "Create a folder in Desktop, Documents, or Downloads", new { type = "object", properties = new { name = new { type = "string" }, root = new { type = "string" } }, required = new[] { "name" } }),
-        MakeOpenAiTool("set_volume", "Set master volume percentage (0-100)", new { type = "object", properties = new { percent = new { type = "integer" } }, required = new[] { "percent" } }),
-        MakeOpenAiTool("media_control", "Control media: play_pause, next, previous, stop", new { type = "object", properties = new { action = new { type = "string" } }, required = new[] { "action" } }),
-        MakeOpenAiTool("get_system_stats", "Read live CPU, RAM, and battery stats", new { type = "object", properties = new { } }),
-        MakeOpenAiTool("set_focus_timer", "Start focus timer in minutes", new { type = "object", properties = new { minutes = new { type = "integer" } }, required = new[] { "minutes" } }),
-        MakeOpenAiTool("set_keep_awake", "Toggle keep-awake", new { type = "object", properties = new { enabled = new { type = "boolean" } }, required = new[] { "enabled" } }),
-        MakeOpenAiTool("web_search", "Open web search in browser", new { type = "object", properties = new { query = new { type = "string" } }, required = new[] { "query" } }),
-        MakeOpenAiTool("lock_pc", "Lock Windows workstation", new { type = "object", properties = new { } }),
-    };
+    private static object[] BuildOpenAiTools() =>
+        CanonicalToolSchemas.Select(t => MakeOpenAiTool(t.Name, t.Description, t.Parameters)).ToArray();
+
+    private static object[] BuildAnthropicTools() =>
+        CanonicalToolSchemas.Select(t => (object)new { name = t.Name, description = t.Description, input_schema = t.Parameters }).ToArray();
 
     private static object MakeOpenAiTool(string name, string desc, object parameters) => new
     {

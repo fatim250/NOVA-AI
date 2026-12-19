@@ -23,10 +23,12 @@ public sealed record NovaProviderPreset(
     string DefaultModel,
     string DefaultEndpoint,
     bool RequiresApiKey,
-    bool SupportsLiveVoice);
+    bool SupportsLiveVoice,
+    bool SupportsToolCalling = true);
 
 /// <summary>
-/// Canonical AI provider catalog, model hygiene, HTTPS endpoint validation, and redacted error classifier.
+/// Canonical AI provider catalog, model hygiene, HTTPS endpoint validation, capability reporting,
+/// query-string secret guard, and redacted error classifier.
 /// </summary>
 public static class NovaProviderRegistry
 {
@@ -35,12 +37,12 @@ public static class NovaProviderRegistry
 
     public static IReadOnlyList<NovaProviderPreset> Presets { get; } = new[]
     {
-        new NovaProviderPreset("Gemini", "Google Gemini", "gemini-4-hydrogen", "https://generativelanguage.googleapis.com", true, true),
-        new NovaProviderPreset("OpenAI", "OpenAI", "gpt-4o-mini", "https://api.openai.com/v1", true, false),
-        new NovaProviderPreset("Anthropic", "Anthropic Claude", "claude-3-5-haiku-latest", "https://api.anthropic.com/v1", true, false),
-        new NovaProviderPreset("DeepSeek", "DeepSeek", "deepseek-chat", "https://api.deepseek.com/v1", true, false),
-        new NovaProviderPreset("OpenRouter", "OpenRouter", "google/gemini-2.5-flash", "https://openrouter.ai/api/v1", true, false),
-        new NovaProviderPreset("Ollama", "Ollama (Local)", "llama3.2:1b", "http://127.0.0.1:11434", false, false),
+        new NovaProviderPreset("Gemini", "Google Gemini", "gemini-4-hydrogen", "https://generativelanguage.googleapis.com", true, true, true),
+        new NovaProviderPreset("OpenAI", "OpenAI", "gpt-4o-mini", "https://api.openai.com/v1", true, false, true),
+        new NovaProviderPreset("Anthropic", "Anthropic Claude", "claude-3-5-haiku-latest", "https://api.anthropic.com/v1", true, false, true),
+        new NovaProviderPreset("DeepSeek", "DeepSeek", "deepseek-chat", "https://api.deepseek.com/v1", true, false, true),
+        new NovaProviderPreset("OpenRouter", "OpenRouter", "google/gemini-2.5-flash", "https://openrouter.ai/api/v1", true, false, true),
+        new NovaProviderPreset("Ollama", "Ollama (Local)", "llama3.2:1b", "http://127.0.0.1:11434", false, false, false),
     };
 
     private static readonly HashSet<string> DeprecatedGeminiModels = new(StringComparer.OrdinalIgnoreCase)
@@ -67,10 +69,46 @@ public static class NovaProviderRegistry
         return modelName.Trim();
     }
 
+    public static bool SupportsToolCalling(string? providerId)
+    {
+        if (string.IsNullOrWhiteSpace(providerId)) return false;
+        foreach (var preset in Presets)
+        {
+            if (string.Equals(preset.Id, providerId.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return preset.SupportsToolCalling;
+            }
+        }
+        return false;
+    }
+
+    public static bool HasQueryStringApiKey(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        var qIdx = url.IndexOf('?');
+        if (qIdx < 0) return false;
+        var query = url[(qIdx + 1)..];
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eqIdx = pair.IndexOf('=');
+            var key = eqIdx >= 0 ? pair[..eqIdx].Trim() : pair.Trim();
+            if (key.Equals("key", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("api_key", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("apikey", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("access_token", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("token", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static bool IsAllowedEndpointUrl(string? url, bool allowLoopbackHttp = true)
     {
         if (string.IsNullOrWhiteSpace(url)) return false;
         if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return false;
+        if (HasQueryStringApiKey(url)) return false;
         if (uri.Scheme == Uri.UriSchemeHttps) return true;
         if (allowLoopbackHttp && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback) return true;
         return false;

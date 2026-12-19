@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     private readonly NotificationService _notificationService;
     private readonly CommandParser _commandParser;
     private readonly SystemControlService _systemControl;
+    private readonly AudioBrightnessService _audioBrightness = new();
     private readonly SystemTelemetryService _telemetryService;
     private readonly NovaAutonomyEngine _autonomyEngine;
     private readonly NovaContextIntelligenceService _contextIntelligence;
@@ -98,14 +99,16 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _settingsStore = new SettingsStore(AuditLogger.Instance);
-        _settingsService = new SettingsService();
+        var unifiedDir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
+        _settingsStore = new SettingsStore(AuditLogger.Instance, unifiedDir);
+        _settingsService = new SettingsService(_settingsStore);
         _settings = _settingsService.Current;
+        _settingsStore.SettingsChanged += updated => Dispatcher.BeginInvoke(() => SynchronizeSettingsState(updated));
         _aiBrain = new AiBrainService(_settingsService);
 
         _fileManager = new SafeFileManager(AuditLogger.Instance);
         _appManager = new SafeAppManager(AuditLogger.Instance);
-        _securityVault = new SecurityVault(AuditLogger.Instance);
+        _securityVault = new SecurityVault(AuditLogger.Instance, unifiedDir);
         _mediaController = new MediaController(AuditLogger.Instance);
         _notificationService = new NotificationService(Dispatcher, _settings.NotificationsEnabled);
         _commandParser = new CommandParser(_fileManager, _appManager, _securityVault, _mediaController, AuditLogger.Instance);
@@ -138,7 +141,6 @@ public partial class MainWindow : Window
         }
 
         // v4.6.0 Unified migrated capabilities & DI composition
-        var unifiedDir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
         _weatherService = new WeatherService();
         _writingAssistant = new WritingAssistantService();
         _contactsService = new ContactsAndMessagingService(unifiedDir);
@@ -174,7 +176,8 @@ public partial class MainWindow : Window
                     FocusTimerText.Text = TimeSpan.FromSeconds(_focusSecondsRemaining).ToString(@"mm\:ss");
                 });
             },
-            telemetry: _telemetryService);
+            telemetry: _telemetryService,
+            dataDirectory: unifiedDir);
         _autonomyEngine.TaskUpdated += task =>
         {
             _coreOrchestrator.EventBus.Emit(NovaEventTopic.TaskProgressed, nameof(NovaAutonomyEngine), $"{task.Goal}: {task.Status}");
@@ -251,25 +254,7 @@ public partial class MainWindow : Window
         };
         _companionServer.OnSettingsUpdated += updated =>
         {
-            Dispatcher.Invoke(() =>
-            {
-                _settings = updated;
-                _autoAurora = updated.AutoAurora;
-                _auroraIndex = Math.Clamp(updated.ThemeIndex, 0, AuroraThemes.Length - 1);
-                _ttsMuted = updated.TtsMuted;
-                _notificationService.SetEnabled(updated.NotificationsEnabled);
-                AutoAuroraButton.Content = _autoAurora ? "Auto" : "Manual";
-                MuteTtsButton.Content = _ttsMuted ? "Voice: Muted" : "Voice: On";
-                if (updated.AutoGlassFinish)
-                {
-                    SyncGlassFinishToWindowsAppearance(notifyOnChange: false, forceApply: true);
-                }
-                else
-                {
-                    ApplyGlassFinish(updated.GlassFinish, persist: false);
-                }
-                ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
-            });
+            Dispatcher.Invoke(() => SynchronizeSettingsState(updated));
         };
         _companionServer.Start();
 
@@ -1523,10 +1508,82 @@ public partial class MainWindow : Window
         AnimateWindowBounds();
     }
 
+    private void SynchronizeSettingsState(NotchSettings updated)
+    {
+        if (updated is null) return;
+        _settings = updated;
+        _autoAurora = updated.AutoAurora;
+        _auroraIndex = Math.Clamp(updated.ThemeIndex, 0, AuroraThemes.Length - 1);
+        _ttsMuted = updated.TtsMuted;
+        _notificationService.SetEnabled(updated.NotificationsEnabled);
+        _commandParser.SetAssistantName(updated.AssistantName);
+        _coreOrchestrator.ConfigureAdaptation(updated.AutoAdaptiveMode, updated.ManualAdaptiveMode);
+        if (AssistantNameText is not null) AssistantNameText.Text = _commandParser.AssistantName;
+        if (AutoAuroraButton is not null) AutoAuroraButton.Content = _autoAurora ? "Auto" : "Manual";
+        if (MuteTtsButton is not null) MuteTtsButton.Content = _ttsMuted ? "Voice: Muted" : "Voice: On";
+        if (_hwnd != IntPtr.Zero)
+        {
+            if (updated.AutoGlassFinish)
+            {
+                SyncGlassFinishToWindowsAppearance(notifyOnChange: false, forceApply: true);
+            }
+            else
+            {
+                ApplyGlassFinish(updated.GlassFinish, persist: false);
+            }
+            ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
+        }
+        SyncProAiProviderUi();
+        SyncProAdaptiveWorkspace();
+    }
+
     private void InitializeUnifiedModules()
     {
+        _moduleRegistry.PermissionChecked += (moduleId, permission, allowed, reason) =>
+        {
+            if (!allowed)
+            {
+                AuditLogger.Instance.LogSecurityDecision(
+                    "module_permission_check",
+                    "denied",
+                    $"module={moduleId}, permission={permission}, reason={reason}");
+            }
+        };
+
         var saved = _settingsService.Current.EnabledModules;
-        foreach (var desc in Nova.Core.Modules.NovaModuleRegistry.CreateDefaultCatalog())
+        var savedPerms = _settingsService.Current.GrantedPermissions;
+        var defaultCatalog = Nova.Core.Modules.NovaModuleRegistry.CreateDefaultCatalog();
+
+        if (savedPerms is { Count: > 0 })
+        {
+            _moduleRegistry.ApplyGrantedPermissions(savedPerms);
+        }
+        else
+        {
+            // Explicit fail-closed baseline grants for enabled core & standard utility modules only
+            foreach (var desc in defaultCatalog)
+            {
+                bool willEnable = desc.IsCore || (saved.TryGetValue(desc.Id, out var flag) ? flag : desc.DefaultEnabled);
+                if (!willEnable) continue;
+                foreach (var perm in desc.RequiredPermissions)
+                {
+                    _moduleRegistry.GrantPermission(perm);
+                }
+            }
+            _settingsService.Current.GrantedPermissions = _moduleRegistry.ExportGrantedPermissions().ToList();
+            _settingsService.Save();
+        }
+
+        // Core modules always keep their declared core permissions
+        foreach (var desc in defaultCatalog.Where(d => d.IsCore))
+        {
+            foreach (var perm in desc.RequiredPermissions)
+            {
+                _moduleRegistry.GrantPermission(perm);
+            }
+        }
+
+        foreach (var desc in defaultCatalog)
         {
             Action? onStart = desc.Id switch
             {
@@ -1676,7 +1733,6 @@ public partial class MainWindow : Window
             saveStateAndShutdown: () =>
             {
                 _settingsService.Save();
-                _settingsStore.Save(_settings);
                 Application.Current.Shutdown();
             });
     }
@@ -1918,57 +1974,192 @@ public partial class MainWindow : Window
                 ? v.GetBoolean()
                 : fallback;
 
-        switch ((toolName ?? string.Empty).Trim().ToLowerInvariant())
+        var normalizedTool = (toolName ?? string.Empty).Trim().ToLowerInvariant();
+        var argMap = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (args.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in args.EnumerateObject())
+            {
+                argMap[prop.Name] = prop.Value.ValueKind switch
+                {
+                    JsonValueKind.String => prop.Value.GetString() ?? string.Empty,
+                    JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => prop.Value.GetRawText(),
+                    _ => prop.Value.GetRawText(),
+                };
+            }
+        }
+
+        var classification = Nova.Core.Security.NovaToolActionGate.Classify(normalizedTool, argMap);
+        bool permGranted = _moduleRegistry.HasRequiredPermission(classification.RequiredModuleId, classification.RequiredPermission);
+        var decision = Nova.Core.Security.NovaToolActionGate.Evaluate(
+            normalizedTool,
+            argMap,
+            modulePermissionGranted: permGranted,
+            explicitUserApproved: false);
+
+        if (decision.BypassAttemptDetected || (!decision.Allowed && !decision.RequiresApproval))
+        {
+            AuditLogger.Instance.LogSecurityDecision(
+                $"ai_tool:{normalizedTool}",
+                "denied",
+                $"{decision.Reason} · {decision.SafeSummary}",
+                actor: "ai_model");
+            return $"Permission denied: {decision.Reason}";
+        }
+
+        if (decision.RequiresApproval)
+        {
+            bool userApproved = false;
+            Dispatcher.Invoke(() =>
+            {
+                var confirm = MessageBox.Show(
+                    $"NOVA AI is requesting a Level-3 protected action:\n\n" +
+                    $"Action: {decision.SafeSummary}\n" +
+                    $"Reason: {decision.Reason}\n\n" +
+                    "Do you want to approve and run this action?",
+                    "NOVA Level-3 Security Confirmation",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+                userApproved = confirm == MessageBoxResult.Yes;
+            });
+
+            if (!userApproved)
+            {
+                AuditLogger.Instance.LogSecurityDecision(
+                    $"ai_tool:{normalizedTool}",
+                    "denied",
+                    $"User declined Level-3 confirmation · {decision.SafeSummary}",
+                    actor: "user");
+                return $"Action denied by user: '{normalizedTool}' was not executed.";
+            }
+
+            decision = Nova.Core.Security.NovaToolActionGate.Evaluate(
+                normalizedTool,
+                argMap,
+                modulePermissionGranted: permGranted,
+                explicitUserApproved: true);
+            if (!decision.Allowed)
+            {
+                AuditLogger.Instance.LogSecurityDecision(
+                    $"ai_tool:{normalizedTool}",
+                    "denied",
+                    $"{decision.Reason} · {decision.SafeSummary}",
+                    actor: "host_gate");
+                return $"Permission denied: {decision.Reason}";
+            }
+
+            AuditLogger.Instance.LogSecurityDecision(
+                $"ai_tool:{normalizedTool}",
+                "approved",
+                $"User approved Level-3 action · {decision.SafeSummary}",
+                actor: "user");
+        }
+
+        string outcome;
+        switch (normalizedTool)
         {
             case "open_app":
-                return _appManager.OpenApp(GetStr(args, "name")).Message;
+                outcome = _appManager.OpenApp(GetStr(args, "name")).Message;
+                break;
             case "close_app":
-                return _appManager.CloseApp(GetStr(args, "name")).Message;
+                outcome = _appManager.CloseApp(GetStr(args, "name")).Message;
+                break;
+            case "focus_app":
+                var focusTarget = GetStr(args, "name").Trim();
+                var match = _appManager.ListRunningApps(40).FirstOrDefault(a =>
+                    a.Name.Contains(focusTarget, StringComparison.OrdinalIgnoreCase) ||
+                    a.WindowTitle.Contains(focusTarget, StringComparison.OrdinalIgnoreCase));
+                outcome = match is not null && _appManager.FocusApp(match.Pid)
+                    ? $"Focused {match.Name}."
+                    : $"Could not find a running window matching '{focusTarget}'.";
+                break;
             case "list_running_apps":
                 var apps = _appManager.ListRunningApps(10);
-                return apps.Count == 0
+                outcome = apps.Count == 0
                     ? "No visible desktop apps detected."
                     : string.Join(", ", apps.Select(a => $"{a.Name} ({a.MemoryMb} MB)"));
+                break;
             case "window_action":
-                return _systemControl.WindowAction(GetStr(args, "action"));
+                outcome = _systemControl.WindowAction(GetStr(args, "action"));
+                break;
+            case "set_volume":
+                var volTarget = Math.Clamp(GetInt(args, "percent", 50), 0, 100);
+                outcome = _audioBrightness.SetMasterVolume(volTarget)
+                    ? $"Volume set to {volTarget}%."
+                    : "Failed to set master volume.";
+                break;
+            case "toggle_mute":
+                var muteTarget = GetBool(args, "muted", false);
+                outcome = _audioBrightness.SetMute(muteTarget)
+                    ? (muteTarget ? "Master audio muted." : "Master audio unmuted.")
+                    : "Failed to change mute state.";
+                break;
+            case "set_brightness":
+                var brightTarget = Math.Clamp(GetInt(args, "percent", 75), 5, 100);
+                _audioBrightness.SetBrightnessAsync(_hwnd, brightTarget);
+                outcome = $"Brightness adjustment to {brightTarget}% requested.";
+                break;
             case "media_control":
                 var mediaAct = GetStr(args, "action").Trim().ToLowerInvariant();
-                if (mediaAct == "next") { await _mediaController.NextAsync(); return "Skipped to next track."; }
-                if (mediaAct == "previous") { await _mediaController.PreviousAsync(); return "Returned to previous track."; }
-                if (mediaAct == "stop") { await _mediaController.StopAsync(); return "Stopped media playback."; }
-                await _mediaController.PlayPauseAsync();
-                return "Toggled media playback.";
+                if (mediaAct == "next") { await _mediaController.NextAsync(); outcome = "Skipped to next track."; }
+                else if (mediaAct == "previous") { await _mediaController.PreviousAsync(); outcome = "Returned to previous track."; }
+                else if (mediaAct == "stop") { await _mediaController.StopAsync(); outcome = "Stopped media playback."; }
+                else { await _mediaController.PlayPauseAsync(); outcome = "Toggled media playback."; }
+                break;
             case "open_settings":
-                return _systemControl.OpenWindowsSettings(GetStr(args, "page"));
+                outcome = _systemControl.OpenWindowsSettings(GetStr(args, "page"));
+                break;
             case "power_action":
-                return _systemControl.PowerAction(GetStr(args, "action"));
+                outcome = _systemControl.PowerAction(GetStr(args, "action"));
+                break;
+            case "lock_pc":
+                outcome = _systemControl.PowerAction("lock");
+                break;
             case "take_screenshot":
-                return _systemControl.TakeScreenshot().Message;
+                outcome = _systemControl.TakeScreenshot().Message;
+                break;
             case "type_text":
-                return _systemControl.TypeText(GetStr(args, "text"));
+                outcome = _systemControl.TypeText(GetStr(args, "text"));
+                break;
             case "press_hotkey":
-                return _systemControl.PressHotkey(GetStr(args, "combo"));
+                outcome = _systemControl.PressHotkey(GetStr(args, "combo"));
+                break;
+            case "mouse_action":
+                var mouseAct = GetStr(args, "action").Trim().ToLowerInvariant();
+                outcome = mouseAct == "scroll"
+                    ? _systemControl.ScrollMouse(GetInt(args, "amount", -120))
+                    : $"Mouse action '{mouseAct}' is not supported by SystemControlService (only 'scroll' is implemented).";
+                break;
             case "create_folder":
-                return _fileManager.CreateFolder(GetStr(args, "name"), GetStr(args, "root", "Desktop")).Message;
+                outcome = _fileManager.CreateFolder(GetStr(args, "name"), GetStr(args, "root", "Desktop")).Message;
+                break;
             case "delete_folder":
-                return _fileManager.DeleteFolder(GetStr(args, "name"), GetStr(args, "root", "Desktop")).Message;
+                outcome = _fileManager.DeleteFolder(GetStr(args, "name"), GetStr(args, "root", "Desktop")).Message;
+                break;
             case "write_text_file":
-                return _systemControl.WriteTextFile(GetStr(args, "fileName"), GetStr(args, "content"), GetStr(args, "root", "Desktop"));
+                outcome = _systemControl.WriteTextFile(GetStr(args, "fileName"), GetStr(args, "content"), GetStr(args, "root", "Desktop"));
+                break;
             case "read_text_file":
-                return _systemControl.ReadTextFile(GetStr(args, "fileName"), GetStr(args, "root", "Desktop"));
+                outcome = _systemControl.ReadTextFile(GetStr(args, "fileName"), GetStr(args, "root", "Desktop"));
+                break;
             case "clipboard_action":
                 var clipAct = GetStr(args, "action").Trim().ToLowerInvariant();
-                return clipAct == "set"
+                outcome = clipAct == "set"
                     ? SystemControlService.SetClipboardText(GetStr(args, "text"))
                     : SystemControlService.GetClipboardText();
+                break;
             case "open_url":
-                return _systemControl.OpenUrl(GetStr(args, "url"));
+                outcome = _systemControl.OpenUrl(GetStr(args, "url"));
+                break;
             case "web_search":
                 var q = GetStr(args, "query");
-                return _systemControl.OpenUrl($"https://www.google.com/search?q={Uri.EscapeDataString(q)}");
+                outcome = _systemControl.OpenUrl($"https://www.google.com/search?q={Uri.EscapeDataString(q)}");
+                break;
             case "get_system_stats":
                 var snap = _telemetryService.Capture();
-                return $"CPU {snap.CpuPercent:F0}%, RAM {snap.RamUsedGb:F1}/{snap.RamTotalGb:F1} GB ({snap.RamPercent:F0}%), Battery {snap.BatteryPercent}%.";
+                outcome = $"CPU {snap.CpuPercent:F0}%, RAM {snap.RamUsedGb:F1}/{snap.RamTotalGb:F1} GB ({snap.RamPercent:F0}%), Battery {snap.BatteryPercent}%.";
+                break;
             case "set_focus_timer":
                 var mins = Math.Clamp(GetInt(args, "minutes", 25), 1, 180);
                 Dispatcher.Invoke(() =>
@@ -1978,13 +2169,23 @@ public partial class MainWindow : Window
                     FocusTimerToggleBtn.Content = "Pause";
                     FocusTimerText.Text = TimeSpan.FromSeconds(_focusSecondsRemaining).ToString(@"mm\:ss");
                 });
-                return $"Started {mins}-minute focus timer.";
+                outcome = $"Started {mins}-minute focus timer.";
+                break;
             case "set_keep_awake":
                 var enabled = GetBool(args, "enabled", true);
                 Dispatcher.Invoke(() => SetKeepAwake(enabled));
-                return enabled ? "Keep-awake enabled." : "Keep-awake disabled.";
+                outcome = enabled ? "Keep-awake enabled." : "Keep-awake disabled.";
+                break;
             default:
-                return $"Tool '{toolName}' is not enabled in this mode.";
+                outcome = $"Tool '{toolName}' is not enabled in this mode.";
+                break;
         }
+
+        AuditLogger.Instance.LogSecurityDecision(
+            $"ai_tool:{normalizedTool}",
+            "executed",
+            $"{decision.SafeSummary} -> {NovaAuditRedactor.Redact(outcome)}",
+            actor: decision.RequiresApproval ? "user_approved_ai" : "ai_tool");
+        return outcome;
     }
 }

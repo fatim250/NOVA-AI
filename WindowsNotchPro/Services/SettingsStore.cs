@@ -68,11 +68,32 @@ public sealed class NotchSettings
     public string? ManualAdaptiveMode { get; set; } = null;
 
     // v4.6.0 Unified Edition schema, module toggle registry & migration metadata
-    public int SchemaVersion { get; set; } = 460;
+    public int SchemaVersion { get; set; } = Nova.Core.Migration.NovaUnifiedPaths.CurrentSchemaVersion;
     public Dictionary<string, bool> EnabledModules { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string MigrationSummary { get; set; } = string.Empty;
+
+    // v4.7.0 Preserved WindowsNotch credentials/preferences & explicit module permission grants
+    public string EncryptedInstagramToken { get; set; } = string.Empty;
+    public string EncryptedPhoneLinkKey { get; set; } = string.Empty;
+    public string PairedPhoneName { get; set; } = string.Empty;
+    public string DefaultChromeProfile { get; set; } = "Profile 1";
+    public Dictionary<string, string> ChromeProfileAliases { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["personal"] = "Profile 1",
+        ["work"] = "Profile 2",
+        ["default"] = "Default",
+    };
+    public string PreferredWritingTone { get; set; } = "Natural";
+    public bool WeatherBackdropEnabled { get; set; } = true;
+    public bool ChristmasSceneEnabled { get; set; } = true;
+    public List<string> GrantedPermissions { get; set; } = new();
 }
 
+/// <summary>
+/// Single authoritative thread-safe settings repository for unified NOVA.
+/// Guarantees atomic writes, rolling backups, corrupt-file recovery, validation,
+/// and live change notifications across all dependent services.
+/// </summary>
 public sealed class SettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -84,13 +105,34 @@ public sealed class SettingsStore
     private readonly AuditLogger _audit;
     private readonly object _lock = new();
     private readonly string _settingsPath;
+    private readonly string _backupPath;
+    private NotchSettings _current;
 
-    public SettingsStore(AuditLogger audit)
+    public event Action<NotchSettings>? SettingsChanged;
+
+    public string SettingsPath => _settingsPath;
+    public string BackupPath => _backupPath;
+    public NotchSettings Current
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _current;
+            }
+        }
+    }
+
+    public SettingsStore(AuditLogger audit, string? dataDirectory = null)
     {
         _audit = audit;
-        var dir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
+        var dir = string.IsNullOrWhiteSpace(dataDirectory)
+            ? Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir
+            : dataDirectory;
         Directory.CreateDirectory(dir);
         _settingsPath = Path.Combine(dir, "settings.json");
+        _backupPath = _settingsPath + ".bak";
+        _current = new NotchSettings();
     }
 
     public NotchSettings Load()
@@ -99,40 +141,126 @@ public sealed class SettingsStore
         {
             if (!File.Exists(_settingsPath))
             {
-                return new NotchSettings();
+                _current = TryRecoverFromBackupLocked() ?? new NotchSettings();
+                return CloneSettings(_current);
             }
 
             try
             {
                 var json = File.ReadAllText(_settingsPath, Encoding.UTF8);
                 var parsed = JsonSerializer.Deserialize<NotchSettings>(json, JsonOptions);
-                return Normalize(parsed);
+                _current = Normalize(parsed);
+                return CloneSettings(_current);
             }
             catch (Exception ex)
             {
+                var recovered = TryRecoverFromBackupLocked();
+                if (recovered is not null)
+                {
+                    _audit.Log("system", "settings_recovered_from_backup", "warning",
+                        $"Primary settings.json could not be parsed ({ex.Message}); restored from backup.");
+                    _current = recovered;
+                    return CloneSettings(_current);
+                }
+
                 _audit.Log("system", "settings_load_fallback", "warning", ex.Message);
-                return new NotchSettings();
+                _current = new NotchSettings();
+                return CloneSettings(_current);
             }
         }
     }
 
     public void Save(NotchSettings settings)
     {
+        NotchSettings? snapshot;
         lock (_lock)
         {
-            try
-            {
-                var normalized = Normalize(settings);
-                var json = JsonSerializer.Serialize(normalized, JsonOptions);
-                var tmpPath = _settingsPath + ".tmp";
-                File.WriteAllText(tmpPath, json, Encoding.UTF8);
-                File.Move(tmpPath, _settingsPath, overwrite: true);
-            }
-            catch (Exception ex)
-            {
-                _audit.Log("system", "settings_save_warning", "warning", ex.Message);
-            }
+            snapshot = SaveLocked(settings);
         }
+
+        if (snapshot is not null)
+        {
+            SettingsChanged?.Invoke(snapshot);
+        }
+    }
+
+    public NotchSettings Update(Action<NotchSettings> mutate)
+    {
+        ArgumentNullException.ThrowIfNull(mutate);
+        NotchSettings? snapshot;
+        NotchSettings currentCopy;
+        lock (_lock)
+        {
+            var draft = CloneSettings(_current);
+            mutate(draft);
+            snapshot = SaveLocked(draft);
+            currentCopy = CloneSettings(_current);
+        }
+
+        if (snapshot is not null)
+        {
+            SettingsChanged?.Invoke(snapshot);
+        }
+        return currentCopy;
+    }
+
+    private NotchSettings? SaveLocked(NotchSettings settings)
+    {
+        try
+        {
+            var normalized = Normalize(settings);
+            var json = JsonSerializer.Serialize(normalized, JsonOptions);
+            // Validate serialized JSON round-trip before touching disk
+            using (JsonDocument.Parse(json)) { }
+
+            var tmpPath = _settingsPath + ".tmp";
+            File.WriteAllText(tmpPath, json, Encoding.UTF8);
+
+            // Back up previous valid settings before atomic swap
+            if (File.Exists(_settingsPath))
+            {
+                try
+                {
+                    var existingJson = File.ReadAllText(_settingsPath, Encoding.UTF8);
+                    using (JsonDocument.Parse(existingJson)) { }
+                    File.Copy(_settingsPath, _backupPath, overwrite: true);
+                }
+                catch
+                {
+                    // Do not overwrite good backup with corrupted primary file
+                }
+            }
+
+            File.Move(tmpPath, _settingsPath, overwrite: true);
+            _current = normalized;
+            return CloneSettings(normalized);
+        }
+        catch (Exception ex)
+        {
+            _audit.Log("system", "settings_save_warning", "warning", ex.Message);
+            return null;
+        }
+    }
+
+    private NotchSettings? TryRecoverFromBackupLocked()
+    {
+        try
+        {
+            if (!File.Exists(_backupPath)) return null;
+            var backupJson = File.ReadAllText(_backupPath, Encoding.UTF8);
+            var parsed = JsonSerializer.Deserialize<NotchSettings>(backupJson, JsonOptions);
+            return parsed is null ? null : Normalize(parsed);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static NotchSettings CloneSettings(NotchSettings source)
+    {
+        var json = JsonSerializer.Serialize(source, JsonOptions);
+        return JsonSerializer.Deserialize<NotchSettings>(json, JsonOptions) ?? Normalize(source);
     }
 
     public static NotchSettings Normalize(NotchSettings? raw)
@@ -150,6 +278,29 @@ public sealed class SettingsStore
         }
 
         var privacyMode = raw.PrivacyMode is "Private" or "Context" or "Assistant" ? raw.PrivacyMode : "Private";
+
+        var aliases = raw.ChromeProfileAliases is null || raw.ChromeProfileAliases.Count == 0
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["personal"] = "Profile 1",
+                ["work"] = "Profile 2",
+                ["default"] = "Default",
+            }
+            : new Dictionary<string, string>(raw.ChromeProfileAliases, StringComparer.OrdinalIgnoreCase);
+
+        var granted = new List<string>();
+        if (raw.GrantedPermissions is not null)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in raw.GrantedPermissions)
+            {
+                var clean = (p ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(clean) && seen.Add(clean))
+                {
+                    granted.Add(clean);
+                }
+            }
+        }
 
         return new NotchSettings
         {
@@ -205,11 +356,22 @@ public sealed class SettingsStore
             LastUpdateCheckUtc = raw.LastUpdateCheckUtc ?? string.Empty,
             AutoAdaptiveMode = raw.AutoAdaptiveMode,
             ManualAdaptiveMode = string.IsNullOrWhiteSpace(raw.ManualAdaptiveMode) ? null : raw.ManualAdaptiveMode.Trim(),
-            SchemaVersion = raw.SchemaVersion < 460 ? 460 : raw.SchemaVersion,
+            SchemaVersion = raw.SchemaVersion < Nova.Core.Migration.NovaUnifiedPaths.CurrentSchemaVersion
+                ? Nova.Core.Migration.NovaUnifiedPaths.CurrentSchemaVersion
+                : raw.SchemaVersion,
             EnabledModules = raw.EnabledModules is null
                 ? new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, bool>(raw.EnabledModules, StringComparer.OrdinalIgnoreCase),
             MigrationSummary = raw.MigrationSummary ?? string.Empty,
+            EncryptedInstagramToken = raw.EncryptedInstagramToken ?? string.Empty,
+            EncryptedPhoneLinkKey = raw.EncryptedPhoneLinkKey ?? string.Empty,
+            PairedPhoneName = raw.PairedPhoneName ?? string.Empty,
+            DefaultChromeProfile = string.IsNullOrWhiteSpace(raw.DefaultChromeProfile) ? "Profile 1" : raw.DefaultChromeProfile.Trim(),
+            ChromeProfileAliases = aliases,
+            PreferredWritingTone = string.IsNullOrWhiteSpace(raw.PreferredWritingTone) ? "Natural" : raw.PreferredWritingTone.Trim(),
+            WeatherBackdropEnabled = raw.WeatherBackdropEnabled,
+            ChristmasSceneEnabled = raw.ChristmasSceneEnabled,
+            GrantedPermissions = granted,
         };
     }
 }

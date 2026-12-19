@@ -15,10 +15,15 @@ public static class NovaSecretRedactor
         @"(AIza[0-9A-Za-z\-_]{20,}|sk-(?:proj-|ant-)?[A-Za-z0-9\-_]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,}|EAAG[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    private static readonly Regex QuerySecretRegex = new(
+        @"([?&](?:key|api_key|apikey|access_token|token)=)[^&\s""'<>]+",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     public static string Redact(string? input)
     {
         if (string.IsNullOrEmpty(input)) return string.Empty;
-        return SecretRegex.Replace(input, "[REDACTED]");
+        var safe = SecretRegex.Replace(input, "[REDACTED]");
+        return QuerySecretRegex.Replace(safe, "$1[REDACTED]");
     }
 }
 

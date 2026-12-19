@@ -28,12 +28,12 @@ public sealed class SecurityVault
         public double VoiceThreshold { get; set; } = DefaultVoiceThreshold;
     }
 
-    public SecurityVault(AuditLogger audit)
+    public SecurityVault(AuditLogger audit, string? dataDirectory = null)
     {
         _audit = audit;
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WindowsNotchPro");
+        var dir = string.IsNullOrWhiteSpace(dataDirectory)
+            ? Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir
+            : dataDirectory;
         Directory.CreateDirectory(dir);
         _vaultFilePath = Path.Combine(dir, "vault.bin");
         _record = LoadOrInitialize();

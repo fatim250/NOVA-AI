@@ -13,23 +13,23 @@ public sealed class SettingsService
 {
     private const string RunRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = Nova.Core.Migration.NovaUnifiedPaths.StartupRegistryValueName;
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-    };
 
-    private readonly string _settingsPath;
+    private readonly SettingsStore _store;
     private readonly object _lock = new();
 
+    public SettingsStore Store => _store;
     public Nova.Core.Migration.MigrationResult LastMigrationResult { get; private set; }
     public NotchSettings Current { get; private set; }
 
-    public SettingsService()
+    public SettingsService() : this(new SettingsStore(AuditLogger.Instance))
     {
-        var dir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
+    }
+
+    public SettingsService(SettingsStore store)
+    {
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        var dir = Path.GetDirectoryName(_store.SettingsPath) ?? Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
         Directory.CreateDirectory(dir);
-        _settingsPath = Path.Combine(dir, "settings.json");
 
         var migrator = new Nova.Core.Migration.NovaLegacyMigrationService();
         LastMigrationResult = migrator.RunIfNeeded(dir);
@@ -42,7 +42,9 @@ public sealed class SettingsService
                 LastMigrationResult.Summary);
         }
 
-        Current = Load();
+        Current = LoadInitial();
+        _store.SettingsChanged += OnStoreSettingsChanged;
+
         if (LastMigrationResult.Executed && LastMigrationResult.Succeeded)
         {
             Current.MigrationSummary = LastMigrationResult.Summary;
@@ -50,59 +52,59 @@ public sealed class SettingsService
         }
     }
 
-    private NotchSettings Load()
+    private void OnStoreSettingsChanged(NotchSettings updated)
     {
-        try
+        lock (_lock)
         {
-            if (File.Exists(_settingsPath))
-            {
-                var json = File.ReadAllText(_settingsPath, Encoding.UTF8);
-                var parsed = JsonSerializer.Deserialize<NotchSettings>(json, JsonOptions);
-                if (parsed is not null)
-                {
-                    return SettingsStore.Normalize(parsed);
-                }
-            }
+            Current = updated;
         }
-        catch (Exception ex)
+    }
+
+    private NotchSettings LoadInitial()
+    {
+        var loaded = _store.Load();
+        if (File.Exists(_store.SettingsPath) || File.Exists(_store.BackupPath))
         {
-            AuditLogger.Instance.Log("settings", "load_failed", "warning", ex.Message);
+            return loaded;
         }
 
-        // Auto-bootstrap Gemini key from environment if present
-        var settings = new NotchSettings();
+        // Auto-bootstrap Gemini or OpenAI key from environment for brand-new profiles
         var envGemini = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
         var envOpenAi = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
         if (!string.IsNullOrWhiteSpace(envGemini))
         {
-            settings.AiProvider = "Gemini";
-            settings.AiModel = "gemini-4-hydrogen";
-            settings.EncryptedApiKeyBase64 = SealApiKey(envGemini.Trim());
+            loaded.AiProvider = "Gemini";
+            loaded.AiModel = "gemini-4-hydrogen";
+            var sealedKey = SealApiKey(envGemini.Trim());
+            loaded.EncryptedApiKeyBase64 = sealedKey;
+            loaded.EncryptedProviderKeys["Gemini"] = sealedKey;
         }
         else if (!string.IsNullOrWhiteSpace(envOpenAi))
         {
-            settings.AiProvider = "OpenAI";
-            settings.AiModel = "gpt-4o-mini";
-            settings.AiEndpoint = "https://api.openai.com/v1";
-            settings.EncryptedApiKeyBase64 = SealApiKey(envOpenAi.Trim());
+            loaded.AiProvider = "OpenAI";
+            loaded.AiModel = "gpt-4o-mini";
+            loaded.AiEndpoint = "https://api.openai.com/v1";
+            var sealedKey = SealApiKey(envOpenAi.Trim());
+            loaded.EncryptedApiKeyBase64 = sealedKey;
+            loaded.EncryptedProviderKeys["OpenAI"] = sealedKey;
         }
 
-        return settings;
+        return loaded;
     }
 
     public void Save()
     {
         lock (_lock)
         {
-            try
-            {
-                var json = JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(_settingsPath, json, Encoding.UTF8);
-            }
-            catch (Exception ex)
-            {
-                AuditLogger.Instance.Log("settings", "save_failed", "warning", ex.Message);
-            }
+            _store.Save(Current);
+        }
+    }
+
+    public void ReloadFromStore()
+    {
+        lock (_lock)
+        {
+            Current = _store.Load();
         }
     }
 
