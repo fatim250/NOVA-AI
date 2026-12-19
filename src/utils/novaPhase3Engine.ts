@@ -4,7 +4,7 @@ import {
   type AutonomyTaskRecord,
 } from "./novaAutonomyEngine";
 
-export const NOVA_APP_VERSION = "4.5.0";
+export const NOVA_APP_VERSION = "4.6.0";
 
 // ============================================================================
 // 1. PRIVACY-CONTROLLED SCREEN & CONTEXT OPERATING MODES
@@ -1660,6 +1660,6 @@ export const DEVICE_INTEGRATION_REGISTRY: DeviceIntegrationCapability[] = [
     name: "Wearable & Smart Home Controls",
     status: "unsupported",
     transport: "None",
-    description: "Not implemented in v4.5.0. NOVA never simulates hardware or device telemetry.",
+    description: "Not implemented in v4.6.0. NOVA never simulates hardware or device telemetry.",
   },
 ];

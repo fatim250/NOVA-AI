@@ -12,7 +12,7 @@ namespace WindowsNotchPro.Services;
 public sealed class SettingsService
 {
     private const string RunRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunValueName = "NOVA_WindowsNotchPro";
+    private const string RunValueName = Nova.Core.Migration.NovaUnifiedPaths.StartupRegistryValueName;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -22,16 +22,32 @@ public sealed class SettingsService
     private readonly string _settingsPath;
     private readonly object _lock = new();
 
+    public Nova.Core.Migration.MigrationResult LastMigrationResult { get; private set; }
     public NotchSettings Current { get; private set; }
 
     public SettingsService()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WindowsNotchPro");
+        var dir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
         Directory.CreateDirectory(dir);
         _settingsPath = Path.Combine(dir, "settings.json");
+
+        var migrator = new Nova.Core.Migration.NovaLegacyMigrationService();
+        LastMigrationResult = migrator.RunIfNeeded(dir);
+        if (LastMigrationResult.Executed)
+        {
+            AuditLogger.Instance.Log(
+                "migration",
+                LastMigrationResult.Succeeded ? "legacy_migrated" : "legacy_migration_failed",
+                LastMigrationResult.Succeeded ? "allowed" : "warning",
+                LastMigrationResult.Summary);
+        }
+
         Current = Load();
+        if (LastMigrationResult.Executed && LastMigrationResult.Succeeded)
+        {
+            Current.MigrationSummary = LastMigrationResult.Summary;
+            Save();
+        }
     }
 
     private NotchSettings Load()

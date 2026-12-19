@@ -1,6 +1,8 @@
-# NOVA-AI / Windows Notch — Architecture, Setup & Privacy Guide (Release 4.1.0)
+# NOVA-AI / Windows Notch — Architecture, Setup & Privacy Guide (Unified Edition v4.6.0)
 
-**NOVA-AI (Windows Notch & WindowsNotchPro)** is a privacy-controlled, context-aware Windows 10/11 desktop assistant built with **.NET 8 WPF / C#** and native Win32 interop. It preserves the smoked-glass Dynamic Island pill, **Jango** animated companion, 9-tab control panel, Weather & December Christmas screens (`Control → 🎄` & `Control → 🌦`), Phase 1/2 `NovaAutonomyEngine`, and adds Phase 3 Context Intelligence, 3-mode Privacy Controls, 6-Category Structured Memory, and Multi-Model AI routing.
+> **v4.6.0 Unified Edition Notice:** `WindowsNotch` and `WindowsNotchPro` are now consolidated into one canonical Windows application: **`NOVA.exe`** (`%LocalAppData%\NOVA`, mutex `Local\NOVA_Unified_SingleInstance`, startup key `NOVA_Desktop`). Legacy `%AppData%\WindowsNotch` and `%LocalAppData%\WindowsNotchPro` data is backed up and migrated automatically on first launch. See [`docs/NOVA_4_6_UNIFIED_ARCHITECTURE.md`](docs/NOVA_4_6_UNIFIED_ARCHITECTURE.md) and [`RELEASE_NOTES_v4.6.0.md`](RELEASE_NOTES_v4.6.0.md).
+
+**NOVA** is a privacy-controlled, context-aware Windows 10/11 desktop assistant built with **.NET 8 WPF / C#** and native Win32 interop. It preserves the smoked-glass Dynamic Island pill, **Jango** animated companion, 9-tab control panel, Weather & December Christmas screens, Phase 1/2 `NovaAutonomyEngine`, and adds Phase 3 Context Intelligence, 3-mode Privacy Controls, 6-Category Structured Memory, Multi-Model AI routing, and unified modular lifecycle management.
 
 ---
 

@@ -73,6 +73,52 @@ public static class NovaUpdateSecurity
 {
     public const string RepoOwner = "fatim250";
     public const string RepoName = "NOVA-AI";
+    public const string UnifiedProductId = "NOVA";
+    public const string UnifiedExecutableName = "NOVA.exe";
+
+    public static (bool Allowed, string Error) ValidateProductLineage(
+        string? targetProduct,
+        string? packageProduct,
+        string? packageExecutable)
+    {
+        var target = (targetProduct ?? string.Empty).Trim();
+        var pkg = (packageProduct ?? string.Empty).Trim();
+        var exe = (packageExecutable ?? string.Empty).Trim();
+
+        if (string.Equals(target, UnifiedProductId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.Equals(pkg, "WindowsNotch", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pkg, "WindowsNotchPro", StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, $"Blocked legacy package '{pkg}' from overwriting unified '{UnifiedProductId}'.");
+            }
+            if (!string.Equals(pkg, UnifiedProductId, StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, $"Package product mismatch: expected '{UnifiedProductId}', got '{pkg}'.");
+            }
+            if (!string.Equals(exe, UnifiedExecutableName, StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, $"Executable mismatch: unified {UnifiedProductId} requires {UnifiedExecutableName}, got '{exe}'.");
+            }
+            return (true, string.Empty);
+        }
+
+        if (string.Equals(target, "WindowsNotch", StringComparison.OrdinalIgnoreCase))
+        {
+            bool ok = string.Equals(pkg, "WindowsNotch", StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(exe, "WindowsNotch.exe", StringComparison.OrdinalIgnoreCase);
+            return ok ? (true, string.Empty) : (false, $"Legacy WindowsNotch package mismatch ({pkg} / {exe}).");
+        }
+
+        if (string.Equals(target, "WindowsNotchPro", StringComparison.OrdinalIgnoreCase))
+        {
+            bool ok = string.Equals(pkg, "WindowsNotchPro", StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(exe, "NOVA.exe", StringComparison.OrdinalIgnoreCase);
+            return ok ? (true, string.Empty) : (false, $"Legacy WindowsNotchPro package mismatch ({pkg} / {exe}).");
+        }
+
+        return (false, $"Unsupported product identity: '{target}'.");
+    }
 
     private static readonly HashSet<string> TrustedHosts = new(StringComparer.OrdinalIgnoreCase)
     {

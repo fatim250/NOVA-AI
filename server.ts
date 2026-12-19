@@ -57,6 +57,15 @@ import {
   StructuredMemoryManager,
   type StructuredMemoryCategory,
 } from "./src/utils/novaPhase3Engine";
+import {
+  NOVA_UNIFIED_DATA_DIR,
+  NOVA_UNIFIED_EXECUTABLE,
+  NOVA_UNIFIED_MUTEX,
+  NOVA_UNIFIED_PRODUCT_ID,
+  NOVA_UNIFIED_STARTUP_KEY,
+  createInitialUnifiedModuleStates,
+  toggleUnifiedModule,
+} from "./src/utils/novaUnifiedEngine";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -811,11 +820,16 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
+      "RELEASE_NOTES_v4.6.0.md",
       "RELEASE_NOTES_v4.5.0.md",
       "RELEASE_NOTES_v4.4.1.md",
       "RELEASE_NOTES_v4.4.0.md",
+      "docs/NOVA_4_6_UNIFIED_ARCHITECTURE.md",
       "docs/NOVA_4_5_ARCHITECTURE_AND_AUDIT.md",
+      "installer/NOVA-Setup.iss",
       "Nova.Core/Nova.Core.csproj",
+      "Nova.Core/Modules/NovaModuleSystem.cs",
+      "Nova.Core/Migration/NovaLegacyMigrationService.cs",
       "Nova.Core/Security/NovaSecurityPrimitives.cs",
       "Nova.Core/Orchestration/NovaOrchestrationEngine.cs",
       "Nova.Core/Memory/NovaMemoryAndActivityStore.cs",
@@ -866,6 +880,12 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
       "WindowsNotchPro/Services/NovaMessagingIntelligenceService.cs",
       "WindowsNotchPro/Services/NovaCoreOrchestratorService.cs",
       "WindowsNotchPro/Services/WindowsPlatformCapabilities.cs",
+      "WindowsNotchPro/Services/WeatherService.cs",
+      "WindowsNotchPro/Services/WritingAssistantService.cs",
+      "WindowsNotchPro/Services/DocumentWriterService.cs",
+      "WindowsNotchPro/Services/ContactsAndMessagingService.cs",
+      "WindowsNotchPro/Services/PhoneLinkService.cs",
+      "WindowsNotchPro/Services/UserProfileService.cs",
     ];
     const files: Array<{ path: string; content: string }> = [];
     for (const relPath of allowlistedFiles) {
@@ -877,23 +897,25 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "4.5.0", files });
+    res.json({ version: "4.6.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "4.5.0",
-      latestVersion: "4.5.0",
+      currentVersion: "4.6.0",
+      latestVersion: "4.6.0",
       upToDate: true,
-      releaseName: "NOVA-AI 4.5.0 — Shared Nova.Core, Native Parity, Security & Performance Upgrade",
+      product: NOVA_UNIFIED_PRODUCT_ID,
+      executable: NOVA_UNIFIED_EXECUTABLE,
+      releaseName: "NOVA 4.6.0 — The Unified Edition (One Complete Windows Application)",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
       highlights: [
-        "Shared zero-NuGet Nova.Core (.NET 8) uniting security redaction, prompt-injection shield, memory search, autonomy verification, provider models, update checks, and companion registry",
-        "Unified WindowsNotch & WindowsNotchPro v4.5.0 identity, explicit Privacy Posture badges, Gemini 4 Live model alignment, and i5-6200U / 8 GB RAM optimization fixes",
-        "Hardened Android LAN Companion protocol (nova-companion-v2) with 5-attempt PIN lockout, per-device capability revocation, and 25 MB upload limit",
-        "Searchable 6-category long-term memory, verified activity history API, Linux INovaPlatformCapabilities architecture, and automated CI unit tests",
+        "Merged WindowsNotch and WindowsNotchPro into one canonical Windows application (NOVA.exe) with one installer (NOVA-Setup.iss)",
+        "Added Nova.Core modular capability registry, lightweight DI container (NovaServiceContainer), and safe legacy data migration with backup & rollback",
+        "Migrated Weather, Writing Assistant, Document Writer (.docx), Contacts & Messaging, Phone Link (nova-companion-v2), and User Profile into unified NOVA",
+        "Unified updater lineage validation prevents legacy WindowsNotch/WindowsNotchPro packages from overwriting unified NOVA.exe",
       ],
     });
   });
@@ -1404,7 +1426,7 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
   app.get("/api/providers/status", async (_req, res) => {
     const geminiDiscovery = await fetchDynamicGeminiModels(false);
     res.json({
-      version: "4.5.0",
+      version: "4.6.0",
       providers: getServerProviderCatalog(geminiDiscovery.models, geminiDiscovery.source),
       checkedAt: new Date().toISOString(),
     });
@@ -1510,7 +1532,7 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
 
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "NOVA-AI-Updater/4.5.0",
+      "User-Agent": "NOVA-AI-Updater/4.6.0",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     const ghToken = process.env.GITHUB_TOKEN?.trim();
@@ -1671,7 +1693,7 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
     const installedVersion =
       typeof req.query.installedVersion === "string" && parseSemVer(req.query.installedVersion)
         ? req.query.installedVersion.trim().replace(/^v/i, "")
-        : "4.5.0";
+        : "4.6.0";
     const force = req.query.force === "1" || req.query.force === "true";
 
     const cachedEntry = updateCache.get(channel);
@@ -2701,7 +2723,7 @@ Live desktop state: ${contextSummary}`;
     const ai = getGeminiClient();
     res.json({
       brand: "NOVA-AI — Your computer. Your assistant. Your control.",
-      version: "4.5.0",
+      version: "4.6.0",
       runtimeRole: "web_simulator_and_api_backend",
       nativeWindowsExecution: false,
       sdk: "@google/genai",
@@ -3772,17 +3794,70 @@ Live desktop state: ${contextSummary}`;
   const serverMemoryStore = new StructuredMemoryManager({ maxEntries: 150, retentionDays: 90 });
   serverMemoryStore.addEntry({
     category: "projects",
-    title: "NOVA-AI v4.5.0 Architecture",
-    content: "Shared Nova.Core (.NET 8) powers security redaction, prompt-injection shield, searchable memory, autonomy verification, and companion pairing.",
+    title: "NOVA v4.6.0 Unified Edition",
+    content: "Single canonical Windows application (NOVA.exe) powered by Nova.Core (.NET 8) modules, DI container, safe legacy migration with backup & rollback, and unified updater.",
     source: "user_explicit",
     approvedByUser: true,
+  });
+
+  let serverUnifiedModules = createInitialUnifiedModuleStates();
+
+  app.get("/api/unified/modules", (_req, res) => {
+    res.json({
+      ok: true,
+      version: "4.6.0",
+      product: NOVA_UNIFIED_PRODUCT_ID,
+      executable: NOVA_UNIFIED_EXECUTABLE,
+      modules: serverUnifiedModules,
+      activeCount: serverUnifiedModules.filter((m) => m.enabled).length,
+      totalCount: serverUnifiedModules.length,
+    });
+  });
+
+  app.post("/api/unified/modules", (req, res) => {
+    const body = (req.body ?? {}) as { moduleId?: unknown; enabled?: unknown };
+    if (typeof body.moduleId !== "string" || typeof body.enabled !== "boolean") {
+      return res.status(400).json({ ok: false, error: "Expected { moduleId: string, enabled: boolean }." });
+    }
+    const result = toggleUnifiedModule(serverUnifiedModules, body.moduleId.trim(), body.enabled);
+    if (!result.ok) {
+      return res.status(409).json({ ok: false, error: result.message, modules: serverUnifiedModules });
+    }
+    serverUnifiedModules = result.states;
+    serverNovaCore.eventBus.emit("workspace.adapted", "NovaModuleRegistry", result.message, {
+      moduleId: body.moduleId.trim(),
+      enabled: body.enabled,
+    });
+    return res.json({
+      ok: true,
+      message: result.message,
+      modules: serverUnifiedModules,
+      activeCount: serverUnifiedModules.filter((m) => m.enabled).length,
+      totalCount: serverUnifiedModules.length,
+    });
+  });
+
+  app.get("/api/unified/migration-status", (_req, res) => {
+    res.json({
+      ok: true,
+      version: "4.6.0",
+      canonicalProduct: NOVA_UNIFIED_PRODUCT_ID,
+      canonicalExecutable: NOVA_UNIFIED_EXECUTABLE,
+      dataDirectory: NOVA_UNIFIED_DATA_DIR,
+      singleInstanceMutex: NOVA_UNIFIED_MUTEX,
+      startupRegistryKey: NOVA_UNIFIED_STARTUP_KEY,
+      legacySources: ["%AppData%\\WindowsNotch", "%LocalAppData%\\WindowsNotchPro"],
+      backupAndRollbackSupported: true,
+      runtimeMode: "web_simulator",
+      note: "Legacy Windows filesystem migration executes automatically on Windows when launching NOVA.exe. This web endpoint reports unified v4.6.0 lineage metadata.",
+    });
   });
 
   app.get("/api/core/architecture", (_req, res) => {
     res.json({
       ok: true,
-      brand: "NOVA — Independent AI Desktop Workspace",
-      version: "4.5.0",
+      brand: "NOVA — Unified AI Desktop Workspace",
+      version: "4.6.0",
       diagnostics: serverNovaCore.getDiagnosticsSnapshot(),
     });
   });

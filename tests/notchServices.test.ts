@@ -119,6 +119,15 @@ import {
   type ReleaseManifest,
   type UpdateOrchestratorHooks,
 } from "../src/utils/novaUpdateEngine";
+import {
+  NOVA_UNIFIED_DATA_DIR,
+  NOVA_UNIFIED_EXECUTABLE,
+  NOVA_UNIFIED_MUTEX,
+  NOVA_UNIFIED_PRODUCT_ID,
+  NOVA_UNIFIED_STARTUP_KEY,
+  createInitialUnifiedModuleStates,
+  toggleUnifiedModule,
+} from "../src/utils/novaUnifiedEngine";
 
 test("settingsStore: defines all 4 required glass finishes with surface styles", () => {
   assert.deepEqual([...VALID_GLASS_FINISHES], [
@@ -393,41 +402,37 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v4.5.0 release metadata: WindowsNotch & WindowsNotchPro v4.5.0 workflow, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
+test("v4.6.0 release metadata: Unified NOVA workflow, single official package, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
   const proRoot = path.join(repoRoot, "WindowsNotchPro");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "4.5.0");
-  assert.equal(NOVA_APP_VERSION, "4.5.0");
+  assert.equal(pkg.version, "4.6.0");
+  assert.equal(NOVA_APP_VERSION, "4.6.0");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
-  assert.ok(csproj.includes("<Version>4.5.0</Version>"));
-  assert.ok(csproj.includes("<AssemblyVersion>4.5.0.0</AssemblyVersion>"));
-  assert.ok(csproj.includes("<FileVersion>4.5.0.0</FileVersion>"));
-  assert.ok(csproj.includes("<ApplicationIcon>icon.ico</ApplicationIcon>"));
+  assert.ok(csproj.includes("<Version>4.5.0</Version>")); // preserved legacy edition
   assert.equal(csproj.includes("<PackageReference"), false, "WindowsNotch.csproj must stay zero-NuGet");
 
   const proCsproj = fs.readFileSync(path.join(proRoot, "WindowsNotchPro.csproj"), "utf8");
-  assert.ok(proCsproj.includes("<Version>4.5.0</Version>"));
-  assert.ok(proCsproj.includes("<AssemblyVersion>4.5.0.0</AssemblyVersion>"));
-  assert.ok(proCsproj.includes("<FileVersion>4.5.0.0</FileVersion>"));
+  assert.ok(proCsproj.includes("<AssemblyName>NOVA</AssemblyName>"));
+  assert.ok(proCsproj.includes("<Product>NOVA</Product>"));
+  assert.ok(proCsproj.includes("<Version>4.6.0</Version>"));
+  assert.ok(proCsproj.includes("<AssemblyVersion>4.6.0.0</AssemblyVersion>"));
+  assert.ok(proCsproj.includes("<FileVersion>4.6.0.0</FileVersion>"));
   assert.equal(proCsproj.includes("<PackageReference"), false, "WindowsNotchPro.csproj must stay zero-NuGet");
 
-  const manifest = fs.readFileSync(path.join(winRoot, "app.manifest"), "utf8");
-  assert.ok(manifest.includes('version="4.5.0.0"'));
   const proManifest = fs.readFileSync(path.join(proRoot, "app.manifest"), "utf8");
-  assert.ok(proManifest.includes('version="4.5.0.0"'));
+  assert.ok(proManifest.includes('version="4.6.0.0"'));
+  assert.ok(proManifest.includes('name="NOVA.app"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("WindowsNotch-v4.5.0-win-x64"));
-  assert.ok(workflow.includes("WindowsNotchPro-v4.5.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v4.5.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v4.5.0.md"));
+  assert.ok(workflow.includes("NOVA-v4.6.0-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v4.6.0"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v4.6.0.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest:"));
-  assert.ok(workflow.includes("WindowsNotch\\WindowsNotch.csproj"));
   assert.ok(workflow.includes("WindowsNotchPro\\WindowsNotchPro.csproj"));
 
   // Regression guard: never apply DWMWA_SYSTEMBACKDROP_TYPE to an AllowsTransparency=True layered WPF window
@@ -604,9 +609,9 @@ test("v4.5.0 release metadata: WindowsNotch & WindowsNotchPro v4.5.0 workflow, S
   assert.equal(notchSettingsCount, 1, "NotchSettings must be defined exactly once");
 
   assert.equal(
-    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v4.5.0.md")),
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v4.6.0.md")),
     true,
-    "RELEASE_NOTES_v4.5.0.md must exist at repository root"
+    "RELEASE_NOTES_v4.6.0.md must exist at repository root"
   );
 
   // Anti-freeze / "Not Responding" regression guards
@@ -1768,9 +1773,9 @@ test("Phase 2 native C#/XAML/CI compilation guards: Win32Native IntPtr, TodoItem
   // Guard WindowsNotchPro layout sizing accounts for AutonomyTaskBanner
   assert.ok(proMainCs.includes("AutonomyTaskBanner?.Visibility == Visibility.Visible"));
 
-  // Guard CI Release workflow builds BOTH WindowsNotch and WindowsNotchPro in Release mode
+  // Guard CI Release workflow builds the unified NOVA desktop app (WindowsNotchPro -> NOVA.exe) in Release mode
   assert.ok(workflowYml.includes("dotnet publish WindowsNotchPro\\WindowsNotchPro.csproj"));
-  assert.ok(workflowYml.includes("dotnet publish WindowsNotch\\WindowsNotch.csproj"));
+  assert.ok(workflowYml.includes("NOVA-v"));
 });
 
 test("Phase 3 Privacy, Screen Capture Authorization, Notification Scopes & Context Isolation", () => {
@@ -2101,7 +2106,7 @@ test("Phase 3 dual-app native WPF parity, zero duplicate C# public types, and se
   assert.ok(serverTs.includes('app.post("/api/providers/test"'));
   assert.ok(serverTs.includes('app.post("/api/phase3/context-assist"'));
   assert.ok(serverTs.includes('app.post("/api/phase3/document-analyze"'));
-  assert.ok(serverTs.includes('version: "4.5.0"'));
+  assert.ok(serverTs.includes('version: "4.6.0"'));
 
   const workspaceTsx = fs.readFileSync(path.join(repoRoot, "src/components/NovaWorkspacePanel.tsx"), "utf8");
   assert.equal(workspaceTsx.includes('type="password"'), false, "Web UI must never render API key password inputs");
@@ -2699,11 +2704,11 @@ test("Built-In Update System cross-target parity: NovaUpdater, WindowsNotch, Win
   const proSettingsStore = fs.readFileSync(path.join(repoRoot, "WindowsNotchPro/Services/SettingsStore.cs"), "utf8");
   assert.ok(proSettingsStore.includes("LastUpdateCheckUtc = raw.LastUpdateCheckUtc"), "WindowsNotchPro SettingsStore.Normalize must preserve update policy fields");
 
-  // 2. Both native WPF apps have isolated NovaUpdateService with WinVerifyTrust, IncrementalHash, Zip-Slip & NovaUpdater launch
+  // 2. Both legacy WindowsNotch and canonical unified NOVA have isolated NovaUpdateService with WinVerifyTrust, IncrementalHash, Zip-Slip & NovaUpdater launch
   for (const [dir, expectedProduct, expectedExe, forbiddenExe] of [
     ["WindowsNotch", "WindowsNotch", "WindowsNotch.exe", "NOVA.exe"],
-    ["WindowsNotchPro", "WindowsNotchPro", "NOVA.exe", "WindowsNotch.exe"],
-  ] as [string, NovaProductId, string, string][]) {
+    ["WindowsNotchPro", "NOVA", "NOVA.exe", "WindowsNotch.exe"],
+  ] as [string, string, string, string][]) {
     const svc = fs.readFileSync(path.join(repoRoot, dir, "Services/NovaUpdateService.cs"), "utf8");
     assert.ok(svc.includes(`ProductId = "${expectedProduct}"`), `${dir} must lock ProductId to ${expectedProduct}`);
     assert.ok(svc.includes(`ExpectedExecutableName = "${expectedExe}"`), `${dir} must lock ExpectedExecutableName to ${expectedExe}`);
@@ -2745,8 +2750,7 @@ test("Built-In Update System cross-target parity: NovaUpdater, WindowsNotch, Win
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
   assert.ok(workflow.includes("dotnet publish NovaUpdater\\NovaUpdater.csproj"));
-  assert.ok(workflow.includes("NOVA-WindowsNotch-v"));
-  assert.ok(workflow.includes("NOVA-WindowsNotchPro-v"));
+  assert.ok(workflow.includes("NOVA-v"));
   assert.ok(workflow.includes("release-manifest.json"));
   assert.ok(workflow.includes("NovaUpdater.exe"));
   assert.ok(workflow.includes("SIGNING_CERT_BASE64"));
@@ -3878,5 +3882,68 @@ test("NOVA 4.5: Shared zero-NuGet Nova.Core, WindowsNotch/Pro parity, Privacy Po
     assert.equal(fs.existsSync(path.join(repoRoot, deadFile)), false, `Dead legacy TSX should stay removed: ${deadFile}`);
   }
 });
+
+test("NOVA 4.6.0 Unified Edition: DI container, module registry, legacy migration, migrated services, lineage guard & installer", () => {
+  const repoRoot = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+
+  // 1. Canonical unified constants & TypeScript module registry enforcement
+  assert.equal(NOVA_UNIFIED_PRODUCT_ID, "NOVA");
+  assert.equal(NOVA_UNIFIED_EXECUTABLE, "NOVA.exe");
+  assert.equal(NOVA_UNIFIED_DATA_DIR, "%LocalAppData%\\NOVA");
+  assert.equal(NOVA_UNIFIED_MUTEX, "Local\\NOVA_Unified_SingleInstance");
+  assert.equal(NOVA_UNIFIED_STARTUP_KEY, "NOVA_Desktop");
+
+  let mods = createInitialUnifiedModuleStates();
+  assert.ok(mods.length >= 12);
+  const blockCore = toggleUnifiedModule(mods, "permissions_vault", false);
+  assert.equal(blockCore.ok, false, "Core module must stay locked");
+
+  const enableWatcher = toggleUnifiedModule(mods, "screen_watcher", true);
+  assert.equal(enableWatcher.ok, true);
+  mods = enableWatcher.states;
+
+  const blockDep = toggleUnifiedModule(mods, "context_awareness", false);
+  assert.equal(blockDep.ok, false, "Must block disabling dependency while screen_watcher is active");
+
+  const disableWatcher = toggleUnifiedModule(mods, "screen_watcher", false);
+  assert.equal(disableWatcher.ok, true);
+  mods = disableWatcher.states;
+  const allowDep = toggleUnifiedModule(mods, "context_awareness", false);
+  assert.equal(allowDep.ok, true);
+
+  // 2. Nova.Core v4.6.0 modules, DI container, migration service & product lineage guard
+  assert.ok(read("Nova.Core/Nova.Core.csproj").includes("<Version>4.6.0</Version>"));
+  assert.ok(read("Nova.Core/Modules/NovaModuleSystem.cs").includes("class NovaServiceContainer"));
+  assert.ok(read("Nova.Core/Modules/NovaModuleSystem.cs").includes("class NovaModuleRegistry"));
+  assert.ok(read("Nova.Core/Migration/NovaLegacyMigrationService.cs").includes("CreateTimestampedBackup"));
+  assert.ok(read("Nova.Core/Migration/NovaLegacyMigrationService.cs").includes("RollbackMigration"));
+  assert.ok(read("Nova.Core/Updates/NovaUpdateSecurity.cs").includes("ValidateProductLineage"));
+
+  // 3. Migrated unique WindowsNotch services present in canonical WindowsNotchPro/Services host
+  for (const migrated of [
+    "WindowsNotchPro/Services/WeatherService.cs",
+    "WindowsNotchPro/Services/WritingAssistantService.cs",
+    "WindowsNotchPro/Services/DocumentWriterService.cs",
+    "WindowsNotchPro/Services/ContactsAndMessagingService.cs",
+    "WindowsNotchPro/Services/PhoneLinkService.cs",
+    "WindowsNotchPro/Services/UserProfileService.cs",
+  ]) {
+    assert.equal(fs.existsSync(path.join(repoRoot, migrated)), true, `Missing migrated service: ${migrated}`);
+  }
+
+  // 4. Unified lifecycle, updater, installer, legacy notice & docs
+  assert.ok(read("WindowsNotchPro/App.xaml.cs").includes("NovaUnifiedPaths.SingleInstanceMutexName"));
+  assert.ok(read("WindowsNotchPro/Services/SettingsService.cs").includes("NovaLegacyMigrationService"));
+  assert.ok(read("WindowsNotchPro/Services/SettingsService.cs").includes("StartupRegistryValueName"));
+  assert.ok(read("WindowsNotchPro/MainWindow.xaml").includes('x:Name="ProModulesPanel"'));
+  assert.ok(read("WindowsNotchPro/MainWindow.xaml.cs").includes("InitializeUnifiedModules"));
+  assert.ok(read("NovaUpdater/Program.cs").includes('"NOVA" or "WindowsNotch" or "WindowsNotchPro"'));
+  assert.equal(fs.existsSync(path.join(repoRoot, "installer/NOVA-Setup.iss")), true);
+  assert.equal(fs.existsSync(path.join(repoRoot, "WindowsNotch/README_LEGACY.md")), true);
+  assert.equal(fs.existsSync(path.join(repoRoot, "docs/NOVA_4_6_UNIFIED_ARCHITECTURE.md")), true);
+  assert.ok(read("build_windows_exe.bat").includes('VERSION=4.6.0'));
+});
+
 
 

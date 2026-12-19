@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bell,
   Brain,
@@ -20,6 +20,7 @@ import type {
   PrivacyOperatingMode,
   ProactiveConfig,
 } from "../utils/novaPhase3Engine";
+import type { UnifiedModuleState } from "../utils/novaUnifiedEngine";
 
 type SettingsCategoryId =
   | "all"
@@ -557,7 +558,100 @@ export const NovaSettingsSection: React.FC<NovaSettingsSectionProps> = ({
             </div>
           </NovaSurface>
         )}
+
+        {/* 10. v4.6.0 Unified Feature Module Registry */}
+        {show("integrations") && <UnifiedModulesSettingsCard />}
       </div>
     </div>
+  );
+};
+
+const UnifiedModulesSettingsCard: React.FC = () => {
+  const [modules, setModules] = useState<UnifiedModuleState[]>([]);
+  const [message, setMessage] = useState<string>("");
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/unified/modules")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.ok && Array.isArray(data.modules)) {
+          setModules(data.modules);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggle = async (mod: UnifiedModuleState) => {
+    try {
+      const resp = await fetch("/api/unified/modules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ moduleId: mod.id, enabled: !mod.enabled }),
+      });
+      const data = await resp.json();
+      if (Array.isArray(data?.modules)) setModules(data.modules);
+      setMessage(data?.ok ? data.message : data?.error || "Could not update module.");
+    } catch {
+      setMessage("Unable to reach module registry endpoint.");
+    }
+  };
+
+  if (modules.length === 0) return null;
+
+  return (
+    <NovaSurface className="p-4 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+            Unified NOVA Modules (v4.6.0)
+          </h3>
+          <p className="text-[11px] text-slate-400">
+            Core modules stay locked on. Optional modules stop background activity when disabled.
+          </p>
+        </div>
+        <span className="text-[11px] font-medium text-sky-300 whitespace-nowrap">
+          {modules.filter((m) => m.enabled).length}/{modules.length} active
+        </span>
+      </div>
+      {message && (
+        <div className="text-[11px] text-sky-200 bg-sky-500/10 border border-sky-400/20 rounded-lg px-2.5 py-1.5">
+          {message}
+        </div>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        {modules.map((mod) => (
+          <div
+            key={mod.id}
+            className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2"
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-100 truncate">
+                {mod.name}
+                {mod.isCore && <span className="ml-1.5 text-[10px] text-violet-300">Core</span>}
+              </div>
+              <div className="text-[10.5px] text-slate-400 truncate">
+                {mod.originEdition} · {mod.requiredPermissions.join(", ")}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={mod.isCore}
+              onClick={() => handleToggle(mod)}
+              className={`shrink-0 rounded-md px-2.5 py-1 text-[10.5px] font-medium border transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
+                mod.enabled
+                  ? "bg-sky-500/20 border-sky-400/40 text-sky-200"
+                  : "bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {mod.isCore ? "Locked" : mod.enabled ? "Enabled" : "Disabled"}
+            </button>
+          </div>
+        ))}
+      </div>
+    </NovaSurface>
   );
 };

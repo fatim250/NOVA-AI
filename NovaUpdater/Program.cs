@@ -334,7 +334,7 @@ internal static class Program
     private static bool ValidatePlan(UpdateInstallPlan plan, out string error)
     {
         error = string.Empty;
-        if (plan.Product is not ("WindowsNotch" or "WindowsNotchPro"))
+        if (plan.Product is not ("NOVA" or "WindowsNotch" or "WindowsNotchPro"))
         {
             error = $"Unsupported product identity: '{plan.Product}'.";
             return false;
@@ -344,6 +344,15 @@ internal static class Program
         if (!string.Equals(plan.ExpectedExecutable, expectedExe, StringComparison.OrdinalIgnoreCase))
         {
             error = $"Executable mismatch: {plan.Product} requires {expectedExe}, got '{plan.ExpectedExecutable}'.";
+            return false;
+        }
+
+        // Prevent legacy WindowsNotch / WindowsNotchPro packages from silently overwriting a unified NOVA installation
+        if (string.Equals(plan.Product, "NOVA", StringComparison.OrdinalIgnoreCase) &&
+            (plan.StageDir.Contains("WindowsNotch-", StringComparison.OrdinalIgnoreCase) ||
+             plan.StageDir.Contains("WindowsNotchPro-", StringComparison.OrdinalIgnoreCase)))
+        {
+            error = "Blocked legacy edition package from overwriting unified NOVA.";
             return false;
         }
 

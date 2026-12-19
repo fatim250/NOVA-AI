@@ -163,8 +163,8 @@ export default function App() {
       });
       memoryManagerRef.current.addEntry({
         category: "projects",
-        title: "NOVA-AI v4.5.0",
-        content: "Unified AI desktop platform with shared Nova.Core (.NET 8), dual WPF builds (WindowsNotch & WindowsNotchPro), Adaptive Workspace, Verified Autonomy Timeline, Companion Security Registry, and searchable memory.",
+        title: "NOVA-AI v4.6.0",
+        content: "Unified NOVA 4.6.0 desktop application (NOVA.exe) powered by shared Nova.Core (.NET 8), modular capability registry, safe legacy migration with backup & rollback, unified updater, and installer.",
         source: "user_explicit",
         approvedByUser: true,
       });

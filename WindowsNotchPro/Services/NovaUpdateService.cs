@@ -69,9 +69,9 @@ public sealed class NovaReleaseManifest
 
 public sealed class NovaUpdateSnapshot
 {
-    public string Product { get; set; } = "WindowsNotchPro";
+    public string Product { get; set; } = "NOVA";
     public NovaUpdateState State { get; set; } = NovaUpdateState.UpToDate;
-    public string InstalledVersion { get; set; } = "4.5.0";
+    public string InstalledVersion { get; set; } = "4.6.0";
     public string? AvailableVersion { get; set; }
     public string AvailableChannel { get; set; } = "stable";
     public string ReleaseNotes { get; set; } = string.Empty;
@@ -92,12 +92,12 @@ public sealed class NovaUpdateSnapshot
 }
 
 /// <summary>
-/// Built-in intelligent updater service for WindowsNotchPro (NOVA.exe).
-/// Strictly isolated to WindowsNotchPro packages — never installs WindowsNotch.exe.
+/// Built-in intelligent updater service for unified NOVA (NOVA.exe).
+/// Strictly enforces unified NOVA product lineage and blocks legacy WindowsNotch/WindowsNotchPro overwrites.
 /// </summary>
 public sealed class NovaUpdateService
 {
-    public const string ProductId = "WindowsNotchPro";
+    public const string ProductId = "NOVA";
     public const string ExpectedExecutableName = "NOVA.exe";
     public const string RepoOwner = "fatim250";
     public const string RepoName = "NOVA-AI";
@@ -142,13 +142,9 @@ public sealed class NovaUpdateService
     {
         _settings = settings;
         _audit = audit;
-        _userDataDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WindowsNotchPro");
+        _userDataDir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
         _updatesRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "NOVA-AI",
-            "Updates",
+            Nova.Core.Migration.NovaUnifiedPaths.UpdatesDir,
             ProductId);
         Directory.CreateDirectory(_updatesRoot);
         _statusFilePath = Path.Combine(_updatesRoot, "update-status.json");
@@ -182,7 +178,7 @@ public sealed class NovaUpdateService
         {
             Timeout = TimeSpan.FromMinutes(5),
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("NOVA-AI-Updater/4.5.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("NOVA-AI-Updater/4.6.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
@@ -190,7 +186,7 @@ public sealed class NovaUpdateService
     public static string DetectInstalledVersion()
     {
         var v = Assembly.GetExecutingAssembly().GetName().Version;
-        if (v is null) return "4.5.0";
+        if (v is null) return "4.6.0";
         return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 
@@ -493,11 +489,11 @@ public sealed class NovaUpdateService
                 return Current;
             }
 
-            // Strictly block cross-product installation
+            // Strictly block legacy WindowsNotch binary inside unified NOVA package
             if (File.Exists(Path.Combine(stagedRoot, "WindowsNotch.exe")))
             {
                 TryDeleteDir(versionDir);
-                Fail("Blocked cross-product package: WindowsNotch binary detected inside WindowsNotchPro update.");
+                Fail("Blocked legacy package: WindowsNotch binary detected inside unified NOVA update.");
                 return Current;
             }
 
@@ -679,7 +675,7 @@ public sealed class NovaUpdateService
             {
                 manifestUrl = url;
             }
-            else if (lower.EndsWith(".zip") && lower.Contains("windowsnotchpro") && IsTrustedReleaseUrl(url))
+            else if (lower.EndsWith(".zip") && lower.StartsWith("nova-v") && !lower.Contains("windowsnotch") && IsTrustedReleaseUrl(url))
             {
                 zipUrl = url;
                 zipName = name;
@@ -772,10 +768,11 @@ public sealed class NovaUpdateService
             error = $"Release manifest does not contain a package for {ProductId}.";
             return false;
         }
-        if (!string.Equals(found.Product, ProductId, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(found.ExecutableName, ExpectedExecutableName, StringComparison.OrdinalIgnoreCase))
+        var (lineageAllowed, lineageError) = Nova.Core.Updates.NovaUpdateSecurity.ValidateProductLineage(
+            ProductId, found.Product, found.ExecutableName);
+        if (!lineageAllowed)
         {
-            error = $"Product/executable mismatch in manifest for {ProductId}.";
+            error = lineageError;
             return false;
         }
         if (!IsTrustedReleaseUrl(found.DownloadUrl))

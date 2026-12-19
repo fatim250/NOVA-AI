@@ -21,28 +21,59 @@ test("Backend API routes: architecture, updates, providers, activity, memory sea
     assert.equal(archRes.status, 200);
     const archJson = (await archRes.json()) as { ok: boolean; version: string; diagnostics: { adaptation: { mode: string } } };
     assert.equal(archJson.ok, true);
-    assert.equal(archJson.version, "4.5.0");
+    assert.equal(archJson.version, "4.6.0");
     assert.ok(archJson.diagnostics.adaptation.mode);
 
     // 2. /api/notch/updates & /api/agent/capabilities & /api/providers/status
     const updRes = await fetch(`${baseUrl}/api/notch/updates`);
     assert.equal(updRes.status, 200);
-    const updJson = (await updRes.json()) as { currentVersion: string; latestVersion: string };
-    assert.equal(updJson.currentVersion, "4.5.0");
-    assert.equal(updJson.latestVersion, "4.5.0");
+    const updJson = (await updRes.json()) as { currentVersion: string; latestVersion: string; product: string; executable: string };
+    assert.equal(updJson.currentVersion, "4.6.0");
+    assert.equal(updJson.latestVersion, "4.6.0");
+    assert.equal(updJson.product, "NOVA");
+    assert.equal(updJson.executable, "NOVA.exe");
 
     const capRes = await fetch(`${baseUrl}/api/agent/capabilities`);
     assert.equal(capRes.status, 200);
     const capJson = (await capRes.json()) as { version: string; nativeWindowsExecution: boolean; liveModel: string };
-    assert.equal(capJson.version, "4.5.0");
+    assert.equal(capJson.version, "4.6.0");
     assert.equal(capJson.nativeWindowsExecution, false);
     assert.equal(capJson.liveModel, "gemini-4-live");
 
     const provRes = await fetch(`${baseUrl}/api/providers/status`);
     assert.equal(provRes.status, 200);
     const provJson = (await provRes.json()) as { version: string; providers: Array<{ id: string }> };
-    assert.equal(provJson.version, "4.5.0");
+    assert.equal(provJson.version, "4.6.0");
     assert.ok(provJson.providers.some((p) => p.id === "gemini"));
+
+    // 2b. /api/unified/modules & /api/unified/migration-status
+    const modListRes = await fetch(`${baseUrl}/api/unified/modules`);
+    assert.equal(modListRes.status, 200);
+    const modListJson = (await modListRes.json()) as { ok: boolean; product: string; totalCount: number };
+    assert.equal(modListJson.ok, true);
+    assert.equal(modListJson.product, "NOVA");
+    assert.ok(modListJson.totalCount >= 12);
+
+    const disableCoreRes = await fetch(`${baseUrl}/api/unified/modules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ moduleId: "permissions_vault", enabled: false }),
+    });
+    assert.equal(disableCoreRes.status, 409);
+
+    const enablePhoneRes = await fetch(`${baseUrl}/api/unified/modules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ moduleId: "phone_link", enabled: true }),
+    });
+    assert.equal(enablePhoneRes.status, 200);
+
+    const migRes = await fetch(`${baseUrl}/api/unified/migration-status`);
+    assert.equal(migRes.status, 200);
+    const migJson = (await migRes.json()) as { ok: boolean; canonicalExecutable: string; backupAndRollbackSupported: boolean };
+    assert.equal(migJson.ok, true);
+    assert.equal(migJson.canonicalExecutable, "NOVA.exe");
+    assert.equal(migJson.backupAndRollbackSupported, true);
 
     // 3. /api/memory/search redacts secrets and ranks weighted hits
     const memRes = await fetch(`${baseUrl}/api/memory/search`, {

@@ -414,10 +414,17 @@
                                             Click="AiProviderToggle_Click"
                                             Margin="0,0,5,0" />
 
+                                    <Button x:Name="ProModulesToggleBtn"
+                                            Style="{StaticResource NotchIconButtonStyle}"
+                                            Content="Modules"
+                                            ToolTip="Enable or disable unified NOVA capability modules"
+                                            Click="ProModulesToggle_Click"
+                                            Margin="0,0,5,0" />
+
                                     <Button x:Name="ProUpdatesToggleBtn"
                                             Style="{StaticResource NotchIconButtonStyle}"
                                             Content="Updates"
-                                            ToolTip="Open Update Center and check GitHub Releases for verified WindowsNotchPro updates"
+                                            ToolTip="Open Update Center and check GitHub Releases for verified NOVA updates"
                                             Click="ProUpdatesToggle_Click"
                                             Margin="0,0,5,0" />
 
@@ -533,9 +540,9 @@
                                             <TextBlock x:Name="ProUpdateStateBadgeText" Text="UpToDate" Foreground="#38BDF8" FontSize="10" FontWeight="SemiBold" />
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="NOVA Update Center · WindowsNotchPro" Foreground="#F8FAFC" FontSize="11.5" FontWeight="SemiBold" />
+                                            <TextBlock Text="NOVA Update Center · Unified Edition" Foreground="#F8FAFC" FontSize="11.5" FontWeight="SemiBold" />
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v4.5.0" Foreground="#CBD5E1" FontSize="10" Margin="0,0,10,0" />
+                                                <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v4.6.0" Foreground="#CBD5E1" FontSize="10" Margin="0,0,10,0" />
                                                 <TextBlock x:Name="ProUpdateLatestText" Text="Latest: —" Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,0,10,0" />
                                                 <TextBlock x:Name="ProUpdateLastCheckText" Text="Last check: Never" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
                                             </StackPanel>
@@ -630,6 +637,42 @@
                                         <Button x:Name="ProModeFocusBtn" Content="Focus" Tag="focus" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,4,2" Click="ProAdaptiveModeSelect_Click" />
                                         <Button x:Name="ProModePrivateBtn" Content="Private" Tag="privacy_lockdown" Style="{StaticResource NotchIconButtonStyle}" Padding="7,2" FontSize="9.8" Margin="0,0,0,2" Click="ProAdaptiveModeSelect_Click" />
                                     </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- v4.6.0 Unified Feature Modules & Migration Panel -->
+                            <Border x:Name="ProModulesPanel"
+                                    Visibility="Collapsed"
+                                    CornerRadius="12"
+                                    Background="#180B1220"
+                                    BorderBrush="#338B5CF6"
+                                    BorderThickness="1"
+                                    Padding="10,8"
+                                    Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,4">
+                                        <TextBlock x:Name="ProModulesCountText"
+                                                   DockPanel.Dock="Right"
+                                                   Text="14 modules"
+                                                   Foreground="#38BDF8"
+                                                   FontSize="10"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="NOVA Unified Modules · v4.6.0"
+                                                   Foreground="#F8FAFC"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="ProMigrationStatusText"
+                                               Text="Data directory: %LocalAppData%\NOVA · Legacy migration ready."
+                                               Foreground="{StaticResource MutedTextBrush}"
+                                               FontSize="9.4"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,6" />
+                                    <ScrollViewer MaxHeight="96" VerticalScrollBarVisibility="Auto">
+                                        <WrapPanel x:Name="ProModulesWrapPanel" />
+                                    </ScrollViewer>
                                 </StackPanel>
                             </Border>
                             </StackPanel>

@@ -50,6 +50,13 @@ public partial class MainWindow : Window
     private readonly NovaCoreOrchestrator _coreOrchestrator;
     private readonly NovaUpdateService _updateService;
     private readonly CompanionServer _companionServer;
+    private readonly Nova.Core.Modules.NovaServiceContainer _serviceContainer = new();
+    private readonly Nova.Core.Modules.NovaModuleRegistry _moduleRegistry = new();
+    private readonly WeatherService _weatherService;
+    private readonly WritingAssistantService _writingAssistant;
+    private readonly ContactsAndMessagingService _contactsService;
+    private readonly PhoneLinkService _phoneLinkService;
+    private readonly UserProfileService _userProfileService;
     private string? _activeApprovalHash;
     private bool _showingAutonomyHistory;
     private bool _syncingProAiUi;
@@ -125,10 +132,32 @@ public partial class MainWindow : Window
                 if (res.State == NovaUpdateState.UpdateAvailable && _settingsService.Current.NotifyOnUpdateAvailable)
                 {
                     Dispatcher.BeginInvoke(() =>
-                        _notificationService.Enqueue("Update Available", $"WindowsNotchPro v{res.AvailableVersion} is ready to review in Updates.", "Updater", durationMs: 5000));
+                        _notificationService.Enqueue("Update Available", $"NOVA v{res.AvailableVersion} is ready to review in Updates.", "Updater", durationMs: 5000));
                 }
             });
         }
+
+        // v4.6.0 Unified migrated capabilities & DI composition
+        var unifiedDir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
+        _weatherService = new WeatherService();
+        _writingAssistant = new WritingAssistantService();
+        _contactsService = new ContactsAndMessagingService(unifiedDir);
+        _phoneLinkService = new PhoneLinkService();
+        _userProfileService = new UserProfileService(unifiedDir);
+
+        _serviceContainer.RegisterSingleton(_settingsStore);
+        _serviceContainer.RegisterSingleton(_settingsService);
+        _serviceContainer.RegisterSingleton(_aiBrain);
+        _serviceContainer.RegisterSingleton(_contextIntelligence);
+        _serviceContainer.RegisterSingleton(_coreOrchestrator);
+        _serviceContainer.RegisterSingleton(_updateService);
+        _serviceContainer.RegisterSingleton(_weatherService);
+        _serviceContainer.RegisterSingleton(_writingAssistant);
+        _serviceContainer.RegisterSingleton(_contactsService);
+        _serviceContainer.RegisterSingleton(_phoneLinkService);
+        _serviceContainer.RegisterSingleton(_userProfileService);
+        _serviceContainer.RegisterSingleton(_moduleRegistry);
+        InitializeUnifiedModules();
         _autonomyEngine = new NovaAutonomyEngine(
             _appManager,
             _fileManager,
@@ -264,6 +293,9 @@ public partial class MainWindow : Window
         _mediaController.Dispose();
         _notificationService.Dispose();
         _companionServer.Dispose();
+        _moduleRegistry.StopAll();
+        _phoneLinkService.Dispose();
+        _serviceContainer.Dispose();
         if (_sapiVoice is not null)
         {
             Marshal.FinalReleaseComObject(_sapiVoice);
@@ -316,6 +348,10 @@ public partial class MainWindow : Window
         if (_isExpanded && ProAdaptivePanel?.Visibility == Visibility.Visible)
         {
             height += 98;
+        }
+        if (_isExpanded && ProModulesPanel?.Visibility == Visibility.Visible)
+        {
+            height += 164;
         }
         if (AutonomyTaskBanner?.Visibility == Visibility.Visible)
         {
@@ -1481,9 +1517,104 @@ public partial class MainWindow : Window
         {
             if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
             if (ProAdaptivePanel is not null) ProAdaptivePanel.Visibility = Visibility.Collapsed;
+            if (ProModulesPanel is not null) ProModulesPanel.Visibility = Visibility.Collapsed;
             RenderProUpdateCenterUi(_updateService.Current);
         }
         AnimateWindowBounds();
+    }
+
+    private void InitializeUnifiedModules()
+    {
+        var saved = _settingsService.Current.EnabledModules;
+        foreach (var desc in Nova.Core.Modules.NovaModuleRegistry.CreateDefaultCatalog())
+        {
+            Action? onStart = desc.Id switch
+            {
+                "weather" => () => { _weatherService.IsEnabled = true; _ = _weatherService.RefreshAsync(force: false); },
+                "writing_assistant" => () => _writingAssistant.IsEnabled = true,
+                "phone_link" => () => _phoneLinkService.Start(),
+                _ => null,
+            };
+            Action? onStop = desc.Id switch
+            {
+                "weather" => () => _weatherService.IsEnabled = false,
+                "writing_assistant" => () => _writingAssistant.IsEnabled = false,
+                "phone_link" => () => _phoneLinkService.Stop(),
+                "screen_watcher" => () => _contextIntelligence.StopCapture(),
+                _ => null,
+            };
+
+            bool? savedFlag = saved.TryGetValue(desc.Id, out var val) ? val : null;
+            _moduleRegistry.Register(new Nova.Core.Modules.DelegateNovaModule(desc, onStart, onStop), savedFlag);
+        }
+
+        _moduleRegistry.StartEnabledModules();
+        RenderProModulesUi();
+    }
+
+    private void RenderProModulesUi()
+    {
+        if (ProModulesWrapPanel is null) return;
+        var snaps = _moduleRegistry.GetSnapshots();
+        int activeCount = snaps.Count(s => s.State == Nova.Core.Modules.NovaModuleState.Enabled);
+        if (ProModulesCountText is not null)
+        {
+            ProModulesCountText.Text = $"{activeCount}/{snaps.Count} active";
+        }
+        if (ProMigrationStatusText is not null)
+        {
+            ProMigrationStatusText.Text = string.IsNullOrWhiteSpace(_settingsService.Current.MigrationSummary)
+                ? @"Data dir: %LocalAppData%\NOVA · Single-instance unified host active."
+                : _settingsService.Current.MigrationSummary;
+        }
+
+        ProModulesWrapPanel.Children.Clear();
+        foreach (var mod in snaps)
+        {
+            var enabled = mod.State == Nova.Core.Modules.NovaModuleState.Enabled;
+            var btn = new Button
+            {
+                Tag = mod.Id,
+                Content = mod.IsCore ? $"{mod.Name} · Core" : $"{mod.Name}: {(enabled ? "ON" : "OFF")}",
+                ToolTip = $"{mod.Description} (Origin: {mod.OriginEdition})",
+                Style = (Style)FindResource("NotchIconButtonStyle"),
+                Padding = new Thickness(7, 2, 7, 2),
+                FontSize = 9.3,
+                Margin = new Thickness(0, 0, 4, 4),
+                IsEnabled = !mod.IsCore,
+                Opacity = mod.IsCore ? 0.85 : 1.0,
+            };
+            btn.Click += ProModuleItemToggle_Click;
+            ProModulesWrapPanel.Children.Add(btn);
+        }
+    }
+
+    private void ProModulesToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = ProModulesPanel.Visibility != Visibility.Visible;
+        ProModulesPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open)
+        {
+            if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
+            if (ProAdaptivePanel is not null) ProAdaptivePanel.Visibility = Visibility.Collapsed;
+            if (ProUpdateCenterPanel is not null) ProUpdateCenterPanel.Visibility = Visibility.Collapsed;
+            RenderProModulesUi();
+        }
+        AnimateWindowBounds();
+    }
+
+    private void ProModuleItemToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string modId) return;
+        bool currentlyEnabled = _moduleRegistry.IsModuleEnabled(modId);
+        var (ok, message) = currentlyEnabled
+            ? _moduleRegistry.DisableModule(modId)
+            : _moduleRegistry.EnableModule(modId);
+
+        _settingsService.Current.EnabledModules = _moduleRegistry.ExportEnabledStates();
+        _settingsService.Save();
+        RenderProModulesUi();
+        _notificationService.Enqueue(ok ? "NOVA Modules" : "Module Blocked", message, "Modules", durationMs: 3200);
     }
 
     private async void ProUpdateCheck_Click(object sender, RoutedEventArgs e)

@@ -104,9 +104,7 @@ public sealed class NovaContextIntelligenceService : IDisposable
     {
         _settingsStore = settingsStore;
         _audit = audit;
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WindowsNotchPro");
+        var dir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
         Directory.CreateDirectory(dir);
         _memoryPath = Path.Combine(dir, "structured-memory.json");
         _schedulesPath = Path.Combine(dir, "scheduled-tasks.json");

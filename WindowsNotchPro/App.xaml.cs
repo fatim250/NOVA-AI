@@ -17,13 +17,13 @@ public partial class App : Application
         RenderOptions.ProcessRenderMode = RenderMode.Default;
 
         bool createdNew;
-        _singleInstanceMutex = new Mutex(true, @"Local\WindowsNotchPro_SingleInstance", out createdNew);
+        _singleInstanceMutex = new Mutex(true, Nova.Core.Migration.NovaUnifiedPaths.SingleInstanceMutexName, out createdNew);
 
         if (!createdNew)
         {
             MessageBox.Show(
-                "NOVA / WindowsNotch Pro is already running at the top of your desktop.",
-                "WindowsNotch Pro",
+                "NOVA is already running at the top of your desktop.",
+                "NOVA",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
             Shutdown();

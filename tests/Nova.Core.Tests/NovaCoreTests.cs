@@ -5,6 +5,8 @@ using System.Net;
 using System.Runtime.InteropServices;
 using Nova.Core.Companion;
 using Nova.Core.Memory;
+using Nova.Core.Migration;
+using Nova.Core.Modules;
 using Nova.Core.Orchestration;
 using Nova.Core.Permissions;
 using Nova.Core.Platform;
@@ -192,5 +194,100 @@ public sealed class NovaCoreTests
             Assert.False(probe.SupportsUiAutomation);
         }
         Assert.NotEmpty(PlatformCapabilityProbe.UbuntuMappingTable);
+    }
+
+    [Fact]
+    public void ServiceContainerAndModuleRegistry_EnforceDependenciesCoreLockAndStopOnDisable()
+    {
+        using var container = new NovaServiceContainer();
+        int created = 0;
+        container.RegisterFactory<object>(_ => { created++; return new object(); });
+        var first = container.Resolve<object>();
+        var second = container.Resolve<object>();
+        Assert.Same(first, second);
+        Assert.Equal(1, created);
+
+        using var registry = new NovaModuleRegistry();
+        bool watcherStopped = false;
+        var coreAuth = new NovaModuleDescriptor("core_auth", "Core Auth", "Required", "Core", true, true, ["security.dpapi"], [], "Shared Core");
+        var ctx = new NovaModuleDescriptor("ctx", "Context", "Optional", "Intelligence", false, true, ["desktop.active_window"], ["core_auth"], "Both");
+        var watcher = new NovaModuleDescriptor("watcher", "Watcher", "Optional", "Intelligence", false, false, ["desktop.screen_capture"], ["ctx"], "WindowsNotch");
+
+        registry.Register(new DelegateNovaModule(coreAuth));
+        registry.Register(new DelegateNovaModule(ctx));
+        registry.Register(new DelegateNovaModule(watcher, onStop: () => watcherStopped = true));
+        registry.StartEnabledModules();
+
+        Assert.False(registry.DisableModule("core_auth").Success);
+        Assert.True(registry.EnableModule("watcher").Success);
+        Assert.False(registry.DisableModule("ctx").Success); // blocked while dependent watcher is enabled
+
+        Assert.True(registry.DisableModule("watcher").Success);
+        Assert.True(watcherStopped);
+        Assert.False(registry.HasRequiredPermission("watcher", "desktop.screen_capture"));
+        Assert.True(registry.DisableModule("ctx").Success);
+    }
+
+    [Fact]
+    public void LegacyMigrationService_BacksUpMergesDeduplicatesAndRollsBack()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "nova-mig-tests-" + Guid.NewGuid().ToString("N"));
+        var unified = Path.Combine(tempRoot, "NOVA");
+        var pro = Path.Combine(tempRoot, "WindowsNotchPro");
+        var notch = Path.Combine(tempRoot, "WindowsNotch");
+        Directory.CreateDirectory(unified);
+        Directory.CreateDirectory(pro);
+        Directory.CreateDirectory(notch);
+
+        try
+        {
+            File.WriteAllText(Path.Combine(unified, "settings.json"), "{\"AssistantName\":\"NOVA-Old\"}");
+            File.WriteAllText(Path.Combine(pro, "settings.json"),
+                "{\"AiProvider\":\"Gemini\",\"EncryptedApiKeyBase64\":\"ENC_BLOB_PRO\",\"FocusMinutes\":45,\"ApiKey\":\"PLAINTEXT_SKIP\"}");
+            File.WriteAllText(Path.Combine(notch, "settings.json"),
+                "{\"WeatherEnabled\":true,\"FocusMinutes\":25,\"EncryptedProviderKeys\":{\"OpenAI\":\"ENC_OAI\"}}");
+            File.WriteAllText(Path.Combine(pro, "structured-memory.json"),
+                "[{\"Title\":\"Pref\",\"Content\":\"Dark theme\"},{\"Title\":\"Dup\",\"Content\":\"Same\"}]");
+            File.WriteAllText(Path.Combine(notch, "structured-memory.json"),
+                "[{\"Title\":\"Dup\",\"Content\":\"Same\"},{\"Title\":\"NotchNote\",\"Content\":\"Weather\"}]");
+
+            var migrator = new NovaLegacyMigrationService();
+            var detected = migrator.DetectLegacyData(unified, pro, notch);
+            Assert.True(detected.HasLegacyProData);
+            Assert.True(detected.HasLegacyNotchData);
+            Assert.False(detected.AlreadyMigrated);
+
+            var result = migrator.RunIfNeeded(unified, pro, notch);
+            Assert.True(result.Executed);
+            Assert.True(result.Succeeded);
+            Assert.True(result.CredentialsPreservedEncrypted);
+            Assert.Equal(3, result.MigratedMemoryCount);
+            Assert.Equal(1, result.SkippedDuplicateCount);
+            Assert.NotNull(result.BackupDirectory);
+            Assert.True(Directory.Exists(result.BackupDirectory));
+
+            var mergedText = File.ReadAllText(Path.Combine(unified, "settings.json"));
+            Assert.Contains("ENC_BLOB_PRO", mergedText);
+            Assert.Contains("ENC_OAI", mergedText);
+            Assert.DoesNotContain("PLAINTEXT_SKIP", mergedText);
+            Assert.Contains("460", mergedText);
+
+            Assert.True(NovaLegacyMigrationService.RollbackMigration(result.BackupDirectory!, unified));
+            var restored = File.ReadAllText(Path.Combine(unified, "settings.json"));
+            Assert.Contains("NOVA-Old", restored);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
+    public void UpdateSecurity_ValidateProductLineageBlocksLegacyOverwriteOfUnifiedNova()
+    {
+        Assert.True(NovaUpdateSecurity.ValidateProductLineage("NOVA", "NOVA", "NOVA.exe").Allowed);
+        Assert.False(NovaUpdateSecurity.ValidateProductLineage("NOVA", "WindowsNotch", "WindowsNotch.exe").Allowed);
+        Assert.False(NovaUpdateSecurity.ValidateProductLineage("NOVA", "WindowsNotchPro", "NOVA.exe").Allowed);
+        Assert.False(NovaUpdateSecurity.ValidateProductLineage("NOVA", "NOVA", "WindowsNotch.exe").Allowed);
     }
 }

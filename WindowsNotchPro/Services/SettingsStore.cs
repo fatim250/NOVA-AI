@@ -66,6 +66,11 @@ public sealed class NotchSettings
     // v4.3.0 Adaptive Intelligence Workspace preferences (additive defaults preserve v4.x user settings)
     public bool AutoAdaptiveMode { get; set; } = true;
     public string? ManualAdaptiveMode { get; set; } = null;
+
+    // v4.6.0 Unified Edition schema, module toggle registry & migration metadata
+    public int SchemaVersion { get; set; } = 460;
+    public Dictionary<string, bool> EnabledModules { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string MigrationSummary { get; set; } = string.Empty;
 }
 
 public sealed class SettingsStore
@@ -83,9 +88,7 @@ public sealed class SettingsStore
     public SettingsStore(AuditLogger audit)
     {
         _audit = audit;
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WindowsNotchPro");
+        var dir = Nova.Core.Migration.NovaUnifiedPaths.UnifiedDataDir;
         Directory.CreateDirectory(dir);
         _settingsPath = Path.Combine(dir, "settings.json");
     }
@@ -202,6 +205,11 @@ public sealed class SettingsStore
             LastUpdateCheckUtc = raw.LastUpdateCheckUtc ?? string.Empty,
             AutoAdaptiveMode = raw.AutoAdaptiveMode,
             ManualAdaptiveMode = string.IsNullOrWhiteSpace(raw.ManualAdaptiveMode) ? null : raw.ManualAdaptiveMode.Trim(),
+            SchemaVersion = raw.SchemaVersion < 460 ? 460 : raw.SchemaVersion,
+            EnabledModules = raw.EnabledModules is null
+                ? new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, bool>(raw.EnabledModules, StringComparer.OrdinalIgnoreCase),
+            MigrationSummary = raw.MigrationSummary ?? string.Empty,
         };
     }
 }
