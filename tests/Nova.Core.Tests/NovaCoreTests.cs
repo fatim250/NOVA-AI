@@ -364,16 +364,17 @@ public sealed class NovaCoreTests
         Assert.Equal("denied", bypass.AuditStatus);
 
         // Unknown tool is denied by default allowlist
-        var unknown = NovaToolActionGate.Evaluate("exec_powershell", new(), modulePermissionGranted: true, explicitUserApproved: true);
+        var unknown = NovaToolActionGate.Evaluate("exec_powershell", new Dictionary<string, string>(), modulePermissionGranted: true, explicitUserApproved: true);
         Assert.False(unknown.Allowed);
         Assert.Equal("denied", unknown.AuditStatus);
 
         // L1 read-only & safe L2 cancel_shutdown pass when permission is granted
-        var stats = NovaToolActionGate.Evaluate("get_system_stats", new(), modulePermissionGranted: true, explicitUserApproved: false);
+        var stats = NovaToolActionGate.Evaluate("get_system_stats", new Dictionary<string, string>(), modulePermissionGranted: true, explicitUserApproved: false);
         Assert.True(stats.Allowed);
         Assert.False(stats.RequiresApproval);
 
-        var cancel = NovaToolActionGate.Evaluate("power_action", new() { ["action"] = "cancel_shutdown" }, modulePermissionGranted: true, explicitUserApproved: false);
+        var cancelArgs = new Dictionary<string, string> { ["action"] = "cancel_shutdown" };
+        var cancel = NovaToolActionGate.Evaluate("power_action", cancelArgs, modulePermissionGranted: true, explicitUserApproved: false);
         Assert.True(cancel.Allowed);
         Assert.False(cancel.RequiresApproval);
     }
