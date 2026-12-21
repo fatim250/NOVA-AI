@@ -163,8 +163,8 @@ export default function App() {
       });
       memoryManagerRef.current.addEntry({
         category: "projects",
-        title: "NOVA-AI v4.6.0",
-        content: "Unified NOVA 4.6.0 desktop application (NOVA.exe) powered by shared Nova.Core (.NET 8), modular capability registry, safe legacy migration with backup & rollback, unified updater, and installer.",
+        title: "NOVA-AI v5.0.0 Premium",
+        content: "NOVA 5.0.0 Premium desktop application (NOVA.exe) with DPI clipping fix, dark-frame removal, compact smoked-glass pill, maximized-window Aurora Voice Orb tuck, Unified Workspace window, shared Nova.Core (.NET 8), safe legacy migration, and unified updater.",
         source: "user_explicit",
         approvedByUser: true,
       });

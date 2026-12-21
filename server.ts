@@ -820,6 +820,7 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
     const allowlistedFiles = [
       "LICENSE",
       "WINDOWS_NOTCH_GUIDE.md",
+      "RELEASE_NOTES_v5.0.0.md",
       "RELEASE_NOTES_v4.6.0.md",
       "RELEASE_NOTES_v4.5.0.md",
       "RELEASE_NOTES_v4.4.1.md",
@@ -897,17 +898,17 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
         // Skip unavailable file cleanly
       }
     }
-    res.json({ version: "4.6.0", files });
+    res.json({ version: "5.0.0", files });
   });
 
   app.get("/api/notch/updates", (_req, res) => {
     res.json({
-      currentVersion: "4.6.0",
-      latestVersion: "4.6.0",
+      currentVersion: "5.0.0",
+      latestVersion: "5.0.0",
       upToDate: true,
       product: NOVA_UNIFIED_PRODUCT_ID,
       executable: NOVA_UNIFIED_EXECUTABLE,
-      releaseName: "NOVA 4.6.0 — The Unified Edition (One Complete Windows Application)",
+      releaseName: "NOVA 5.0.0 — Premium Edition (Compact Pill, DPI Clipping Fix & Unified Workspace)",
       sha256Verified: true,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       checkedAt: new Date().toISOString(),
@@ -1426,7 +1427,7 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
   app.get("/api/providers/status", async (_req, res) => {
     const geminiDiscovery = await fetchDynamicGeminiModels(false);
     res.json({
-      version: "4.6.0",
+      version: "5.0.0",
       providers: getServerProviderCatalog(geminiDiscovery.models, geminiDiscovery.source),
       checkedAt: new Date().toISOString(),
     });
@@ -1532,7 +1533,7 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
 
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
-      "User-Agent": "NOVA-AI-Updater/4.6.0",
+      "User-Agent": "NOVA-AI-Updater/5.0.0",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     const ghToken = process.env.GITHUB_TOKEN?.trim();
@@ -1693,7 +1694,7 @@ export async function createNovaApp(options: { enableVite?: boolean } = {}) {
     const installedVersion =
       typeof req.query.installedVersion === "string" && parseSemVer(req.query.installedVersion)
         ? req.query.installedVersion.trim().replace(/^v/i, "")
-        : "4.6.0";
+        : "5.0.0";
     const force = req.query.force === "1" || req.query.force === "true";
 
     const cachedEntry = updateCache.get(channel);
@@ -2723,7 +2724,7 @@ Live desktop state: ${contextSummary}`;
     const ai = getGeminiClient();
     res.json({
       brand: "NOVA-AI — Your computer. Your assistant. Your control.",
-      version: "4.6.0",
+      version: "5.0.0",
       runtimeRole: "web_simulator_and_api_backend",
       nativeWindowsExecution: false,
       sdk: "@google/genai",
@@ -3794,7 +3795,7 @@ Live desktop state: ${contextSummary}`;
   const serverMemoryStore = new StructuredMemoryManager({ maxEntries: 150, retentionDays: 90 });
   serverMemoryStore.addEntry({
     category: "projects",
-    title: "NOVA v4.6.0 Unified Edition",
+    title: "NOVA v5.0.0 Premium Edition",
     content: "Single canonical Windows application (NOVA.exe) powered by Nova.Core (.NET 8) modules, DI container, safe legacy migration with backup & rollback, and unified updater.",
     source: "user_explicit",
     approvedByUser: true,
@@ -3805,7 +3806,7 @@ Live desktop state: ${contextSummary}`;
   app.get("/api/unified/modules", (_req, res) => {
     res.json({
       ok: true,
-      version: "4.6.0",
+      version: "5.0.0",
       product: NOVA_UNIFIED_PRODUCT_ID,
       executable: NOVA_UNIFIED_EXECUTABLE,
       modules: serverUnifiedModules,
@@ -3840,7 +3841,7 @@ Live desktop state: ${contextSummary}`;
   app.get("/api/unified/migration-status", (_req, res) => {
     res.json({
       ok: true,
-      version: "4.6.0",
+      version: "5.0.0",
       canonicalProduct: NOVA_UNIFIED_PRODUCT_ID,
       canonicalExecutable: NOVA_UNIFIED_EXECUTABLE,
       dataDirectory: NOVA_UNIFIED_DATA_DIR,
@@ -3849,7 +3850,7 @@ Live desktop state: ${contextSummary}`;
       legacySources: ["%AppData%\\WindowsNotch", "%LocalAppData%\\WindowsNotchPro"],
       backupAndRollbackSupported: true,
       runtimeMode: "web_simulator",
-      note: "Legacy Windows filesystem migration executes automatically on Windows when launching NOVA.exe. This web endpoint reports unified v4.6.0 lineage metadata.",
+      note: "Legacy Windows filesystem migration executes automatically on Windows when launching NOVA.exe. This web endpoint reports unified v5.0.0 lineage metadata.",
     });
   });
 
@@ -3857,7 +3858,7 @@ Live desktop state: ${contextSummary}`;
     res.json({
       ok: true,
       brand: "NOVA — Unified AI Desktop Workspace",
-      version: "4.6.0",
+      version: "5.0.0",
       diagnostics: serverNovaCore.getDiagnosticsSnapshot(),
     });
   });

@@ -1,4 +1,4 @@
-name: Build NOVA v4.6.0 Unified Windows Release (x64)
+name: Build NOVA v5.0.0 Premium Windows Release (x64)
 
 on:
   push:
@@ -13,9 +13,9 @@ jobs:
   build-win-x64:
     runs-on: windows-latest
     env:
-      RELEASE_VERSION: 4.6.0
-      RELEASE_TAG: v4.6.0
-      UNIFIED_RELEASE_NAME: NOVA-v4.6.0-win-x64
+      RELEASE_VERSION: 5.0.0
+      RELEASE_TAG: v5.0.0
+      UNIFIED_RELEASE_NAME: NOVA-v5.0.0-win-x64
 
     steps:
       - name: Checkout repository
@@ -30,7 +30,7 @@ jobs:
           $isPre = $ver.Contains("-")
           $channel = if ($isPre) { "prerelease" } else { "stable" }
           $pkgName = "NOVA-v$ver-win-x64"
-          $notesFile = if (Test-Path "RELEASE_NOTES_v$ver.md") { "RELEASE_NOTES_v$ver.md" } else { "RELEASE_NOTES_v4.6.0.md" }
+          $notesFile = if (Test-Path "RELEASE_NOTES_v$ver.md") { "RELEASE_NOTES_v$ver.md" } else { "RELEASE_NOTES_v5.0.0.md" }
 
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -210,7 +210,7 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: NOVA ${{ steps.meta.outputs.tag }} Unified Edition (Windows x64)
+          name: NOVA ${{ steps.meta.outputs.tag }} Premium Edition (Windows x64)
           body_path: ${{ steps.meta.outputs.notes_file }}
           prerelease: ${{ steps.meta.outputs.is_prerelease }}
           make_latest: ${{ steps.meta.outputs.is_prerelease == 'true' && 'false' || 'true' }}
