@@ -12,6 +12,7 @@ public static class NativeInterop
     public const int MouseLeft = 0;
     public const int MouseRight = 1;
     public const int MouseDoubleLeft = 2;
+    public const int DwmCornerDoNotRound = 1;
     public const int DwmCornerRound = 2;
 
     public const int BackdropAuto = 0;
@@ -93,6 +94,72 @@ public static class NativeInterop
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out WinRect lpRect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hwnd, StringBuilder lpClassName, int nMaxCount);
+
+    public delegate void WinEventDelegate(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        IntPtr hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WinRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+        public int Width => Right - Left;
+        public int Height => Bottom - Top;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int cbSize;
+        public WinRect rcMonitor;
+        public WinRect rcWork;
+        public uint dwFlags;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct AccentPolicy
@@ -250,6 +317,141 @@ public static class NativeInterop
                 // Ignored on Windows 10 where DWMWA_WINDOW_CORNER_PREFERENCE is unsupported
             }
         }
+    }
+
+    /// <summary>
+    /// Ensures DWM never wraps an AllowsTransparency="True" layered capsule window in a
+    /// dark rectangular backdrop or clips transparent shadow margins with a small OS corner radius.
+    /// </summary>
+    public static void DisableRoundedFrameAndBackdrop(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        SetWindowAccentBlur(hwnd, AccentDisabled, 0);
+        try
+        {
+            int cornerPref = DwmCornerDoNotRound;
+            DwmSetWindowAttribute(hwnd, 33, ref cornerPref, sizeof(int));
+        }
+        catch
+        {
+            // Ignored on Windows 10
+        }
+        if (Environment.OSVersion.Version.Build >= 22621)
+        {
+            try
+            {
+                int backdrop = BackdropNone;
+                DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int));
+            }
+            catch
+            {
+                // Ignored if DWM backdrop attribute is unsupported
+            }
+        }
+    }
+
+    public static WinRect GetWorkAreaForHwndPixels(IntPtr hwnd)
+    {
+        const uint monitorDefaultToNearest = 2;
+        try
+        {
+            var mon = MonitorFromWindow(hwnd, monitorDefaultToNearest);
+            if (mon != IntPtr.Zero)
+            {
+                var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+                if (GetMonitorInfoW(mon, ref info) && info.rcWork.Width > 0 && info.rcWork.Height > 0)
+                {
+                    return info.rcWork;
+                }
+            }
+        }
+        catch
+        {
+            // Fall through to zeroed rect; caller falls back to SystemParameters.WorkArea
+        }
+        return default;
+    }
+
+    public static bool SetWindowPosPixels(IntPtr hwnd, int x, int y, int width, int height, bool noActivate = true)
+    {
+        if (hwnd == IntPtr.Zero || width <= 0 || height <= 0) return false;
+        const uint swpNoZOrder = 0x0004;
+        const uint swpNoActivate = 0x0010;
+        const uint swpNoOwnerZOrder = 0x0200;
+        const uint swpNoSendChanging = 0x0400;
+        uint flags = swpNoZOrder | swpNoOwnerZOrder | swpNoSendChanging | (noActivate ? swpNoActivate : 0);
+        try
+        {
+            return SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, flags);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsForegroundWindowMaximizedOrFullscreen(IntPtr selfHwnd)
+    {
+        try
+        {
+            var fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg == selfHwnd || IsIconic(fg)) return false;
+
+            var cls = new StringBuilder(64);
+            GetClassNameW(fg, cls, cls.Capacity);
+            var className = cls.ToString();
+            if (className is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "MultitaskingViewFrame")
+            {
+                return false;
+            }
+
+            if (IsZoomed(fg)) return true;
+
+            const uint monitorDefaultToNearest = 2;
+            var mon = MonitorFromWindow(fg, monitorDefaultToNearest);
+            if (mon == IntPtr.Zero) return false;
+            var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+            if (!GetMonitorInfoW(mon, ref info) || !GetWindowRect(fg, out var rect)) return false;
+
+            // Detect borderless fullscreen windows (video, games, fullscreen browsers)
+            return rect.Left <= info.rcMonitor.Left + 2
+                && rect.Top <= info.rcMonitor.Top + 2
+                && rect.Right >= info.rcMonitor.Right - 2
+                && rect.Bottom >= info.rcMonitor.Bottom - 2;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static IntPtr RegisterForegroundEventHook(WinEventDelegate callback)
+    {
+        const uint eventSystemForeground = 0x0003;
+        const uint eventObjectLocationChange = 0x800B;
+        const uint winEventOutOfContext = 0x0000;
+        const uint winEventSkipOwnProcess = 0x0002;
+        try
+        {
+            return SetWinEventHook(
+                eventSystemForeground,
+                eventObjectLocationChange,
+                IntPtr.Zero,
+                callback,
+                0,
+                0,
+                winEventOutOfContext | winEventSkipOwnProcess);
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
+    }
+
+    public static void UnregisterEventHook(IntPtr hook)
+    {
+        if (hook == IntPtr.Zero) return;
+        try { UnhookWinEvent(hook); } catch { }
     }
 
     public static bool SetWindowBackdrop(IntPtr hwnd, int backdropType)

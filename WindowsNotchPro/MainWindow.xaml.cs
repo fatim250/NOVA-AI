@@ -21,13 +21,12 @@ public enum ProInteractionState { Idle, Listening, Thinking, Speaking }
 
 public partial class MainWindow : Window
 {
-    private const double CollapsedWidth = 248;
-    private const double CollapsedHeight = 48;
-    private const double CollapsedNotifyWidth = 376;
-    private const double CollapsedNotifyHeight = 108;
-    private const double ExpandedWidth = 688;
-    private const double ExpandedHeight = 352;
-    private const double ExpandedNotifyHeight = 408;
+    private const double OrbTuckWidth = 82;
+    private const double CollapsedWidth = 276;
+    private const double CollapsedNotifyWidth = 372;
+    private const double ExpandedWidth = 452;
+    private const double MinOrbHeightDip = 64;
+    private const double MinCollapsedHeightDip = 72;
     private const int WmSettingChange = 0x001A;
     private const int WmDpiChanged = 0x02E0;
     private const int WmThemeChanged = 0x031A;
@@ -70,17 +69,24 @@ public partial class MainWindow : Window
     private bool _isListening;
     private bool _ttsMuted;
     private bool _isExpanded;
+    private bool _isOrbTucked;
     private bool _autoAurora = true;
     private int _auroraIndex;
     private bool _keepAwakeActive;
     private CancellationTokenSource? _patrolCts;
     private CancellationTokenSource? _aiRequestCts;
     private ProInteractionState _interactionState = ProInteractionState.Idle;
+    private IntPtr _winEventHook;
+    private NativeInterop.WinEventDelegate? _winEventDelegate;
+    private UnifiedWorkspaceWindow? _workspaceWindow;
+    private string? _pendingTypoFix;
+    private string? _activeNotificationTitle;
 
     private readonly DispatcherTimer _clockTimer = new();
     private readonly DispatcherTimer _auroraTimer = new();
     private readonly DispatcherTimer _focusTimer = new();
     private readonly DispatcherTimer _waveTimer = new();
+    private readonly DispatcherTimer _orbEvalTimer = new();
     private int _focusSecondsRemaining = 25 * 60;
     private bool _focusRunning;
 
@@ -201,15 +207,17 @@ public partial class MainWindow : Window
         _commandParser.SetAssistantName(_settings.AssistantName);
 
         AssistantNameText.Text = _commandParser.AssistantName;
-        CollapsedStatusText.Text = $"{_commandParser.AssistantName} · {_coreOrchestrator.CurrentRecommendation.Label}";
+        CollapsedStatusText.Text = _commandParser.AssistantName;
         AutoAuroraButton.Content = _autoAurora ? "Auto" : "Manual";
         MuteTtsButton.Content = _ttsMuted ? "Voice: Muted" : "Voice: On";
 
         CommandInputBox.TextChanged += (_, _) =>
         {
-            CommandPlaceholder.Visibility = string.IsNullOrEmpty(CommandInputBox.Text)
+            var raw = CommandInputBox.Text ?? string.Empty;
+            CommandPlaceholder.Visibility = string.IsNullOrEmpty(raw)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
+            UpdateLiveTypoChip(raw);
         };
 
         _notificationService.ActiveChanged += OnNotificationChanged;
@@ -224,13 +232,17 @@ public partial class MainWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
-        NativeInterop.EnableRoundedCorners(_hwnd);
+        // Disable rectangular DWM rounding/backdrops on our layered capsule window so no dark square box appears
+        NativeInterop.DisableRoundedFrameAndBackdrop(_hwnd);
 
         var source = HwndSource.FromHwnd(_hwnd);
         source?.AddHook(WndProc);
         SystemEvents.UserPreferenceChanged += OnSystemUserPreferenceChanged;
 
-        // Automatically match Windows Light/Dark/Transparency/High-Contrast appearance when enabled
+        // Event-driven Win32 hook detects maximized/fullscreen browsers without tight polling
+        _winEventDelegate = OnWinEventCallback;
+        _winEventHook = NativeInterop.RegisterForegroundEventHook(_winEventDelegate);
+
         if (_settings.AutoGlassFinish)
         {
             SyncGlassFinishToWindowsAppearance(notifyOnChange: false, forceApply: true);
@@ -240,7 +252,8 @@ public partial class MainWindow : Window
             ApplyGlassFinish(_settings.GlassFinish, persist: false);
         }
         ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
-        AnchorTopCenter(CollapsedWidth);
+        EvaluateMaximizedOrbTuck();
+        ApplyWindowBoundsAtomic(pulseScale: false);
 
         _mediaController.Start();
 
@@ -262,12 +275,16 @@ public partial class MainWindow : Window
             "system",
             "notch_started",
             "allowed",
-            $"Per-Monitor V2 DPI · Finish={_settings.GlassFinish} (Auto={_settings.AutoGlassFinish}) · Companion={_companionServer.ListenUrl}");
+            $"NOVA v5.0 · Per-Monitor V2 DPI · Finish={_settings.GlassFinish} (Auto={_settings.AutoGlassFinish}) · OrbTuck={_settings.OrbTuckOnMaximize} · Companion={_companionServer.ListenUrl}");
     }
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
+        NativeInterop.UnregisterEventHook(_winEventHook);
+        _winEventHook = IntPtr.Zero;
+        _winEventDelegate = null;
+        _orbEvalTimer.Stop();
         CancelActiveAiRequest();
         StopKeepAwakePatrol();
         _autonomyEngine.CancelActiveTask();
@@ -281,11 +298,27 @@ public partial class MainWindow : Window
         _moduleRegistry.StopAll();
         _phoneLinkService.Dispose();
         _serviceContainer.Dispose();
+        if (_workspaceWindow is not null)
+        {
+            try { _workspaceWindow.Close(); } catch { }
+            _workspaceWindow = null;
+        }
         if (_sapiVoice is not null)
         {
             Marshal.FinalReleaseComObject(_sapiVoice);
             _sapiVoice = null;
         }
+    }
+
+    private void OnWinEventCallback(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+    {
+        // Only react to top-level window events (OBJID_WINDOW == 0)
+        if (idObject != 0 || hwnd == IntPtr.Zero || hwnd == _hwnd) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _orbEvalTimer.Stop();
+            _orbEvalTimer.Start();
+        });
     }
 
     private void OnSystemUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
@@ -300,7 +333,7 @@ public partial class MainWindow : Window
     {
         if (msg == WmDpiChanged)
         {
-            Dispatcher.BeginInvoke(() => AnchorTopCenter(GetTargetWidth()));
+            Dispatcher.BeginInvoke(() => ApplyWindowBoundsAtomic(pulseScale: false));
         }
         else if (msg is WmSettingChange or WmThemeChanged or WmDwmColorizationColorChanged)
         {
@@ -309,49 +342,121 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
+    private (double DpiX, double DpiY) GetCurrentDpiScale()
+    {
+        try
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0, dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0);
+        }
+        catch
+        {
+            return (1.0, 1.0);
+        }
+    }
+
     private double GetTargetWidth()
     {
         bool bannerVisible = AutonomyTaskBanner?.Visibility == Visibility.Visible;
         if (_isExpanded) return ExpandedWidth;
-        if (bannerVisible) return Math.Max(CollapsedNotifyWidth, 460);
-        return _notificationService.HasActive ? CollapsedNotifyWidth : CollapsedWidth;
+        if (bannerVisible) return Math.Max(CollapsedNotifyWidth, 420);
+        if (_notificationService.HasActive) return CollapsedNotifyWidth;
+        return _isOrbTucked ? OrbTuckWidth : CollapsedWidth;
     }
 
-    private double GetTargetHeight()
+    private double MeasureTargetHeightDip(double targetWidthDip, double maxHeightDip)
     {
-        double height = _isExpanded
-            ? (_notificationService.HasActive ? ExpandedNotifyHeight : ExpandedHeight)
-            : (_notificationService.HasActive ? CollapsedNotifyHeight : CollapsedHeight);
-        if (_isExpanded && AiProviderPanel?.Visibility == Visibility.Visible)
-        {
-            height += 116;
-        }
-        if (_isExpanded && ProUpdateCenterPanel?.Visibility == Visibility.Visible)
-        {
-            height += 210;
-        }
-        if (_isExpanded && ProAdaptivePanel?.Visibility == Visibility.Visible)
-        {
-            height += 98;
-        }
-        if (_isExpanded && ProModulesPanel?.Visibility == Visibility.Visible)
-        {
-            height += 164;
-        }
-        if (AutonomyTaskBanner?.Visibility == Visibility.Visible)
-        {
-            height += 94;
-            if (AutonomyInspectScroll?.Visibility == Visibility.Visible) height += 134;
-            if (AutonomyHistoryListPanel?.Visibility == Visibility.Visible) height += 92;
-        }
-        return height;
+        double minFloor = _isExpanded
+            ? 240
+            : (_isOrbTucked && !_notificationService.HasActive && AutonomyTaskBanner?.Visibility != Visibility.Visible
+                ? MinOrbHeightDip
+                : MinCollapsedHeightDip);
+
+        if (NotchRootGrid is null) return minFloor;
+        NotchRootGrid.Measure(new Size(targetWidthDip, double.PositiveInfinity));
+        double measured = Math.Ceiling(NotchRootGrid.DesiredSize.Height) + 2;
+        return Math.Clamp(Math.Max(measured, minFloor), minFloor, Math.Max(minFloor, maxHeightDip));
     }
 
-    private void AnchorTopCenter(double targetWidth)
+    private void ApplyWindowBoundsAtomic(bool pulseScale = false)
     {
-        var area = SystemParameters.WorkArea;
-        Left = area.Left + (area.Width - targetWidth) / 2.0;
-        Top = area.Top + 6;
+        var (dpiX, dpiY) = GetCurrentDpiScale();
+        var targetWidthDip = GetTargetWidth();
+
+        NativeInterop.WinRect workPx = _hwnd != IntPtr.Zero
+            ? NativeInterop.GetWorkAreaForHwndPixels(_hwnd)
+            : default;
+
+        if (workPx.Width <= 0 || workPx.Height <= 0)
+        {
+            var wa = SystemParameters.WorkArea;
+            workPx = new NativeInterop.WinRect
+            {
+                Left = (int)Math.Round(wa.Left * dpiX),
+                Top = (int)Math.Round(wa.Top * dpiY),
+                Right = (int)Math.Round(wa.Right * dpiX),
+                Bottom = (int)Math.Round(wa.Bottom * dpiY),
+            };
+        }
+
+        double maxWidthDip = Math.Max(220, (workPx.Width / dpiX) - 24);
+        double maxHeightDip = Math.Max(140, (workPx.Height / dpiY) - 16);
+        targetWidthDip = Math.Min(targetWidthDip, maxWidthDip);
+        double targetHeightDip = MeasureTargetHeightDip(targetWidthDip, maxHeightDip);
+
+        // Keep WPF layout bounds in sync with physical Win32 size
+        Width = targetWidthDip;
+        Height = targetHeightDip;
+
+        if (_hwnd != IntPtr.Zero)
+        {
+            int pxW = (int)Math.Ceiling(targetWidthDip * dpiX);
+            int pxH = (int)Math.Ceiling(targetHeightDip * dpiY);
+            int pxX = workPx.Left + (workPx.Width - pxW) / 2;
+            int pxY = workPx.Top + (int)Math.Round((_isOrbTucked && !_isExpanded ? 2 : 4) * dpiY);
+            NativeInterop.SetWindowPosPixels(_hwnd, pxX, pxY, pxW, pxH, noActivate: true);
+        }
+        else
+        {
+            var wa = SystemParameters.WorkArea;
+            Left = wa.Left + (wa.Width - targetWidthDip) / 2.0;
+            Top = wa.Top + 4;
+        }
+
+        if (pulseScale && NotchScaleTransform is not null)
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var scaleAnim = new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+            Timeline.SetDesiredFrameRate(scaleAnim, 60);
+            NotchScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+            NotchScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+        }
+    }
+
+    private void UpdateSurfaceVisibility()
+    {
+        bool showOrb = !_isExpanded && _isOrbTucked && !_notificationService.HasActive && AutonomyTaskBanner?.Visibility != Visibility.Visible;
+        if (CollapsedOrbView is not null) CollapsedOrbView.Visibility = showOrb ? Visibility.Visible : Visibility.Collapsed;
+        if (CollapsedPillView is not null) CollapsedPillView.Visibility = (!_isExpanded && !showOrb) ? Visibility.Visible : Visibility.Collapsed;
+        if (ExpandedCardView is not null) ExpandedCardView.Visibility = _isExpanded ? Visibility.Visible : Visibility.Collapsed;
+        if (NotchShell is not null)
+        {
+            NotchShell.CornerRadius = new CornerRadius(showOrb ? 19 : (_isExpanded || _notificationService.HasActive ? 22 : 20));
+        }
+    }
+
+    private void EvaluateMaximizedOrbTuck()
+    {
+        if (_isExpanded || _isListening || _hwnd == IntPtr.Zero) return;
+        bool shouldTuck = _settings.OrbTuckOnMaximize
+            && !_notificationService.HasActive
+            && AutonomyTaskBanner?.Visibility != Visibility.Visible
+            && NativeInterop.IsForegroundWindowMaximizedOrFullscreen(_hwnd);
+
+        if (shouldTuck == _isOrbTucked) return;
+        _isOrbTucked = shouldTuck;
+        UpdateSurfaceVisibility();
+        ApplyWindowBoundsAtomic(pulseScale: true);
     }
 
     private void ConfigureSpeechSynthesis()
@@ -395,8 +500,9 @@ public partial class MainWindow : Window
         {
             if (!_autoAurora) return;
             var mode = _coreOrchestrator?.CurrentRecommendation.Mode ?? AdaptiveWorkspaceMode.Productivity;
-            // Pause ambient color animation while collapsed & idle OR in Focus/Private mode to save CPU/GPU
+            // Pause ambient color animation while tucked, collapsed & idle, or in Focus/Private mode to save CPU/GPU
             if ((!_isExpanded && !_isListening && !_notificationService.HasActive && _interactionState == ProInteractionState.Idle) ||
+                _isOrbTucked ||
                 mode is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown)
             {
                 return;
@@ -405,6 +511,13 @@ public partial class MainWindow : Window
             ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
         };
         _auroraTimer.Start();
+
+        _orbEvalTimer.Interval = TimeSpan.FromMilliseconds(180);
+        _orbEvalTimer.Tick += (_, _) =>
+        {
+            _orbEvalTimer.Stop();
+            EvaluateMaximizedOrbTuck();
+        };
 
         _waveTimer.Interval = TimeSpan.FromMilliseconds(45);
         _waveTimer.Tick += (_, _) =>
@@ -457,6 +570,7 @@ public partial class MainWindow : Window
         AuroraStopSecondary.BeginAnimation(GradientStop.ColorProperty, animB);
         CollapsedOrbCore.BeginAnimation(GradientStop.ColorProperty, animA);
         ExpandedOrbCore.BeginAnimation(GradientStop.ColorProperty, animA);
+        TuckOrbCore?.BeginAnimation(GradientStop.ColorProperty, animA);
     }
 
     private void SyncGlassFinishToWindowsAppearance(bool notifyOnChange, bool forceApply = false)
@@ -513,50 +627,25 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AnimateWindowBounds(bool pulseScale = false)
-    {
-        var targetW = GetTargetWidth();
-        var targetH = GetTargetHeight();
-        var area = SystemParameters.WorkArea;
-        var targetLeft = area.Left + (area.Width - targetW) / 2.0;
-
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var duration = TimeSpan.FromMilliseconds(220);
-
-        var animW = new DoubleAnimation(targetW, duration) { EasingFunction = ease };
-        var animH = new DoubleAnimation(targetH, duration) { EasingFunction = ease };
-        var animL = new DoubleAnimation(targetLeft, duration) { EasingFunction = ease };
-        Timeline.SetDesiredFrameRate(animW, 60);
-        Timeline.SetDesiredFrameRate(animH, 60);
-        Timeline.SetDesiredFrameRate(animL, 60);
-
-        BeginAnimation(WidthProperty, animW);
-        BeginAnimation(HeightProperty, animH);
-        BeginAnimation(LeftProperty, animL);
-
-        if (pulseScale)
-        {
-            var scaleAnim = new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease };
-            Timeline.SetDesiredFrameRate(scaleAnim, 60);
-            NotchScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
-            NotchScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
-        }
-    }
+    private void AnimateWindowBounds(bool pulseScale = false) => ApplyWindowBoundsAtomic(pulseScale);
 
     private void SetExpanded(bool expand)
     {
         if (_isExpanded == expand) return;
         _isExpanded = expand;
+        if (expand) _isOrbTucked = false;
 
-        AnimateWindowBounds(pulseScale: true);
-        NotchShell.CornerRadius = new CornerRadius(expand || _notificationService.HasActive ? 26 : 22);
-        CollapsedPillView.Visibility = expand ? Visibility.Collapsed : Visibility.Visible;
-        ExpandedCardView.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSurfaceVisibility();
+        ApplyWindowBoundsAtomic(pulseScale: true);
 
         if (expand)
         {
             Activate();
             CommandInputBox.Focus();
+        }
+        else
+        {
+            EvaluateMaximizedOrbTuck();
         }
     }
 
@@ -564,28 +653,31 @@ public partial class MainWindow : Window
     {
         if (active is null)
         {
+            _activeNotificationTitle = null;
             NotificationBanner.Visibility = Visibility.Collapsed;
-            NotchShell.CornerRadius = new CornerRadius(_isExpanded ? 26 : 22);
-            AnimateWindowBounds();
+            EvaluateMaximizedOrbTuck();
+            UpdateSurfaceVisibility();
+            ApplyWindowBoundsAtomic();
             return;
         }
 
+        _activeNotificationTitle = active.Title;
         var suffix = queuedCount > 0 ? $" (+{queuedCount})" : string.Empty;
         NotificationTitleText.Text = $"{active.Title} · {active.Source}{suffix}";
         NotificationBodyText.Text = active.Body;
         NotificationBanner.Visibility = Visibility.Visible;
-        NotchShell.CornerRadius = new CornerRadius(26);
+        UpdateSurfaceVisibility();
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var pulse = new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease };
-        var fade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+        var pulse = new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+        var fade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease };
         Timeline.SetDesiredFrameRate(pulse, 60);
         Timeline.SetDesiredFrameRate(fade, 60);
         NotificationScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
         NotificationScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
         NotificationBanner.BeginAnimation(OpacityProperty, fade);
 
-        AnimateWindowBounds();
+        ApplyWindowBoundsAtomic();
     }
 
     private void OnMediaSessionChanged(MediaSessionState state)
@@ -622,7 +714,7 @@ public partial class MainWindow : Window
         if (CollapsedStatusText is not null)
         {
             CollapsedStatusText.Text = state == ProInteractionState.Idle
-                ? $"{_commandParser.AssistantName} · {modeLabel}"
+                ? _commandParser.AssistantName
                 : $"{_commandParser.AssistantName} · {stateLabel}";
         }
         if (VoiceStateSubtitle is not null)
@@ -673,6 +765,9 @@ public partial class MainWindow : Window
             CollapsedPrivacyPill.Background = ProPrivacyBadgeBorder?.Background ?? Brushes.Transparent;
             CollapsedPrivacyPill.BorderBrush = ProPrivacyBadgeBorder?.BorderBrush ?? Brushes.Transparent;
         }
+        var dotBrush = ProPrivacyBadgeText?.Foreground ?? Brushes.White;
+        if (CollapsedPrivacyDot is not null) CollapsedPrivacyDot.Fill = dotBrush;
+        if (TuckPrivacyDot is not null) TuckPrivacyDot.Fill = dotBrush;
 
         if (ProVoiceWavePanel is not null)
         {
@@ -776,7 +871,7 @@ public partial class MainWindow : Window
 
         if (_interactionState == ProInteractionState.Idle && CollapsedStatusText is not null)
         {
-            CollapsedStatusText.Text = $"{_commandParser.AssistantName} · {rec.Label}";
+            CollapsedStatusText.Text = _commandParser.AssistantName;
         }
     }
 
@@ -973,6 +1068,12 @@ public partial class MainWindow : Window
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
     {
+        if (ProAiProviderCombo?.IsDropDownOpen == true ||
+            ProAiModelCombo?.IsDropDownOpen == true ||
+            ProUpdateChannelCombo?.IsDropDownOpen == true)
+        {
+            return;
+        }
         if (!CommandInputBox.IsKeyboardFocused && !_isListening)
         {
             SetExpanded(false);
@@ -980,8 +1081,93 @@ public partial class MainWindow : Window
     }
 
     private void CollapsedPill_Click(object sender, MouseButtonEventArgs e) => SetExpanded(true);
+    private void CollapsedOrb_Click(object sender, MouseButtonEventArgs e) => SetExpanded(true);
+    private void ExpandNotch_Click(object sender, RoutedEventArgs e) => SetExpanded(true);
     private void CollapseNotch_Click(object sender, RoutedEventArgs e) => SetExpanded(false);
     private void DismissNotification_Click(object sender, RoutedEventArgs e) => _notificationService.DismissCurrent();
+
+    private void ReplyNotification_Click(object sender, RoutedEventArgs e)
+    {
+        var target = string.IsNullOrWhiteSpace(_activeNotificationTitle) ? "notification" : _activeNotificationTitle;
+        _notificationService.DismissCurrent();
+        SetExpanded(true);
+        CommandInputBox.Text = $"Reply to {target}: ";
+        CommandInputBox.CaretIndex = CommandInputBox.Text.Length;
+        CommandInputBox.Focus();
+    }
+
+    private void UpdateLiveTypoChip(string text)
+    {
+        if (LiveTypoFixChip is null || LiveTypoFixText is null || _writingAssistant is null) return;
+        if (string.IsNullOrWhiteSpace(text) || text.Length < 4)
+        {
+            _pendingTypoFix = null;
+            LiveTypoFixChip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var suggestion = _writingAssistant.DetectInlineTypos(text);
+        if (!suggestion.HasTypos || string.Equals(suggestion.FixedText, text, StringComparison.Ordinal))
+        {
+            _pendingTypoFix = null;
+            if (LiveTypoFixChip.Visibility == Visibility.Visible)
+            {
+                LiveTypoFixChip.Visibility = Visibility.Collapsed;
+                if (_isExpanded) ApplyWindowBoundsAtomic();
+            }
+            return;
+        }
+        _pendingTypoFix = suggestion.FixedText;
+        var first = suggestion.Changes[0];
+        LiveTypoFixText.Text = $"Fix: \"{first.Original}\" → \"{first.Fixed}\"";
+        if (LiveTypoFixChip.Visibility != Visibility.Visible)
+        {
+            LiveTypoFixChip.Visibility = Visibility.Visible;
+            if (_isExpanded) ApplyWindowBoundsAtomic();
+        }
+    }
+
+    private void ApplyLiveTypoFix_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_pendingTypoFix)) return;
+        CommandInputBox.Text = _pendingTypoFix;
+        CommandInputBox.CaretIndex = CommandInputBox.Text.Length;
+        CommandInputBox.Focus();
+        _pendingTypoFix = null;
+        LiveTypoFixChip.Visibility = Visibility.Collapsed;
+        if (_isExpanded) ApplyWindowBoundsAtomic();
+    }
+
+    private void GlassDrawerToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (GlassFinishDrawer is null) return;
+        bool open = GlassFinishDrawer.Visibility != Visibility.Visible;
+        CloseSubDrawers();
+        GlassFinishDrawer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        ApplyWindowBoundsAtomic();
+    }
+
+    private void OpenWorkspace_Click(object sender, RoutedEventArgs e)
+    {
+        if (_workspaceWindow is null)
+        {
+            _workspaceWindow = new UnifiedWorkspaceWindow(
+                _settingsService,
+                _aiBrain,
+                _autonomyEngine,
+                _contextIntelligence,
+                _userProfileService);
+        }
+        _workspaceWindow.ShowAndRefresh("tasks");
+    }
+
+    private void CloseSubDrawers()
+    {
+        if (GlassFinishDrawer is not null) GlassFinishDrawer.Visibility = Visibility.Collapsed;
+        if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
+        if (ProUpdateCenterPanel is not null) ProUpdateCenterPanel.Visibility = Visibility.Collapsed;
+        if (ProAdaptivePanel is not null) ProAdaptivePanel.Visibility = Visibility.Collapsed;
+        if (ProModulesPanel is not null) ProModulesPanel.Visibility = Visibility.Collapsed;
+    }
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
@@ -1014,6 +1200,7 @@ public partial class MainWindow : Window
         _isListening = !_isListening;
         if (_isListening)
         {
+            if (!_isExpanded) SetExpanded(true);
             // Stop any active SAPI playback before opening microphone so TTS never echoes into voice input
             if (_sapiVoice is not null && _sapiVoiceType is not null)
             {
@@ -1241,7 +1428,8 @@ public partial class MainWindow : Window
         AutonomyHistoryBtn.Content = _showingAutonomyHistory ? "Hide History" : $"History ({_autonomyEngine.History.Count})";
         AutonomyCancelBtn.Content = (isTerminal && !isPaused) ? "Dismiss" : "Cancel";
         if (_showingAutonomyHistory) RenderAutonomyHistory();
-        AnimateWindowBounds();
+        UpdateSurfaceVisibility();
+        ApplyWindowBoundsAtomic();
     }
 
     private void RenderAutonomyHistory()
@@ -1361,7 +1549,9 @@ public partial class MainWindow : Window
         if (isTerminal && cur?.Status != AutonomyTaskStatus.Paused)
         {
             AutonomyTaskBanner.Visibility = Visibility.Collapsed;
-            AnimateWindowBounds();
+            EvaluateMaximizedOrbTuck();
+            UpdateSurfaceVisibility();
+            ApplyWindowBoundsAtomic();
             return;
         }
         _autonomyEngine.CancelActiveTask();
@@ -1435,14 +1625,10 @@ public partial class MainWindow : Window
     private void ProAdaptiveToggle_Click(object sender, RoutedEventArgs e)
     {
         bool open = ProAdaptivePanel.Visibility != Visibility.Visible;
+        CloseSubDrawers();
         ProAdaptivePanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        if (open)
-        {
-            if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
-            if (ProUpdateCenterPanel is not null) ProUpdateCenterPanel.Visibility = Visibility.Collapsed;
-            SyncProAdaptiveWorkspace();
-        }
-        AnimateWindowBounds();
+        if (open) SyncProAdaptiveWorkspace();
+        ApplyWindowBoundsAtomic();
     }
 
     private void ProAdaptiveAutoToggle_Click(object sender, RoutedEventArgs e)
@@ -1484,28 +1670,19 @@ public partial class MainWindow : Window
     private void AiProviderToggle_Click(object sender, RoutedEventArgs e)
     {
         bool open = AiProviderPanel.Visibility != Visibility.Visible;
+        CloseSubDrawers();
         AiProviderPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        if (open)
-        {
-            if (ProUpdateCenterPanel is not null) ProUpdateCenterPanel.Visibility = Visibility.Collapsed;
-            if (ProAdaptivePanel is not null) ProAdaptivePanel.Visibility = Visibility.Collapsed;
-            SyncProAiProviderUi();
-        }
-        AnimateWindowBounds();
+        if (open) SyncProAiProviderUi();
+        ApplyWindowBoundsAtomic();
     }
 
     private void ProUpdatesToggle_Click(object sender, RoutedEventArgs e)
     {
         bool open = ProUpdateCenterPanel.Visibility != Visibility.Visible;
+        CloseSubDrawers();
         ProUpdateCenterPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        if (open)
-        {
-            if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
-            if (ProAdaptivePanel is not null) ProAdaptivePanel.Visibility = Visibility.Collapsed;
-            if (ProModulesPanel is not null) ProModulesPanel.Visibility = Visibility.Collapsed;
-            RenderProUpdateCenterUi(_updateService.Current);
-        }
-        AnimateWindowBounds();
+        if (open) RenderProUpdateCenterUi(_updateService.Current);
+        ApplyWindowBoundsAtomic();
     }
 
     private void SynchronizeSettingsState(NotchSettings updated)
@@ -1535,6 +1712,10 @@ public partial class MainWindow : Window
         }
         SyncProAiProviderUi();
         SyncProAdaptiveWorkspace();
+        SetProInteractionState(_interactionState);
+        EvaluateMaximizedOrbTuck();
+        UpdateSurfaceVisibility();
+        if (_hwnd != IntPtr.Zero) ApplyWindowBoundsAtomic();
     }
 
     private void InitializeUnifiedModules()
@@ -1649,15 +1830,10 @@ public partial class MainWindow : Window
     private void ProModulesToggle_Click(object sender, RoutedEventArgs e)
     {
         bool open = ProModulesPanel.Visibility != Visibility.Visible;
+        CloseSubDrawers();
         ProModulesPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        if (open)
-        {
-            if (AiProviderPanel is not null) AiProviderPanel.Visibility = Visibility.Collapsed;
-            if (ProAdaptivePanel is not null) ProAdaptivePanel.Visibility = Visibility.Collapsed;
-            if (ProUpdateCenterPanel is not null) ProUpdateCenterPanel.Visibility = Visibility.Collapsed;
-            RenderProModulesUi();
-        }
-        AnimateWindowBounds();
+        if (open) RenderProModulesUi();
+        ApplyWindowBoundsAtomic();
     }
 
     private void ProModuleItemToggle_Click(object sender, RoutedEventArgs e)

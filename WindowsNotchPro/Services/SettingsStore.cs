@@ -86,6 +86,7 @@ public sealed class NotchSettings
     public string PreferredWritingTone { get; set; } = "Natural";
     public bool WeatherBackdropEnabled { get; set; } = true;
     public bool ChristmasSceneEnabled { get; set; } = true;
+    public bool OrbTuckOnMaximize { get; set; } = true;
     public List<string> GrantedPermissions { get; set; } = new();
 }
 
@@ -371,6 +372,7 @@ public sealed class SettingsStore
             PreferredWritingTone = string.IsNullOrWhiteSpace(raw.PreferredWritingTone) ? "Natural" : raw.PreferredWritingTone.Trim(),
             WeatherBackdropEnabled = raw.WeatherBackdropEnabled,
             ChristmasSceneEnabled = raw.ChristmasSceneEnabled,
+            OrbTuckOnMaximize = raw.OrbTuckOnMaximize,
             GrantedPermissions = granted,
         };
     }

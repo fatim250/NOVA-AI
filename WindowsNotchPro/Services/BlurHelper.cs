@@ -81,79 +81,94 @@ public static class BlurHelper
 
     public static void ApplyFinish(IntPtr hwnd, GlassFinish finish, Border shell, Border auroraBackdrop)
     {
-        bool allowLiveBlur = hwnd != IntPtr.Zero && !SystemParameters.IsRemoteSession;
-        bool nativeBlurApplied = false;
-
-        if (allowLiveBlur)
+        // IMPORTANT: MainWindow uses WindowStyle="None" + AllowsTransparency="True" (WS_EX_LAYERED)
+        // with transparent padding around the rounded capsule for soft drop shadows. Applying
+        // SetWindowCompositionAttribute (AccentAcrylicBlurBehind / BlurBehind) or DWMWA_SYSTEMBACKDROP_TYPE
+        // directly to a layered HWND paints a dark rectangular box behind the rounded corners.
+        // Disable rectangular DWM rounding/backdrops and render crisp WPF layered glass instead.
+        if (hwnd != IntPtr.Zero)
         {
-            nativeBlurApplied = finish switch
-            {
-                GlassFinish.FrostedDark =>
-                    TryApplyAcrylicOrDwm(hwnd, NativeInterop.BackdropAcrylic, NativeInterop.AccentAcrylicBlurBehind, 0xCC1C1412),
-                GlassFinish.CrystalAcrylic =>
-                    TryApplyAcrylicOrDwm(hwnd, NativeInterop.BackdropAcrylic, NativeInterop.AccentAcrylicBlurBehind, 0xA82A1C16),
-                GlassFinish.ObsidianMatte =>
-                    DisableBlur(hwnd),
-                GlassFinish.AuroraGlass =>
-                    TryApplyAcrylicOrDwm(hwnd, NativeInterop.BackdropTabbed, NativeInterop.AccentBlurBehind, 0xB8241511),
-                _ => false,
-            };
+            NativeInterop.DisableRoundedFrameAndBackdrop(hwnd);
         }
 
-        // Preserve WCAG-legible text contrast across both live DWM/Acrylic and fallback translucent brushes
         switch (finish)
         {
             case GlassFinish.CrystalAcrylic:
-                shell.Background = new SolidColorBrush(nativeBlurApplied
-                    ? Color.FromArgb(168, 22, 28, 42)
-                    : Color.FromArgb(206, 22, 28, 42));
-                shell.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 226, 232, 240));
-                auroraBackdrop.Opacity = 0.34;
+                shell.Background = MakeVerticalGlass(
+                    Color.FromArgb(204, 30, 38, 56),
+                    Color.FromArgb(186, 19, 25, 40),
+                    Color.FromArgb(200, 14, 19, 32));
+                shell.BorderBrush = MakeRimBrush(
+                    Color.FromArgb(128, 226, 232, 240),
+                    Color.FromArgb(52, 186, 230, 253),
+                    Color.FromArgb(72, 148, 163, 184));
+                auroraBackdrop.Opacity = 0.28;
                 break;
 
             case GlassFinish.ObsidianMatte:
-                shell.Background = new SolidColorBrush(Color.FromArgb(244, 9, 11, 16));
-                shell.BorderBrush = new SolidColorBrush(Color.FromArgb(56, 148, 163, 184));
-                auroraBackdrop.Opacity = 0.14;
+                shell.Background = MakeVerticalGlass(
+                    Color.FromArgb(246, 14, 16, 22),
+                    Color.FromArgb(248, 9, 11, 16),
+                    Color.FromArgb(250, 6, 8, 12));
+                shell.BorderBrush = MakeRimBrush(
+                    Color.FromArgb(72, 148, 163, 184),
+                    Color.FromArgb(30, 100, 116, 139),
+                    Color.FromArgb(44, 71, 85, 105));
+                auroraBackdrop.Opacity = 0.12;
                 break;
 
             case GlassFinish.AuroraGlass:
-                shell.Background = new SolidColorBrush(nativeBlurApplied
-                    ? Color.FromArgb(184, 17, 21, 36)
-                    : Color.FromArgb(216, 17, 21, 36));
-                shell.BorderBrush = new SolidColorBrush(Color.FromArgb(96, 103, 232, 249));
-                auroraBackdrop.Opacity = 0.56;
+                shell.Background = MakeVerticalGlass(
+                    Color.FromArgb(218, 20, 24, 44),
+                    Color.FromArgb(212, 14, 18, 34),
+                    Color.FromArgb(224, 12, 14, 28));
+                shell.BorderBrush = MakeRimBrush(
+                    Color.FromArgb(132, 56, 189, 248),
+                    Color.FromArgb(62, 255, 255, 255),
+                    Color.FromArgb(138, 139, 92, 246));
+                auroraBackdrop.Opacity = 0.50;
                 break;
 
             case GlassFinish.FrostedDark:
             default:
-                shell.Background = new SolidColorBrush(nativeBlurApplied
-                    ? Color.FromArgb(196, 18, 20, 28)
-                    : Color.FromArgb(224, 18, 20, 28));
-                shell.BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255));
-                auroraBackdrop.Opacity = 0.42;
+                shell.Background = MakeVerticalGlass(
+                    Color.FromArgb(224, 24, 27, 38),
+                    Color.FromArgb(222, 16, 19, 28),
+                    Color.FromArgb(230, 12, 14, 22));
+                shell.BorderBrush = MakeRimBrush(
+                    Color.FromArgb(92, 255, 255, 255),
+                    Color.FromArgb(34, 255, 255, 255),
+                    Color.FromArgb(56, 148, 163, 184));
+                auroraBackdrop.Opacity = 0.34;
                 break;
         }
     }
 
-    private static bool TryApplyAcrylicOrDwm(IntPtr hwnd, int dwmBackdrop, int accentState, uint gradientAbgr)
+    private static LinearGradientBrush MakeVerticalGlass(Color top, Color mid, Color bottom)
     {
-        bool accentOk = NativeInterop.SetWindowAccentBlur(hwnd, accentState, gradientAbgr);
-        bool dwmOk = false;
-        if (Environment.OSVersion.Version.Build >= 22621)
+        var brush = new LinearGradientBrush
         {
-            dwmOk = NativeInterop.SetWindowBackdrop(hwnd, dwmBackdrop);
-        }
-        return accentOk || dwmOk;
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+        };
+        brush.GradientStops.Add(new GradientStop(top, 0.0));
+        brush.GradientStops.Add(new GradientStop(mid, 0.48));
+        brush.GradientStops.Add(new GradientStop(bottom, 1.0));
+        brush.Freeze();
+        return brush;
     }
 
-    private static bool DisableBlur(IntPtr hwnd)
+    private static LinearGradientBrush MakeRimBrush(Color start, Color mid, Color end)
     {
-        NativeInterop.SetWindowAccentBlur(hwnd, NativeInterop.AccentDisabled, 0);
-        if (Environment.OSVersion.Version.Build >= 22621)
+        var brush = new LinearGradientBrush
         {
-            NativeInterop.SetWindowBackdrop(hwnd, NativeInterop.BackdropNone);
-        }
-        return false;
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0.8),
+        };
+        brush.GradientStops.Add(new GradientStop(start, 0.0));
+        brush.GradientStops.Add(new GradientStop(mid, 0.5));
+        brush.GradientStops.Add(new GradientStop(end, 1.0));
+        brush.Freeze();
+        return brush;
     }
 }
