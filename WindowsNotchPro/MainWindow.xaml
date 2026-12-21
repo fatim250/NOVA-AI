@@ -296,7 +296,7 @@
                                 <Button x:Name="CollapsedMicBtn"
                                         Style="{StaticResource CompactPillIconBtnStyle}"
                                         Content="&#xE720;"
-                                        ToolTip="Voice listen"
+                                        ToolTip="Start/Stop NOVA Live Voice"
                                         Margin="0,0,4,0"
                                         Click="VoiceListen_Click" />
                                 <Button x:Name="CollapsedExpandBtn"
@@ -424,6 +424,7 @@
                                     <Button x:Name="VoiceListenButton"
                                             Style="{StaticResource NotchIconButtonStyle}"
                                             Content="Mic"
+                                            ToolTip="Start NOVA Gemini Live Voice (hands-free)"
                                             Padding="9,4"
                                             Margin="0,0,4,0"
                                             Click="VoiceListen_Click" />
@@ -568,7 +569,7 @@
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="NOVA Update Center" Foreground="#F8FAFC" FontSize="11" FontWeight="SemiBold" />
                                                 <WrapPanel>
-                                                    <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v5.0.0" Foreground="#CBD5E1" FontSize="9.5" Margin="0,0,8,0" />
+                                                    <TextBlock x:Name="ProUpdateInstalledText" Text="Installed: v5.0.1" Foreground="#CBD5E1" FontSize="9.5" Margin="0,0,8,0" />
                                                     <TextBlock x:Name="ProUpdateLatestText" Text="Latest: —" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" Margin="0,0,8,0" />
                                                     <TextBlock x:Name="ProUpdateLastCheckText" Text="Last check: Never" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" />
                                                 </WrapPanel>

@@ -43,7 +43,7 @@
                     </Grid>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock x:Name="BrandTitleText" Text="NOVA" FontSize="14.5" FontWeight="SemiBold" Foreground="#F8FAFC" />
-                        <TextBlock x:Name="BrandSubtitleText" Text="Workspace · v5.0" FontSize="10" Foreground="#94A3B8" />
+                        <TextBlock x:Name="BrandSubtitleText" Text="Workspace · v5.0.1" FontSize="10" Foreground="#94A3B8" />
                     </StackPanel>
                 </StackPanel>
 

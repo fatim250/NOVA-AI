@@ -123,33 +123,12 @@ public sealed class SettingsService
 
     public string GetApiKey()
     {
-        if (string.IsNullOrWhiteSpace(Current.EncryptedApiKeyBase64))
+        if (!string.IsNullOrWhiteSpace(Current.EncryptedApiKeyBase64))
         {
-            return Current.AiProvider switch
-            {
-                "Gemini" => Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? string.Empty,
-                "OpenAI" => Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? string.Empty,
-                _ => string.Empty
-            };
+            return UnsealApiKey(Current.EncryptedApiKeyBase64);
         }
 
-        try
-        {
-            var cipher = Convert.FromBase64String(Current.EncryptedApiKeyBase64);
-            var plain = NativeInterop.UnprotectBytes(cipher);
-            try
-            {
-                return Encoding.UTF8.GetString(plain);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(plain);
-            }
-        }
-        catch
-        {
-            return string.Empty;
-        }
+        return GetApiKeyForProvider(Current.AiProvider);
     }
 
     public bool HasApiKey => !string.IsNullOrWhiteSpace(GetApiKeyForProvider(Current.AiProvider));

@@ -163,8 +163,8 @@ export default function App() {
       });
       memoryManagerRef.current.addEntry({
         category: "projects",
-        title: "NOVA-AI v5.0.0 Premium",
-        content: "NOVA 5.0.0 Premium desktop application (NOVA.exe) with DPI clipping fix, dark-frame removal, compact smoked-glass pill, maximized-window Aurora Voice Orb tuck, Unified Workspace window, shared Nova.Core (.NET 8), safe legacy migration, and unified updater.",
+        title: "NOVA-AI v5.0.1 Hotfix",
+        content: "NOVA 5.0.1 desktop application (NOVA.exe) with native Gemini Live Voice (replacing Win+H), honest WinMM mic diagnostics, secure voice tool auditing, DPI clipping fix, compact smoked-glass pill, Aurora Voice Orb tuck, Unified Workspace window, Nova.Core (.NET 8), legacy migration, and verified unified updater.",
         source: "user_explicit",
         approvedByUser: true,
       });

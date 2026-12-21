@@ -21,29 +21,29 @@ test("Backend API routes: architecture, updates, providers, activity, memory sea
     assert.equal(archRes.status, 200);
     const archJson = (await archRes.json()) as { ok: boolean; version: string; diagnostics: { adaptation: { mode: string } } };
     assert.equal(archJson.ok, true);
-    assert.equal(archJson.version, "5.0.0");
+    assert.equal(archJson.version, "5.0.1");
     assert.ok(archJson.diagnostics.adaptation.mode);
 
     // 2. /api/notch/updates & /api/agent/capabilities & /api/providers/status
     const updRes = await fetch(`${baseUrl}/api/notch/updates`);
     assert.equal(updRes.status, 200);
     const updJson = (await updRes.json()) as { currentVersion: string; latestVersion: string; product: string; executable: string };
-    assert.equal(updJson.currentVersion, "5.0.0");
-    assert.equal(updJson.latestVersion, "5.0.0");
+    assert.equal(updJson.currentVersion, "5.0.1");
+    assert.equal(updJson.latestVersion, "5.0.1");
     assert.equal(updJson.product, "NOVA");
     assert.equal(updJson.executable, "NOVA.exe");
 
     const capRes = await fetch(`${baseUrl}/api/agent/capabilities`);
     assert.equal(capRes.status, 200);
     const capJson = (await capRes.json()) as { version: string; nativeWindowsExecution: boolean; liveModel: string };
-    assert.equal(capJson.version, "5.0.0");
+    assert.equal(capJson.version, "5.0.1");
     assert.equal(capJson.nativeWindowsExecution, false);
     assert.equal(capJson.liveModel, "gemini-4-live");
 
     const provRes = await fetch(`${baseUrl}/api/providers/status`);
     assert.equal(provRes.status, 200);
     const provJson = (await provRes.json()) as { version: string; providers: Array<{ id: string }> };
-    assert.equal(provJson.version, "5.0.0");
+    assert.equal(provJson.version, "5.0.1");
     assert.ok(provJson.providers.some((p) => p.id === "gemini"));
 
     // 2b. /api/unified/modules & /api/unified/migration-status

@@ -559,7 +559,7 @@ export const NovaSettingsSection: React.FC<NovaSettingsSectionProps> = ({
           </NovaSurface>
         )}
 
-        {/* 10. v5.0.0 Unified Feature Module Registry */}
+        {/* 10. v5.0.1 Unified Feature Module Registry */}
         {show("integrations") && <UnifiedModulesSettingsCard />}
       </div>
     </div>
@@ -607,7 +607,7 @@ const UnifiedModulesSettingsCard: React.FC = () => {
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Unified NOVA Modules (v5.0.0)
+            Unified NOVA Modules (v5.0.1)
           </h3>
           <p className="text-[11px] text-slate-400">
             Core modules stay locked on. Optional modules stop background activity when disabled.

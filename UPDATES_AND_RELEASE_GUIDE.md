@@ -1,6 +1,6 @@
 # NOVA-AI Built-In Update & Release Guide
 
-> **v5.0.0 Premium Edition Notice:** Unified **`NOVA.exe`** uses canonical product ID `"NOVA"` (`NOVA-v5.0.0-win-x64.zip` + `installer/NOVA-Setup.iss`). `NovaUpdateSecurity.ValidateProductLineage` and `NovaUpdater.exe` explicitly block legacy `WindowsNotch` or `WindowsNotchPro` packages from overwriting unified `NOVA.exe`.
+> **v5.0.1 Hotfix Notice:** Unified **`NOVA.exe`** uses canonical product ID `"NOVA"` (`NOVA-v5.0.1-win-x64.zip` + `NOVA-Setup-v5.0.1-win-x64.exe` via `installer/NOVA-Setup.iss`). Release publishing runs only on `refs/tags/v*` or manual `workflow_dispatch` with `publish_release: true` and never overwrites existing tags like `v5.0.0`. `NovaUpdateSecurity.ValidateProductLineage` and `NovaUpdater.exe` explicitly block legacy `WindowsNotch` or `WindowsNotchPro` packages from overwriting unified `NOVA.exe`.
 
 This guide documents how NOVA-AI's built-in in-application update system works and how maintainers publish compatible GitHub Releases for `fatim250/NOVA-AI`.
 

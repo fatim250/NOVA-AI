@@ -13,11 +13,12 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Nova.Core.Voice;
 using WindowsNotchPro.Services;
 
 namespace WindowsNotchPro;
 
-public enum ProInteractionState { Idle, Listening, Thinking, Speaking }
+public enum ProInteractionState { Idle, Connecting, Listening, Thinking, Speaking, Error, Disconnected }
 
 public partial class MainWindow : Window
 {
@@ -57,6 +58,7 @@ public partial class MainWindow : Window
     private readonly ContactsAndMessagingService _contactsService;
     private readonly PhoneLinkService _phoneLinkService;
     private readonly UserProfileService _userProfileService;
+    private readonly GeminiLiveVoiceService _liveVoice;
     private string? _activeApprovalHash;
     private bool _showingAutonomyHistory;
     private bool _syncingProAiUi;
@@ -67,6 +69,7 @@ public partial class MainWindow : Window
     private object? _sapiVoice;
     private Type? _sapiVoiceType;
     private bool _isListening;
+    private bool _isClosing;
     private bool _ttsMuted;
     private bool _isExpanded;
     private bool _isOrbTucked;
@@ -76,6 +79,9 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _patrolCts;
     private CancellationTokenSource? _aiRequestCts;
     private ProInteractionState _interactionState = ProInteractionState.Idle;
+    private double _liveAudioLevel;
+    private readonly System.Text.StringBuilder _liveInputTranscript = new();
+    private readonly System.Text.StringBuilder _liveOutputTranscript = new();
     private IntPtr _winEventHook;
     private NativeInterop.WinEventDelegate? _winEventDelegate;
     private UnifiedWorkspaceWindow? _workspaceWindow;
@@ -89,9 +95,6 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _orbEvalTimer = new();
     private int _focusSecondsRemaining = 25 * 60;
     private bool _focusRunning;
-
-    [DllImport("user32.dll")]
-    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
     private static readonly (Color Primary, Color Secondary)[] AuroraThemes =
     {
@@ -152,6 +155,11 @@ public partial class MainWindow : Window
         _contactsService = new ContactsAndMessagingService(unifiedDir);
         _phoneLinkService = new PhoneLinkService();
         _userProfileService = new UserProfileService(unifiedDir);
+        _liveVoice = new GeminiLiveVoiceService(_settingsService)
+        {
+            ToolExecutor = ExecuteAiToolAsync,
+        };
+        WireLiveVoiceEvents();
 
         _serviceContainer.RegisterSingleton(_settingsStore);
         _serviceContainer.RegisterSingleton(_settingsService);
@@ -164,6 +172,7 @@ public partial class MainWindow : Window
         _serviceContainer.RegisterSingleton(_contactsService);
         _serviceContainer.RegisterSingleton(_phoneLinkService);
         _serviceContainer.RegisterSingleton(_userProfileService);
+        _serviceContainer.RegisterSingleton(_liveVoice);
         _serviceContainer.RegisterSingleton(_moduleRegistry);
         InitializeUnifiedModules();
         _autonomyEngine = new NovaAutonomyEngine(
@@ -275,11 +284,12 @@ public partial class MainWindow : Window
             "system",
             "notch_started",
             "allowed",
-            $"NOVA v5.0 · Per-Monitor V2 DPI · Finish={_settings.GlassFinish} (Auto={_settings.AutoGlassFinish}) · OrbTuck={_settings.OrbTuckOnMaximize} · Companion={_companionServer.ListenUrl}");
+            $"NOVA v5.0.1 · Per-Monitor V2 DPI · LiveVoice=Gemini · Finish={_settings.GlassFinish} (Auto={_settings.AutoGlassFinish}) · OrbTuck={_settings.OrbTuckOnMaximize} · Companion={_companionServer.ListenUrl}");
     }
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _isClosing = true;
         SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
         NativeInterop.UnregisterEventHook(_winEventHook);
         _winEventHook = IntPtr.Zero;
@@ -287,6 +297,7 @@ public partial class MainWindow : Window
         _orbEvalTimer.Stop();
         CancelActiveAiRequest();
         StopKeepAwakePatrol();
+        _liveVoice.Dispose();
         _autonomyEngine.CancelActiveTask();
         _clockTimer.Stop();
         _auroraTimer.Stop();
@@ -522,17 +533,18 @@ public partial class MainWindow : Window
         _waveTimer.Interval = TimeSpan.FromMilliseconds(45);
         _waveTimer.Tick += (_, _) =>
         {
-            if (_interactionState is not (ProInteractionState.Listening or ProInteractionState.Speaking))
+            if (_interactionState is not (ProInteractionState.Connecting or ProInteractionState.Listening or ProInteractionState.Speaking))
             {
                 _waveTimer.Stop();
                 return;
             }
+            double amp = _liveVoice.IsActive ? Math.Max(0.18, _liveAudioLevel) : 0.72;
             double t = Environment.TickCount64 / (_interactionState == ProInteractionState.Speaking ? 110.0 : 165.0);
-            ProWaveScale1.ScaleY = 0.30 + Math.Abs(Math.Sin(t * 1.5)) * 0.70;
-            ProWaveScale2.ScaleY = 0.40 + Math.Abs(Math.Cos(t * 1.9)) * 0.60;
-            ProWaveScale3.ScaleY = 0.46 + Math.Abs(Math.Sin(t * 1.4 + 0.6)) * 0.54;
-            ProWaveScale4.ScaleY = 0.35 + Math.Abs(Math.Cos(t * 1.7 + 1.2)) * 0.65;
-            ProWaveScale5.ScaleY = 0.28 + Math.Abs(Math.Sin(t * 1.3 + 2.0)) * 0.70;
+            ProWaveScale1.ScaleY = Math.Clamp(0.22 + Math.Abs(Math.Sin(t * 1.5)) * 0.78 * amp, 0.22, 1.0);
+            ProWaveScale2.ScaleY = Math.Clamp(0.28 + Math.Abs(Math.Cos(t * 1.9)) * 0.72 * amp, 0.22, 1.0);
+            ProWaveScale3.ScaleY = Math.Clamp(0.32 + Math.Abs(Math.Sin(t * 1.4 + 0.6)) * 0.68 * amp, 0.22, 1.0);
+            ProWaveScale4.ScaleY = Math.Clamp(0.25 + Math.Abs(Math.Cos(t * 1.7 + 1.2)) * 0.75 * amp, 0.22, 1.0);
+            ProWaveScale5.ScaleY = Math.Clamp(0.22 + Math.Abs(Math.Sin(t * 1.3 + 2.0)) * 0.78 * amp, 0.22, 1.0);
         };
 
         _focusTimer.Interval = TimeSpan.FromSeconds(1);
@@ -705,9 +717,12 @@ public partial class MainWindow : Window
         var modeLabel = _coreOrchestrator?.CurrentRecommendation.Label ?? "Productivity";
         var stateLabel = state switch
         {
+            ProInteractionState.Connecting => "Connecting",
             ProInteractionState.Listening => "Listening",
             ProInteractionState.Thinking => "Thinking",
             ProInteractionState.Speaking => "Speaking",
+            ProInteractionState.Error => "Error",
+            ProInteractionState.Disconnected => "Disconnected",
             _ => "Idle",
         };
 
@@ -771,7 +786,7 @@ public partial class MainWindow : Window
 
         if (ProVoiceWavePanel is not null)
         {
-            bool showWave = state is ProInteractionState.Listening or ProInteractionState.Speaking;
+            bool showWave = state is ProInteractionState.Connecting or ProInteractionState.Listening or ProInteractionState.Speaking;
             ProVoiceWavePanel.Visibility = showWave ? Visibility.Visible : Visibility.Collapsed;
             if (showWave)
             {
@@ -780,7 +795,44 @@ public partial class MainWindow : Window
             else
             {
                 _waveTimer.Stop();
+                _liveAudioLevel = 0;
             }
+        }
+        UpdateMicButtonVisual(state);
+    }
+
+    private void UpdateMicButtonVisual(ProInteractionState state)
+    {
+        if (VoiceListenButton is not null)
+        {
+            VoiceListenButton.Content = state switch
+            {
+                ProInteractionState.Connecting => "Cancel",
+                ProInteractionState.Listening => "Stop",
+                ProInteractionState.Thinking => "Stop",
+                ProInteractionState.Speaking => "Stop",
+                ProInteractionState.Error => "Retry",
+                _ => "Mic",
+            };
+            VoiceListenButton.ToolTip = state switch
+            {
+                ProInteractionState.Connecting => "Cancel Gemini Live connection",
+                ProInteractionState.Listening => "Stop NOVA Live Voice session",
+                ProInteractionState.Thinking => "Stop NOVA Live Voice session",
+                ProInteractionState.Speaking => "Stop NOVA Live Voice session",
+                ProInteractionState.Error => "Retry NOVA Live Voice",
+                _ => "Start NOVA Gemini Live Voice (hands-free)",
+            };
+        }
+        if (CollapsedMicBtn is not null)
+        {
+            bool active = state is ProInteractionState.Connecting or ProInteractionState.Listening or ProInteractionState.Thinking or ProInteractionState.Speaking;
+            CollapsedMicBtn.Foreground = active
+                ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+                : (state == ProInteractionState.Error
+                    ? new SolidColorBrush(Color.FromRgb(251, 113, 133))
+                    : (Brush)FindResource("PrimaryTextBrush"));
+            CollapsedMicBtn.ToolTip = active ? "Stop NOVA Live Voice" : "Start NOVA Live Voice";
         }
     }
 
@@ -875,12 +927,28 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SpeakReply(string reply)
+    private void StopSapiSpeech()
     {
-        if (_ttsMuted || string.IsNullOrWhiteSpace(reply) || _sapiVoice is null || _sapiVoiceType is null) return;
+        if (_sapiVoice is null || _sapiVoiceType is null) return;
         try
         {
-            SetProInteractionState(ProInteractionState.Speaking);
+            _sapiVoiceType.InvokeMember(
+                "Speak",
+                BindingFlags.InvokeMethod,
+                null,
+                _sapiVoice,
+                new object[] { string.Empty, SapiSpeakAsyncPurge });
+        }
+        catch { }
+    }
+
+    private void SpeakReply(string reply)
+    {
+        // Never overlap SAPI TTS with an active Gemini Live native-audio voice session
+        if (_liveVoice.IsActive || _ttsMuted || string.IsNullOrWhiteSpace(reply) || _sapiVoice is null || _sapiVoiceType is null) return;
+        try
+        {
+            SetProInteractionState(ProInteractionState.Speaking, "Speaking · SAPI TTS");
             _sapiVoiceType.InvokeMember(
                 "Speak",
                 BindingFlags.InvokeMethod,
@@ -894,16 +962,123 @@ public partial class MainWindow : Window
         }
     }
 
+    private void WireLiveVoiceEvents()
+    {
+        _liveVoice.VoiceStateChanged += (state, detail) =>
+        {
+            if (_isClosing) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosing) return;
+                _isListening = state is NovaVoiceState.Connecting or NovaVoiceState.Listening or NovaVoiceState.Thinking or NovaVoiceState.Speaking;
+                var mapped = state switch
+                {
+                    NovaVoiceState.Connecting => ProInteractionState.Connecting,
+                    NovaVoiceState.Listening => ProInteractionState.Listening,
+                    NovaVoiceState.Thinking => ProInteractionState.Thinking,
+                    NovaVoiceState.Speaking => ProInteractionState.Speaking,
+                    NovaVoiceState.Error => ProInteractionState.Error,
+                    NovaVoiceState.Disconnected => ProInteractionState.Disconnected,
+                    _ => ProInteractionState.Idle,
+                };
+                SetProInteractionState(mapped, detail);
+                if (state == NovaVoiceState.Listening)
+                {
+                    ApplyAuroraTheme(Color.FromRgb(20, 184, 166), Color.FromRgb(56, 189, 248));
+                }
+                else if (state == NovaVoiceState.Error)
+                {
+                    ApplyAuroraTheme(Color.FromRgb(244, 63, 94), Color.FromRgb(249, 115, 22));
+                }
+                else if (state is NovaVoiceState.Disconnected or NovaVoiceState.Idle)
+                {
+                    ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
+                }
+            });
+        };
+
+        _liveVoice.AudioLevelChanged += level =>
+        {
+            if (_isClosing) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosing) return;
+                _liveAudioLevel = level;
+            });
+        };
+
+        _liveVoice.InputTranscriptDelta += delta =>
+        {
+            if (_isClosing || string.IsNullOrEmpty(delta)) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosing) return;
+                _liveInputTranscript.Append(delta);
+                RenderLiveVoiceTranscript();
+            });
+        };
+
+        _liveVoice.OutputTranscriptDelta += delta =>
+        {
+            if (_isClosing || string.IsNullOrEmpty(delta)) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosing) return;
+                _liveOutputTranscript.Append(delta);
+                RenderLiveVoiceTranscript();
+            });
+        };
+
+        _liveVoice.TurnCompleted += () =>
+        {
+            if (_isClosing) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosing) return;
+                RenderLiveVoiceTranscript();
+                // Clear transcript buffers cleanly for the next natural hands-free turn
+                _liveInputTranscript.Clear();
+                _liveOutputTranscript.Clear();
+            });
+        };
+
+        _liveVoice.ErrorOccurred += msg =>
+        {
+            if (_isClosing) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosing) return;
+                AssistantReplyText.Text = msg;
+                _notificationService.Enqueue("NOVA Voice", msg, "Voice", durationMs: 5200);
+            });
+        };
+    }
+
+    private void RenderLiveVoiceTranscript()
+    {
+        var you = _liveInputTranscript.ToString().Trim();
+        var nova = _liveOutputTranscript.ToString().Trim();
+        if (string.IsNullOrEmpty(you) && string.IsNullOrEmpty(nova)) return;
+
+        var lines = new System.Collections.Generic.List<string>(2);
+        if (!string.IsNullOrEmpty(you)) lines.Add($"You: {you}");
+        if (!string.IsNullOrEmpty(nova)) lines.Add($"{_commandParser.AssistantName}: {nova}");
+        AssistantReplyText.Text = string.Join("\n\n", lines);
+    }
+
     private async Task ExecuteUserPromptAsync(string prompt)
     {
         if (string.IsNullOrWhiteSpace(prompt)) return;
 
-        // Close Windows Voice Typing before speaking back so speaker audio never loops back into the mic
-        if (_isListening)
+        // If Gemini Live Voice is active, send typed prompt directly into the live session to avoid duplicate SAPI/REST replies
+        if (_liveVoice.IsConnected)
         {
-            _isListening = false;
-            VoiceListenButton.Content = "Mic";
-            ToggleWindowsVoiceTyping();
+            _liveInputTranscript.Clear();
+            _liveOutputTranscript.Clear();
+            _liveInputTranscript.Append(prompt.Trim());
+            RenderLiveVoiceTranscript();
+            await _liveVoice.SendTextMessageAsync(prompt);
+            return;
         }
 
         CancelActiveAiRequest();
@@ -1010,17 +1185,6 @@ public partial class MainWindow : Window
         }
 
         SpeakReply(result.Reply);
-    }
-
-    private static void ToggleWindowsVoiceTyping()
-    {
-        const byte vkLWin = 0x5B;
-        const byte vkH = 0x48;
-        const uint keyEventKeyUp = 0x0002;
-        keybd_event(vkLWin, 0, 0, UIntPtr.Zero);
-        keybd_event(vkH, 0, 0, UIntPtr.Zero);
-        keybd_event(vkH, 0, keyEventKeyUp, UIntPtr.Zero);
-        keybd_event(vkLWin, 0, keyEventKeyUp, UIntPtr.Zero);
     }
 
     private void SetKeepAwake(bool enabled)
@@ -1195,32 +1359,73 @@ public partial class MainWindow : Window
         await ExecuteUserPromptAsync(text);
     }
 
-    private void VoiceListen_Click(object sender, RoutedEventArgs e)
+    private async void VoiceListen_Click(object sender, RoutedEventArgs e)
     {
-        _isListening = !_isListening;
-        if (_isListening)
+        if (_isClosing) return;
+
+        // Clicking Mic while connecting or live cleanly stops/cancels NOVA's own voice session
+        if (_liveVoice.IsActive)
         {
-            if (!_isExpanded) SetExpanded(true);
-            // Stop any active SAPI playback before opening microphone so TTS never echoes into voice input
-            if (_sapiVoice is not null && _sapiVoiceType is not null)
-            {
-                try
-                {
-                    _sapiVoiceType.InvokeMember("Speak", BindingFlags.InvokeMethod, null, _sapiVoice, new object[] { string.Empty, SapiSpeakAsyncPurge });
-                }
-                catch { }
-            }
-            CommandInputBox.Focus();
-            VoiceListenButton.Content = "Listening";
-            SetProInteractionState(ProInteractionState.Listening, "Listening · Speak & press Enter");
-            ApplyAuroraTheme(Color.FromRgb(20, 184, 166), Color.FromRgb(56, 189, 248));
-            ToggleWindowsVoiceTyping();
+            _liveVoice.Stop();
+            _isListening = false;
+            SetProInteractionState(ProInteractionState.Disconnected, "Voice stopped · Ready");
+            return;
         }
-        else
+
+        if (!_isExpanded) SetExpanded(true);
+        StopSapiSpeech();
+        CancelActiveAiRequest();
+
+        bool voiceModEnabled = _moduleRegistry.IsModuleEnabled("voice");
+        var geminiKey = _settingsService.GetApiKeyForProvider("Gemini");
+        var check = NovaVoiceDiagnostics.CheckLaunchEligibility(
+            _settingsService.Current.AiProvider,
+            geminiKey,
+            liveVoiceEnabled: voiceModEnabled);
+
+        if (!check.CanStartImmediately)
         {
-            VoiceListenButton.Content = "Mic";
-            SetProInteractionState(ProInteractionState.Idle);
-            ToggleWindowsVoiceTyping();
+            if (check.Status == NovaVoiceLaunchEligibility.NonGeminiWithSavedKey)
+            {
+                var useSavedGemini = MessageBox.Show(
+                    $"{check.Message}\n\n" +
+                    "Click Yes to start hands-free NOVA Live Voice using your saved encrypted Gemini key, " +
+                    "or No to keep using your current provider with typed commands and SAPI TTS.",
+                    "NOVA Live Voice",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information,
+                    MessageBoxResult.Yes);
+                if (useSavedGemini != MessageBoxResult.Yes)
+                {
+                    AssistantReplyText.Text = $"{check.Message}\n{check.SuggestedFallback}";
+                    SetProInteractionState(ProInteractionState.Idle, "Typed chat + SAPI TTS ready");
+                    CommandInputBox.Focus();
+                    return;
+                }
+            }
+            else
+            {
+                AssistantReplyText.Text = $"{check.Message}\n{check.SuggestedFallback}";
+                SetProInteractionState(ProInteractionState.Error, check.Message);
+                _notificationService.Enqueue("NOVA Voice", check.Message, "Voice", durationMs: 4800);
+                return;
+            }
+        }
+
+        _liveInputTranscript.Clear();
+        _liveOutputTranscript.Clear();
+        AssistantReplyText.Text = "Connecting to NOVA Gemini Live Voice (16 kHz mic → 24 kHz natural voice)...";
+        SetProInteractionState(ProInteractionState.Connecting, "Connecting to Gemini Live Voice...");
+
+        var started = await _liveVoice.StartLiveAsync();
+        if (!started && !_isClosing)
+        {
+            _isListening = false;
+            // Error state and diagnostic message are already surfaced via ErrorOccurred / VoiceStateChanged
+            if (_interactionState == ProInteractionState.Connecting)
+            {
+                SetProInteractionState(ProInteractionState.Idle, "Disconnected · Ready");
+            }
         }
     }
 
@@ -1779,6 +1984,7 @@ public partial class MainWindow : Window
                 "writing_assistant" => () => _writingAssistant.IsEnabled = false,
                 "phone_link" => () => _phoneLinkService.Stop(),
                 "screen_watcher" => () => _contextIntelligence.StopCapture(),
+                "voice" => () => _liveVoice.Stop(),
                 _ => null,
             };
 

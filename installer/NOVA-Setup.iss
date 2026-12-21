@@ -1,15 +1,17 @@
-; NOVA 5.0.0 Premium Edition — Per-User Windows Installer (Inno Setup 6+)
-; Builds ONE official installer: NOVA-Setup-v5.0.0-win-x64.exe
+; NOVA 5.0.1 Hotfix Edition — Per-User Windows Installer (Inno Setup 6+)
+; Builds ONE official installer: NOVA-Setup-v5.0.1-win-x64.exe
 ; Installs unified NOVA.exe + NovaUpdater.exe without requiring admin elevation.
 ; Preserves %LocalAppData%\NOVA user settings, encrypted keys, and memories on upgrade/uninstall.
 
 #define MyAppName "NOVA"
-#define MyAppVersion "5.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "5.0.1"
+#endif
 #define MyAppPublisher "NOVA-AI Contributors"
 #define MyAppURL "https://github.com/fatim250/NOVA-AI"
 #define MyAppExeName "NOVA.exe"
 #ifndef SourceDistDir
-  #define SourceDistDir "..\dist\NOVA-v5.0.0-win-x64"
+  #define SourceDistDir "..\dist\NOVA-v5.0.1-win-x64"
 #endif
 
 [Setup]
@@ -48,7 +50,7 @@ Source: "{#SourceDistDir}\NOVA.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDistDir}\NovaUpdater.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDistDir}\icon.ico"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDistDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#SourceDistDir}\RELEASE_NOTES_v5.0.0.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDistDir}\RELEASE_NOTES_v5.0.1.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDistDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]

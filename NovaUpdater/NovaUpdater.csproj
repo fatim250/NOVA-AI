@@ -7,9 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>NovaUpdater</AssemblyName>
     <RootNamespace>NovaUpdater</RootNamespace>
-    <Version>5.0.0</Version>
-    <AssemblyVersion>5.0.0.0</AssemblyVersion>
-    <FileVersion>5.0.0.0</FileVersion>
+    <Version>5.0.1</Version>
+    <AssemblyVersion>5.0.1.0</AssemblyVersion>
+    <FileVersion>5.0.1.0</FileVersion>
     <Product>NOVA-AI Updater</Product>
     <Company>NOVA-AI Contributors</Company>
     <ApplicationManifest>app.manifest</ApplicationManifest>

@@ -609,7 +609,7 @@ export const NovaMessagingCenter: React.FC<NovaMessagingCenterProps> = ({
           <div className="flex items-center gap-2">
             <MessageSquare className="w-4 h-4 text-sky-400" />
             <h2 className="text-base font-semibold text-white">
-              NOVA Messaging Center (v5.0.0)
+              NOVA Messaging Center (v5.0.1)
             </h2>
           </div>
           <p className="text-xs text-slate-400 mt-1">

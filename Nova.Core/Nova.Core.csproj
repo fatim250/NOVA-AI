@@ -6,10 +6,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Nova.Core</AssemblyName>
     <RootNamespace>Nova.Core</RootNamespace>
-    <Version>5.0.0</Version>
-    <AssemblyVersion>5.0.0.0</AssemblyVersion>
-    <FileVersion>5.0.0.0</FileVersion>
-    <InformationalVersion>5.0.0-premium</InformationalVersion>
+    <Version>5.0.1</Version>
+    <AssemblyVersion>5.0.1.0</AssemblyVersion>
+    <FileVersion>5.0.1.0</FileVersion>
+    <InformationalVersion>5.0.1-hotfix</InformationalVersion>
     <Product>NOVA Core</Product>
     <Company>NOVA-AI Contributors</Company>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

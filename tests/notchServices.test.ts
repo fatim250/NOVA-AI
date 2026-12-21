@@ -402,14 +402,14 @@ test("WindowsNotchPro native package: synced files exist, stay zero-NuGet, and e
   assert.ok(mainCs.includes("SystemEvents.UserPreferenceChanged"));
 });
 
-test("v5.0.0 release metadata: Premium NOVA workflow, single official package, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
+test("v5.0.1 release metadata: NOVA hotfix workflow, single official package, SafeAppManager, Chrome Local State profiles, CDP/Vision DM Copilot & release notes", () => {
   const repoRoot = process.cwd();
   const winRoot = path.join(repoRoot, "WindowsNotch");
   const proRoot = path.join(repoRoot, "WindowsNotchPro");
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "5.0.0");
-  assert.equal(NOVA_APP_VERSION, "5.0.0");
+  assert.equal(pkg.version, "5.0.1");
+  assert.equal(NOVA_APP_VERSION, "5.0.1");
 
   const csproj = fs.readFileSync(path.join(winRoot, "WindowsNotch.csproj"), "utf8");
   assert.ok(csproj.includes("<Version>4.5.0</Version>")); // preserved legacy edition
@@ -418,19 +418,19 @@ test("v5.0.0 release metadata: Premium NOVA workflow, single official package, S
   const proCsproj = fs.readFileSync(path.join(proRoot, "WindowsNotchPro.csproj"), "utf8");
   assert.ok(proCsproj.includes("<AssemblyName>NOVA</AssemblyName>"));
   assert.ok(proCsproj.includes("<Product>NOVA</Product>"));
-  assert.ok(proCsproj.includes("<Version>5.0.0</Version>"));
-  assert.ok(proCsproj.includes("<AssemblyVersion>5.0.0.0</AssemblyVersion>"));
-  assert.ok(proCsproj.includes("<FileVersion>5.0.0.0</FileVersion>"));
+  assert.ok(proCsproj.includes("<Version>5.0.1</Version>"));
+  assert.ok(proCsproj.includes("<AssemblyVersion>5.0.1.0</AssemblyVersion>"));
+  assert.ok(proCsproj.includes("<FileVersion>5.0.1.0</FileVersion>"));
   assert.equal(proCsproj.includes("<PackageReference"), false, "WindowsNotchPro.csproj must stay zero-NuGet");
 
   const proManifest = fs.readFileSync(path.join(proRoot, "app.manifest"), "utf8");
-  assert.ok(proManifest.includes('version="5.0.0.0"'));
+  assert.ok(proManifest.includes('version="5.0.1.0"'));
   assert.ok(proManifest.includes('name="NOVA.app"'));
 
   const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/build-windows-release.yml"), "utf8");
-  assert.ok(workflow.includes("NOVA-v5.0.0-win-x64"));
-  assert.ok(workflow.includes("RELEASE_TAG: v5.0.0"));
-  assert.ok(workflow.includes("RELEASE_NOTES_v5.0.0.md"));
+  assert.ok(workflow.includes("NOVA-v5.0.1-win-x64"));
+  assert.ok(workflow.includes("RELEASE_TAG: v5.0.1"));
+  assert.ok(workflow.includes("RELEASE_NOTES_v5.0.1.md"));
   assert.ok(workflow.includes("softprops/action-gh-release@v2"));
   assert.ok(workflow.includes("make_latest:"));
   assert.ok(workflow.includes("WindowsNotchPro\\WindowsNotchPro.csproj"));
@@ -611,7 +611,12 @@ test("v5.0.0 release metadata: Premium NOVA workflow, single official package, S
   assert.equal(
     fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v5.0.0.md")),
     true,
-    "RELEASE_NOTES_v5.0.0.md must exist at repository root"
+    "RELEASE_NOTES_v5.0.0.md must be preserved at repository root"
+  );
+  assert.equal(
+    fs.existsSync(path.join(repoRoot, "RELEASE_NOTES_v5.0.1.md")),
+    true,
+    "RELEASE_NOTES_v5.0.1.md must exist at repository root"
   );
 
   // Anti-freeze / "Not Responding" regression guards
@@ -2106,7 +2111,7 @@ test("Phase 3 dual-app native WPF parity, zero duplicate C# public types, and se
   assert.ok(serverTs.includes('app.post("/api/providers/test"'));
   assert.ok(serverTs.includes('app.post("/api/phase3/context-assist"'));
   assert.ok(serverTs.includes('app.post("/api/phase3/document-analyze"'));
-  assert.ok(serverTs.includes('version: "5.0.0"'));
+  assert.ok(serverTs.includes('version: "5.0.1"'));
 
   const workspaceTsx = fs.readFileSync(path.join(repoRoot, "src/components/NovaWorkspacePanel.tsx"), "utf8");
   assert.equal(workspaceTsx.includes('type="password"'), false, "Web UI must never render API key password inputs");
@@ -3883,7 +3888,7 @@ test("NOVA 4.5: Shared zero-NuGet Nova.Core, WindowsNotch/Pro parity, Privacy Po
   }
 });
 
-test("NOVA 5.0.0 Premium Edition: DI container, module registry, legacy migration, migrated services, lineage guard & installer", () => {
+test("NOVA 5.0.1 Unified Edition: DI container, module registry, legacy migration, migrated services, lineage guard & installer", () => {
   const repoRoot = process.cwd();
   const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 
@@ -3912,8 +3917,8 @@ test("NOVA 5.0.0 Premium Edition: DI container, module registry, legacy migratio
   const allowDep = toggleUnifiedModule(mods, "context_awareness", false);
   assert.equal(allowDep.ok, true);
 
-  // 2. Nova.Core v5.0.0 modules, DI container, migration service & product lineage guard
-  assert.ok(read("Nova.Core/Nova.Core.csproj").includes("<Version>5.0.0</Version>"));
+  // 2. Nova.Core v5.0.1 modules, DI container, migration service & product lineage guard
+  assert.ok(read("Nova.Core/Nova.Core.csproj").includes("<Version>5.0.1</Version>"));
   assert.ok(read("Nova.Core/Modules/NovaModuleSystem.cs").includes("class NovaServiceContainer"));
   assert.ok(read("Nova.Core/Modules/NovaModuleSystem.cs").includes("class NovaModuleRegistry"));
   assert.ok(read("Nova.Core/Migration/NovaLegacyMigrationService.cs").includes("CreateTimestampedBackup"));
@@ -3942,7 +3947,52 @@ test("NOVA 5.0.0 Premium Edition: DI container, module registry, legacy migratio
   assert.equal(fs.existsSync(path.join(repoRoot, "installer/NOVA-Setup.iss")), true);
   assert.equal(fs.existsSync(path.join(repoRoot, "WindowsNotch/README_LEGACY.md")), true);
   assert.equal(fs.existsSync(path.join(repoRoot, "docs/NOVA_4_6_UNIFIED_ARCHITECTURE.md")), true);
-  assert.ok(read("build_windows_exe.bat").includes('VERSION=5.0.0'));
+  assert.ok(read("build_windows_exe.bat").includes('VERSION=5.0.1'));
+});
+
+test("NOVA v5.0.1 voice integration, WinMM diagnostics, honest audit logging & safe release workflow", () => {
+  const repoRoot = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+
+  // 1. Native MainWindow replaces Win+H voice typing with GeminiLiveVoiceService
+  const mainCs = read("WindowsNotchPro/MainWindow.xaml.cs");
+  assert.equal(mainCs.includes("ToggleWindowsVoiceTyping"), false, "Win+H ToggleWindowsVoiceTyping must be removed");
+  assert.ok(mainCs.includes("new GeminiLiveVoiceService(_settingsService)"));
+  assert.ok(mainCs.includes("ToolExecutor = ExecuteAiToolAsync"));
+  assert.ok(mainCs.includes("Dispatcher.BeginInvoke"));
+  assert.ok(mainCs.includes("_liveVoice.Dispose()"));
+  assert.ok(mainCs.includes("NovaVoiceDiagnostics.CheckLaunchEligibility"));
+
+  // 2. GeminiLiveVoiceService uses encrypted Gemini key, header auth, strict mic-open gate & honest audit status
+  const voiceCs = read("WindowsNotchPro/Services/GeminiLiveVoiceService.cs");
+  assert.ok(voiceCs.includes('GetApiKeyForProvider("Gemini")'));
+  assert.ok(voiceCs.includes('SetRequestHeader("x-goog-api-key"'));
+  assert.equal(voiceCs.includes("?key="), false, "Must never pass API key in WebSocket query string");
+  assert.ok(voiceCs.includes("NovaVoiceDiagnostics.ClassifyToolAuditStatus"));
+  assert.ok(voiceCs.includes("NovaVoiceStateTracker"));
+
+  // 3. WinMmAudioIO checks device count, native errors & mid-session disconnects
+  const audioCs = read("WindowsNotchPro/Services/WinMmAudioIO.cs");
+  assert.ok(audioCs.includes("waveInGetNumDevs"));
+  assert.ok(audioCs.includes("waveInGetErrorTextW"));
+  assert.ok(audioCs.includes("WimClose"));
+  assert.ok(audioCs.includes("RecordingFailed"));
+
+  // 4. Core contracts, xUnit tests & parity audit doc exist
+  assert.equal(fs.existsSync(path.join(repoRoot, "Nova.Core/Voice/NovaVoiceContracts.cs")), true);
+  assert.equal(fs.existsSync(path.join(repoRoot, "tests/Nova.Core.Tests/NovaVoiceTests.cs")), true);
+  assert.equal(fs.existsSync(path.join(repoRoot, "docs/NOVA_5_0_1_VOICE_AND_PARITY_AUDIT.md")), true);
+
+  // 5. Release workflow blocks publish on ordinary pushes, guards against overwriting existing tags & verifies installer assets
+  const workflow = read(".github/workflows/build-windows-release.yml");
+  assert.ok(workflow.includes("Guard Against Overwriting Existing GitHub Release"));
+  assert.ok(workflow.includes("Ensure Inno Setup Compiler (iscc) Is Installed"));
+  assert.ok(workflow.includes("Verify Every Advertised Release Asset Exists"));
+  assert.ok(workflow.includes("publish_release"));
+  assert.ok(workflow.includes('$env:GITHUB_REF -like "refs/tags/v*"'));
+  assert.ok(workflow.includes("steps.meta.outputs.should_publish == 'true'"));
+  assert.ok(workflow.includes("NOVA-Setup-v"));
+  assert.ok(workflow.includes("REQUIRE_INSTALLER: \"true\""));
 });
 
 

@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 
-set "VERSION=5.0.0"
+set "VERSION=5.0.1"
 set "RELEASE_NAME=NOVA-v%VERSION%-win-x64"
 set "RELEASE_DIR=%~dp0%RELEASE_NAME%"
 set "RELEASE_ZIP=%~dp0%RELEASE_NAME%.zip"
@@ -51,7 +51,7 @@ copy /Y "%~dp0_stage_nova\NOVA.exe" "%RELEASE_DIR%\NOVA.exe" >nul
 copy /Y "%~dp0_stage_updater\NovaUpdater.exe" "%RELEASE_DIR%\NovaUpdater.exe" >nul
 if exist "%~dp0WindowsNotchPro\icon.ico" copy /Y "%~dp0WindowsNotchPro\icon.ico" "%RELEASE_DIR%\icon.ico" >nul
 if exist "%~dp0LICENSE" copy /Y "%~dp0LICENSE" "%RELEASE_DIR%\LICENSE" >nul
-if exist "%~dp0RELEASE_NOTES_v5.0.0.md" copy /Y "%~dp0RELEASE_NOTES_v5.0.0.md" "%RELEASE_DIR%\RELEASE_NOTES_v5.0.0.md" >nul
+if exist "%~dp0RELEASE_NOTES_v5.0.1.md" copy /Y "%~dp0RELEASE_NOTES_v5.0.1.md" "%RELEASE_DIR%\RELEASE_NOTES_v5.0.1.md" >nul
 if exist "%~dp0_stage_nova" rmdir /s /q "%~dp0_stage_nova"
 if exist "%~dp0_stage_updater" rmdir /s /q "%~dp0_stage_updater"
 

@@ -1,16 +1,23 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Nova.Core.Voice;
 
 namespace WindowsNotchPro.Services;
 
 /// <summary>
 /// Zero-NuGet native Windows Multimedia (winmm.dll) 16-bit PCM microphone recorder (16kHz mono)
 /// and real-time streaming audio player (24kHz mono) for Gemini Live Voice.
+/// Includes full device enumeration, MMRESULT diagnostics, mid-session disconnect handling,
+/// safe buffer cleanup, and zero leaks on initialization failures.
 /// </summary>
-public sealed class PcmAudioRecorder : IDisposable
+public sealed class PcmAudioRecorder : INovaAudioRecorder
 {
     private const uint CallbackFunction = 0x00030000;
+    private const uint WimClose = 0x3BF;
     private const uint WimData = 0x3C0;
     private const int BufferCount = 4;
     private const int ChunkBytes = 3200; // 100ms of 16kHz 16-bit mono PCM
@@ -43,6 +50,10 @@ public sealed class PcmAudioRecorder : IDisposable
     }
 
     [DllImport("winmm.dll")]
+    private static extern int waveInGetNumDevs();
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+    private static extern int waveInGetErrorTextW(int mmrError, StringBuilder pszText, uint cchText);
+    [DllImport("winmm.dll")]
     private static extern int waveInOpen(out IntPtr phwi, uint uDeviceID, ref WaveFormatEx pwfx, WaveInProc dwCallback, IntPtr dwInstance, uint fdwOpen);
     [DllImport("winmm.dll")]
     private static extern int waveInPrepareHeader(IntPtr hwi, IntPtr pwh, uint cbwh);
@@ -62,15 +73,40 @@ public sealed class PcmAudioRecorder : IDisposable
     private readonly IntPtr[] _hdrPtrs = new IntPtr[BufferCount];
     private readonly IntPtr[] _dataPtrs = new IntPtr[BufferCount];
     private volatile bool _running;
+    private volatile bool _stoppingIntentionally;
     private readonly object _sync = new();
 
+    public NovaMicOpenDiagnostic LastDiagnostic { get; private set; } = NovaMicOpenDiagnostic.Ok();
     public event Action<byte[]>? AudioChunkAvailable;
+    public event Action<NovaMicOpenDiagnostic>? RecordingFailed;
 
-    public bool Start(int sampleRate = 16000)
+    public bool Start(int sampleRate = 16000) => Open(sampleRate).Succeeded;
+
+    public NovaMicOpenDiagnostic Open(int sampleRate = 16000)
     {
         lock (_sync)
         {
-            if (_running) return true;
+            if (_running) return NovaMicOpenDiagnostic.Ok();
+            _stoppingIntentionally = false;
+
+            int devCount;
+            try
+            {
+                devCount = waveInGetNumDevs();
+            }
+            catch (Exception ex)
+            {
+                var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(0, NovaVoiceDiagnostics.MmSysErrNoDriver, ex.Message);
+                LastDiagnostic = diag;
+                return diag;
+            }
+
+            if (devCount <= 0)
+            {
+                var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(0, NovaVoiceDiagnostics.MmSysErrBadDeviceId);
+                LastDiagnostic = diag;
+                return diag;
+            }
 
             var fmt = new WaveFormatEx
             {
@@ -85,10 +121,33 @@ public sealed class PcmAudioRecorder : IDisposable
 
             _callback = OnWaveInCallback;
             const uint waveMapper = 0xFFFFFFFF;
-            int rc = waveInOpen(out _hWaveIn, waveMapper, ref fmt, _callback, IntPtr.Zero, CallbackFunction);
+            int rc;
+            try
+            {
+                rc = waveInOpen(out _hWaveIn, waveMapper, ref fmt, _callback, IntPtr.Zero, CallbackFunction);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                var diag = NovaVoiceDiagnostics.CreatePermissionDeniedDiagnostic(ex.Message);
+                LastDiagnostic = diag;
+                _callback = null;
+                return diag;
+            }
+            catch (Exception ex)
+            {
+                var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(devCount, NovaVoiceDiagnostics.MmSysErrError, ex.Message);
+                LastDiagnostic = diag;
+                _callback = null;
+                return diag;
+            }
+
             if (rc != 0 || _hWaveIn == IntPtr.Zero)
             {
-                return false;
+                var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(devCount, rc == 0 ? NovaVoiceDiagnostics.MmSysErrError : rc, GetErrorText(rc));
+                LastDiagnostic = diag;
+                _hWaveIn = IntPtr.Zero;
+                _callback = null;
+                return diag;
             }
 
             uint hdrSize = (uint)Marshal.SizeOf<WaveHdr>();
@@ -103,22 +162,60 @@ public sealed class PcmAudioRecorder : IDisposable
                     dwBufferLength = ChunkBytes
                 };
                 Marshal.StructureToPtr(hdr, _hdrPtrs[i], false);
-                waveInPrepareHeader(_hWaveIn, _hdrPtrs[i], hdrSize);
-                waveInAddBuffer(_hWaveIn, _hdrPtrs[i], hdrSize);
+
+                int prepRc = waveInPrepareHeader(_hWaveIn, _hdrPtrs[i], hdrSize);
+                if (prepRc != 0)
+                {
+                    var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(devCount, prepRc, GetErrorText(prepRc));
+                    LastDiagnostic = diag;
+                    CleanupHandlesLocked();
+                    return diag;
+                }
+
+                int addRc = waveInAddBuffer(_hWaveIn, _hdrPtrs[i], hdrSize);
+                if (addRc != 0)
+                {
+                    var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(devCount, addRc, GetErrorText(addRc));
+                    LastDiagnostic = diag;
+                    CleanupHandlesLocked();
+                    return diag;
+                }
             }
 
             _running = true;
-            if (waveInStart(_hWaveIn) != 0)
+            int startRc = waveInStart(_hWaveIn);
+            if (startRc != 0)
             {
-                Stop();
-                return false;
+                var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(devCount, startRc, GetErrorText(startRc));
+                LastDiagnostic = diag;
+                _running = false;
+                CleanupHandlesLocked();
+                return diag;
             }
-            return true;
+
+            LastDiagnostic = NovaMicOpenDiagnostic.Ok();
+            return LastDiagnostic;
         }
     }
 
     private void OnWaveInCallback(IntPtr hwi, uint uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2)
     {
+        if (uMsg == WimClose)
+        {
+            if (_running && !_stoppingIntentionally)
+            {
+                _running = false;
+                var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(0, NovaVoiceDiagnostics.MmSysErrBadDeviceId, "device closed", wasStreaming: true);
+                LastDiagnostic = diag;
+                _ = Task.Run(() =>
+                {
+                    Stop();
+                    RecordingFailed?.Invoke(diag);
+                });
+            }
+            return;
+        }
+
         if (uMsg != WimData || !_running || dwParam1 == IntPtr.Zero) return;
 
         try
@@ -131,14 +228,35 @@ public sealed class PcmAudioRecorder : IDisposable
                 AudioChunkAvailable?.Invoke(bytes);
             }
 
-            if (_running && _hWaveIn != IntPtr.Zero)
+            if (_running && !_stoppingIntentionally && _hWaveIn != IntPtr.Zero)
             {
-                waveInAddBuffer(_hWaveIn, dwParam1, (uint)Marshal.SizeOf<WaveHdr>());
+                int rc = waveInAddBuffer(_hWaveIn, dwParam1, (uint)Marshal.SizeOf<WaveHdr>());
+                if (rc != 0 && _running && !_stoppingIntentionally)
+                {
+                    _running = false;
+                    var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(0, rc, GetErrorText(rc), wasStreaming: true);
+                    LastDiagnostic = diag;
+                    _ = Task.Run(() =>
+                    {
+                        Stop();
+                        RecordingFailed?.Invoke(diag);
+                    });
+                }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore shutdown races
+            if (_running && !_stoppingIntentionally)
+            {
+                _running = false;
+                var diag = NovaVoiceDiagnostics.DiagnoseWaveInError(0, NovaVoiceDiagnostics.MmSysErrError, ex.Message, wasStreaming: true);
+                LastDiagnostic = diag;
+                _ = Task.Run(() =>
+                {
+                    Stop();
+                    RecordingFailed?.Invoke(diag);
+                });
+            }
         }
     }
 
@@ -146,36 +264,71 @@ public sealed class PcmAudioRecorder : IDisposable
     {
         lock (_sync)
         {
+            _stoppingIntentionally = true;
             _running = false;
-            if (_hWaveIn != IntPtr.Zero)
+            CleanupHandlesLocked();
+        }
+    }
+
+    private void CleanupHandlesLocked()
+    {
+        if (_hWaveIn != IntPtr.Zero)
+        {
+            try { waveInReset(_hWaveIn); } catch { }
+            uint hdrSize = (uint)Marshal.SizeOf<WaveHdr>();
+            for (int i = 0; i < BufferCount; i++)
             {
-                waveInReset(_hWaveIn);
-                uint hdrSize = (uint)Marshal.SizeOf<WaveHdr>();
-                for (int i = 0; i < BufferCount; i++)
+                if (_hdrPtrs[i] != IntPtr.Zero)
                 {
-                    if (_hdrPtrs[i] != IntPtr.Zero)
-                    {
-                        waveInUnprepareHeader(_hWaveIn, _hdrPtrs[i], hdrSize);
-                        Marshal.FreeHGlobal(_hdrPtrs[i]);
-                        _hdrPtrs[i] = IntPtr.Zero;
-                    }
-                    if (_dataPtrs[i] != IntPtr.Zero)
-                    {
-                        Marshal.FreeHGlobal(_dataPtrs[i]);
-                        _dataPtrs[i] = IntPtr.Zero;
-                    }
+                    try { waveInUnprepareHeader(_hWaveIn, _hdrPtrs[i], hdrSize); } catch { }
+                    Marshal.FreeHGlobal(_hdrPtrs[i]);
+                    _hdrPtrs[i] = IntPtr.Zero;
                 }
-                waveInClose(_hWaveIn);
-                _hWaveIn = IntPtr.Zero;
+                if (_dataPtrs[i] != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(_dataPtrs[i]);
+                    _dataPtrs[i] = IntPtr.Zero;
+                }
             }
-            _callback = null;
+            try { waveInClose(_hWaveIn); } catch { }
+            _hWaveIn = IntPtr.Zero;
+        }
+        else
+        {
+            for (int i = 0; i < BufferCount; i++)
+            {
+                if (_hdrPtrs[i] != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(_hdrPtrs[i]);
+                    _hdrPtrs[i] = IntPtr.Zero;
+                }
+                if (_dataPtrs[i] != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(_dataPtrs[i]);
+                    _dataPtrs[i] = IntPtr.Zero;
+                }
+            }
+        }
+        _callback = null;
+    }
+
+    private static string GetErrorText(int mmResult)
+    {
+        try
+        {
+            var sb = new StringBuilder(256);
+            return waveInGetErrorTextW(mmResult, sb, (uint)sb.Capacity) == 0 ? sb.ToString() : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 
     public void Dispose() => Stop();
 }
 
-public sealed class PcmAudioPlayer : IDisposable
+public sealed class PcmAudioPlayer : INovaAudioPlayer
 {
     private const uint CallbackFunction = 0x00030000;
     private const uint WomDone = 0x3BD;
@@ -225,14 +378,16 @@ public sealed class PcmAudioPlayer : IDisposable
     private readonly ConcurrentQueue<(IntPtr Hdr, IntPtr Data)> _completed = new();
     private readonly object _sync = new();
     private int _pendingBuffers;
+    private bool _disposed;
 
-    public bool IsPlaying => _pendingBuffers > 0;
+    public bool IsPlaying => Volatile.Read(ref _pendingBuffers) > 0;
     public event Action? PlaybackDrained;
 
     public bool Open(int sampleRate = 24000)
     {
         lock (_sync)
         {
+            if (_disposed) return false;
             if (_hWaveOut != IntPtr.Zero) return true;
 
             var fmt = new WaveFormatEx
@@ -249,7 +404,13 @@ public sealed class PcmAudioPlayer : IDisposable
             _callback = OnWaveOutCallback;
             const uint waveMapper = 0xFFFFFFFF;
             int rc = waveOutOpen(out _hWaveOut, waveMapper, ref fmt, _callback, IntPtr.Zero, CallbackFunction);
-            return rc == 0 && _hWaveOut != IntPtr.Zero;
+            if (rc != 0 || _hWaveOut == IntPtr.Zero)
+            {
+                _hWaveOut = IntPtr.Zero;
+                _callback = null;
+                return false;
+            }
+            return true;
         }
     }
 
@@ -259,6 +420,7 @@ public sealed class PcmAudioPlayer : IDisposable
 
         lock (_sync)
         {
+            if (_disposed) return;
             ReclaimCompletedLocked();
             if (_hWaveOut == IntPtr.Zero && !Open()) return;
 
@@ -282,6 +444,7 @@ public sealed class PcmAudioPlayer : IDisposable
             }
             else
             {
+                try { waveOutUnprepareHeader(_hWaveOut, hdrPtr, hdrSize); } catch { }
                 Marshal.FreeHGlobal(hdrPtr);
                 Marshal.FreeHGlobal(dataPtr);
             }
@@ -294,9 +457,10 @@ public sealed class PcmAudioPlayer : IDisposable
         {
             if (_hWaveOut != IntPtr.Zero)
             {
-                waveOutReset(_hWaveOut);
+                try { waveOutReset(_hWaveOut); } catch { }
                 ReclaimCompletedLocked();
             }
+            System.Threading.Interlocked.Exchange(ref _pendingBuffers, 0);
         }
     }
 
@@ -323,7 +487,7 @@ public sealed class PcmAudioPlayer : IDisposable
         {
             if (_hWaveOut != IntPtr.Zero && item.Hdr != IntPtr.Zero)
             {
-                waveOutUnprepareHeader(_hWaveOut, item.Hdr, hdrSize);
+                try { waveOutUnprepareHeader(_hWaveOut, item.Hdr, hdrSize); } catch { }
             }
             if (item.Hdr != IntPtr.Zero) Marshal.FreeHGlobal(item.Hdr);
             if (item.Data != IntPtr.Zero) Marshal.FreeHGlobal(item.Data);
@@ -336,14 +500,22 @@ public sealed class PcmAudioPlayer : IDisposable
         {
             if (_hWaveOut != IntPtr.Zero)
             {
-                waveOutReset(_hWaveOut);
+                try { waveOutReset(_hWaveOut); } catch { }
                 ReclaimCompletedLocked();
-                waveOutClose(_hWaveOut);
+                try { waveOutClose(_hWaveOut); } catch { }
                 _hWaveOut = IntPtr.Zero;
             }
+            System.Threading.Interlocked.Exchange(ref _pendingBuffers, 0);
             _callback = null;
         }
     }
 
-    public void Dispose() => Close();
+    public void Dispose()
+    {
+        lock (_sync)
+        {
+            _disposed = true;
+        }
+        Close();
+    }
 }
