@@ -1,8 +1,9 @@
-# NOVA — Test & Baseline Verification Report
+# TEST_REPORT — Verification & Baseline Evidence
 
-**Date:** 2026-12-23  
-**Phase Completed:** Phase 0 (Baseline Restoration Fix) + Phase 1 (Feature & Architecture Audit)  
-**Target Baseline:** `NOVA v5.0.1` (addressing GitHub Actions run `50762076333` failure on commit `bd6e25ce`)
+**Last Updated:** 2026-12-23  
+**Active Version Metadata:** `5.0.1` (unreleased)  
+**Last Verified Commit:** Unavailable in this Linux container (no `.git` directory). Latest user-reported GitHub commit: `bd6e25ce` (CI run `50762076333`, failed in `Build & Test Nova.Core`).  
+**Related Docs:** [`PROJECT_STATUS.md`](PROJECT_STATUS.md) | [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md) | [`docs/development/CHANGE_IMPACT_LOG.md`](docs/development/CHANGE_IMPACT_LOG.md)
 
 ---
 
@@ -14,47 +15,42 @@ In `tests/Nova.Core.Tests/NovaVoiceTests.cs`:
 - Line 360: `NovaToolActionGate` does not exist in the current context.
 - Line 369: `NovaToolActionGate` does not exist in the current context.
 
-### Investigation Result
-1. `NovaToolActionGate` is a `public static class` defined in `Nova.Core/Security/NovaToolActionGate.cs` under namespace **`Nova.Core.Security`**.
-2. `tests/Nova.Core.Tests/Nova.Core.Tests.csproj` already had the correct `<ProjectReference Include="..\..\Nova.Core\Nova.Core.csproj" />`.
-3. `tests/Nova.Core.Tests/NovaVoiceTests.cs` imported `Nova.Core.Modules`, `Nova.Core.Permissions`, and `Nova.Core.Voice`, **missing `using Nova.Core.Security;`**.
-4. **Additional real security/test bug caught during static inspection**: `NovaVoiceTests.cs` line 371 tested a model-injected bypass flag `["bypassConfirm"] = "true"`, but `NovaToolActionGate.ModelBypassArgNames` did not yet include `"bypassConfirm"` or `"bypass_confirm"`. That test would have compiled after fixing the `using` directive and then **failed at runtime** in xUnit.
-
-### Changes Applied
-- `tests/Nova.Core.Tests/NovaVoiceTests.cs`: Added `using Nova.Core.Security;`. No tests removed or weakened.
-- `Nova.Core/Security/NovaToolActionGate.cs`: Added `"bypassConfirm"` and `"bypass_confirm"` to `ModelBypassArgNames`.
+### Investigation & Applied Fixes
+1. `NovaToolActionGate` is a `public static class` in `Nova.Core/Security/NovaToolActionGate.cs` under namespace `Nova.Core.Security`.
+2. `tests/Nova.Core.Tests/Nova.Core.Tests.csproj` already referenced `..\..\Nova.Core\Nova.Core.csproj`.
+3. Added missing `using Nova.Core.Security;` to `tests/Nova.Core.Tests/NovaVoiceTests.cs`. No tests removed or weakened.
+4. Caught and fixed a latent runtime test/security gap: `NovaVoiceTests.cs` tested `["bypassConfirm"] = "true"`, which was absent from `NovaToolActionGate.ModelBypassArgNames`. Added `"bypassConfirm"` and `"bypass_confirm"`.
 
 ---
 
-## 2. Commands Executed & Actual Results
+## 2. Exact Commands Executed & Results
 
-### Passed in Linux Container
-| Check | Command | Exit Code | Result |
-|---|---|---|---|
-| TypeScript & parity test suite | `npm test` | `0` | **56/56 passed, 0 failed** (duration ~2.9s) |
-| TypeScript typecheck / lint | `npm run lint` (`tsc --noEmit`) | `0` | **Passed** (0 errors) |
-| Frontend production build | `npm run build` (`vite build`) | `0` | **Passed** (2,101 modules transformed) |
-| C# `Nova.Core` namespace/using static audit | Python AST-style regex audit | `0` | **72 public types indexed**; **0 missing `using` directives** in `NovaCoreTests.cs`, `NovaVoiceTests.cs`, and across `Nova.Core/` internals |
-| Windows host type shadowing audit | Python check on `WindowsNotchPro/` | `0` | Flagged 4 shadowed type names (`PrivacyOperatingMode`, `AdaptiveWorkspaceMode`, `NovaCoreOrchestrator`, `NovaEventTopic`) documented in `FEATURE_MATRIX.md` §10 |
+### Executed in Linux Container (Reported Earlier in Phase 0/1)
+| Check | Command | Exit Code | Status | Result |
+|---|---|---|---|---|
+| TypeScript & parity tests | `npm test` | `0` | `TESTED` | **56/56 passed, 0 failed** |
+| TypeScript typecheck / lint | `npm run lint` (`tsc --noEmit`) | `0` | `TESTED` | Passed (0 errors) |
+| Frontend production build | `npm run build` (`vite build`) | `0` | `TESTED` | Passed (2,101 modules transformed) |
+| C# `Nova.Core` using/namespace audit | Python regex audit | `0` | `TESTED` | 72 public types indexed; 0 missing `using` in `tests/Nova.Core.Tests/` |
+| C# brace balance check | Python check on touched `.cs` files | `0` | `TESTED` | `NovaVoiceTests.cs` (36/36), `NovaToolActionGate.cs` (38/38) |
+| Documentation validator | `python3 scripts/validate-project-docs.py` | `0` | `TESTED` | Passed (`files=14`, `links=77`, `feature_statuses=105`, `phase_statuses=16`) |
+| Phase 2 Milestone A C# lexer/type/using audit | Python C# lexer check | `0` | `TESTED` | 101 `Nova.Core` public types (0 duplicates; 0 collisions with `WindowsNotchPro`); `NovaIntelligenceContracts.cs` (`82/82` braces, `287/287` parens, `5/5` brackets); `NovaIntelligenceContractsTests.cs` (`12/12` braces, `153/153` parens, `15/15` brackets); 0 missing `using` directives |
 
-### NOT Executed in Linux Container (Environment Limitation)
-| Check | Reason |
-|---|---|
-| `dotnet build Nova.Core\Nova.Core.csproj -c Release` | `dotnet` SDK is not installed in this Linux container |
-| `dotnet test tests\Nova.Core.Tests\Nova.Core.Tests.csproj -c Release` | `dotnet` SDK is not installed in this Linux container |
-| `dotnet publish WindowsNotchPro\WindowsNotchPro.csproj` / `NovaUpdater.csproj` | Windows SDK / `dotnet` SDK not available |
-| Inno Setup (`iscc`) installer verification | `iscc` not installed |
-| Windows 10/11 WPF, DPAPI, WinMM mic, Level-3 modal runtime verification | Requires Windows hardware |
-| GitHub Actions CI re-run / git push | No `.git` repository or `gh` CLI in this container |
+### NOT Executed in Linux Container (Environment Limitations)
+| Check | Status | Reason |
+|---|---|---|
+| `dotnet build Nova.Core\Nova.Core.csproj -c Release` | `BLOCKED` | `.NET 8` SDK not installed in Linux container |
+| `dotnet test tests\Nova.Core.Tests\Nova.Core.Tests.csproj -c Release` | `BLOCKED` | `.NET 8` SDK not installed in Linux container |
+| `dotnet build WindowsNotchPro\WindowsNotchPro.csproj -c Release` | `BLOCKED` | Windows SDK / `.NET 8` SDK unavailable |
+| `dotnet build NovaUpdater\NovaUpdater.csproj -c Release` | `BLOCKED` | Windows SDK / `.NET 8` SDK unavailable |
+| Inno Setup (`iscc`) installer compilation | `BLOCKED` | `iscc` not installed |
+| Windows 10/11 runtime (WPF, DPAPI, WinMM mic, Level-3 modal, upgrade over `v5.0.0`) | `NOT_STARTED` | Requires Windows hardware |
+| GitHub Actions push & CI run | `BLOCKED` | No `.git` repository or `gh` CLI in container |
 
 ---
 
-## 3. Baseline Status
-- **Web / TypeScript / Node baseline:** GREEN (`56/56` tests, lint clean, build clean).
-- **`.NET 8` static baseline:** Root cause of run `50762076333` fixed (`using Nova.Core.Security;`), secondary latent test/security failure fixed (`bypassConfirm`/`bypass_confirm`), and all 72 `Nova.Core` types verified resolved in `tests/Nova.Core.Tests/`.
-- **`.NET 8` CI execution status:** **Pending push to GitHub** to confirm `Build & Test Nova.Core` and `NovaVoiceTests` execute green on `windows-latest`.
-
-## 4. Next Recommended Phase
-1. Push Phase 0/1 changes to a branch and confirm GitHub Actions `.NET 8` tests pass.
-2. Execute **Phase 2 (Unified Intelligence Core)** and **Phase 3 (Layered Memory & Reasoning Pipeline)**, consolidating the 4 shadowed `Nova.Core` ↔ `WindowsNotchPro` types and adding provider health/latency/fallback tracking.
-3. Follow with **Phase 5 (`IVoiceProvider` abstraction & hardware tests)** and **Phase 10 (Unified Workspace UI expansion)**.
+## 3. Summary
+- **Web / TS / Node:** `TESTED` (green).
+- **`.NET 8` baseline:** Source fixes `IMPLEMENTED`; Windows CI confirmation `BLOCKED` pending branch push.
+- **Native Windows runtime (`5.0.1`):** `NOT_STARTED`.
+- **Do not treat `v5.0.1` as `VERIFIED` or publish a release** until Windows CI and manual Windows voice/installer checks pass.

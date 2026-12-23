@@ -1,0 +1,45 @@
+name: Validate Project Documentation
+
+on:
+  pull_request:
+    branches: [ main, master ]
+  push:
+    branches: [ main, master ]
+    paths:
+      - "*.md"
+      - "docs/**"
+      - "scripts/validate-project-docs.py"
+      - ".github/workflows/validate-docs.yml"
+      - "Nova.Core/**"
+      - "WindowsNotchPro/**"
+      - "NovaUpdater/**"
+      - "src/**"
+      - "server.ts"
+      - "installer/**"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Required Docs, Links & Status Taxonomy
+        run: python3 scripts/validate-project-docs.py
+
+      - name: Check Change Tracking on Pull Requests
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/validate-project-docs.py --check-diff --base-ref "$BASE_REF" --head-ref "$HEAD_REF"

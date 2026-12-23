@@ -1,9 +1,10 @@
-# NOVA — Security Model
+# SECURITY_MODEL — NOVA Security Architecture
 
-**Baseline Version:** `5.0.1`  
-**Last Updated:** 2026-12-23
+**Baseline Version:** `5.0.1` (unreleased hotfix metadata)  
+**Last Updated:** 2026-12-23  
+**Related Docs:** [`ARCHITECTURE.md`](ARCHITECTURE.md) | [`FEATURE_MATRIX.md`](FEATURE_MATRIX.md) | [`DECISIONS.md`](DECISIONS.md)
 
-This document describes the **actual implemented security controls** in NOVA, along with known boundaries and remaining hardening tasks.
+This document describes the **actual enforced security controls** in NOVA, along with known boundaries and remaining hardening work.
 
 ## 1. Core Security Principles
 1. **Fail closed**: Modules and AI tools are denied by default until explicitly permitted.
@@ -14,7 +15,7 @@ This document describes the **actual implemented security controls** in NOVA, al
 ## 2. Host-Side Tool Gate (`Nova.Core/Security/NovaToolActionGate.cs`)
 Every AI-requested desktop action — whether from typed chat or Gemini Live Voice — passes through `NovaToolActionGate.Evaluate(toolName, args, modulePermissionGranted, explicitUserApproved)`.
 
-- **Model bypass detection**: Rejects requests containing any bypass-shaped argument (`autoApprove`, `auto_approve`, `skipConfirmation`, `skip_confirmation`, `bypassPermission`, `bypass_permission`, `bypassConfirm`, `bypass_confirm`, `bypass`, `userApproved`, `user_approved`, `force`, `overrideGate`, `override_gate`). Note: `bypassConfirm` and `bypass_confirm` were added in Phase 0 after `NovaVoiceTests.cs` caught the gap.
+- **Model bypass detection**: Rejects requests containing any bypass-shaped argument (`autoApprove`, `auto_approve`, `skipConfirmation`, `skip_confirmation`, `bypassPermission`, `bypass_permission`, `bypassConfirm`, `bypass_confirm`, `bypass`, `userApproved`, `user_approved`, `force`, `overrideGate`, `override_gate`). Note: `bypassConfirm` and `bypass_confirm` were added during Phase 0 after `NovaVoiceTests.cs` caught the gap.
 - **Default-deny allowlist**: Unknown tools and unrecognized `power_action` verbs are denied.
 - **Risk tiers (`CorePermissionLevel`)**:
   - **Level 1 (Read-only)**: `list_running_apps`, `get_system_stats`, `read_text_file` (still require module permission).
@@ -46,7 +47,8 @@ Every AI-requested desktop action — whether from typed chat or Gemini Live Voi
 - `NovaCompanionRegistry` enforces pairing-code lockout, scoped capability bitmasks, device revocation, and a 25 MB LAN upload cap.
 - `NovaUpdateSecurity` enforces trusted GitHub release hosts, SemVer checks, Zip-Slip path blocking, SHA-256 verification, optional Authenticode signature checks, and product lineage guards (`NOVA` rejects `WindowsNotch`/`WindowsNotchPro` packages).
 
-## 7. Known Security Boundaries & Future Work
+## 7. Known Security Limitations & Future Work
 - `WindowsUiAutomationService` blocks password input fields, but is not yet wired into the unified host UI.
-- Third-party plugin sandboxing (Phase 12) and external Agensi authenticated remote API (Phase 11) are **not implemented yet** and must not expose private desktop files, conversation history, or settings.
-- DPAPI protection, Level-3 modal prompts, and WinMM microphone permission handling require live Windows 10/11 runtime verification.
+- Third-party plugin sandboxing (Phase 12) and external Agensi authenticated remote API (Phase 11) are `PLANNED` and not yet implemented; they must never expose private desktop files, conversation history, or settings.
+- DPAPI protection, Level-3 modal prompts, and WinMM microphone permission handling remain `NOT_STARTED` for `v5.0.1` live Windows 10/11 runtime verification.
+- `NativeInterop.cs` retains legacy Credential Provider constants (`"WindowsNotchPro_Vault"`, `"\\\\.\\pipe\\WindowsNotchUnlock"`).
