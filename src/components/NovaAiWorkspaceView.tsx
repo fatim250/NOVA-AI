@@ -1,18 +1,22 @@
 import React, { useRef, useState } from "react";
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   FileText,
   Loader2,
   Mic,
   MicOff,
   Paperclip,
+  RotateCcw,
   Send,
   Sparkles,
   Square,
   Trash2,
 } from "lucide-react";
 import { NovaOrb, type NovaOrbState } from "./nova-ui/NovaOrb";
+import { NovaEyes, type NovaEyeState } from "./nova-ui/NovaEyes";
 import { NovaEmptyState, NovaSectionHeader, NovaSurface } from "./nova-ui/NovaPrimitives";
 import type { AdaptiveWorkspaceRecommendation } from "../utils/novaCoreArchitecture";
 import type {
@@ -35,6 +39,8 @@ export interface NovaWorkspaceMessage {
 interface NovaAiWorkspaceViewProps {
   messages: NovaWorkspaceMessage[];
   interactionState: NovaOrbState;
+  eyeState?: NovaEyeState;
+  reducedMotion?: boolean;
   voiceActive: boolean;
   liveUserCaption: string;
   liveAssistantCaption: string;
@@ -55,9 +61,57 @@ interface NovaAiWorkspaceViewProps {
 
 const MAX_ATTACHED_TEXT_CHARS = 12_000;
 
+function renderSafeFormattedText(text: string): React.ReactNode {
+  const segments = text.split(/(```[\s\S]*?```)/g);
+  return segments.map((seg, idx) => {
+    if (seg.startsWith("```") && seg.endsWith("```") && seg.length >= 6) {
+      const inner = seg.slice(3, -3);
+      const newlineIdx = inner.indexOf("\n");
+      const lang = newlineIdx > 0 && newlineIdx < 24 ? inner.slice(0, newlineIdx).trim() : "";
+      const code = newlineIdx > 0 && newlineIdx < 24 ? inner.slice(newlineIdx + 1) : inner;
+      return (
+        <div
+          key={`code-${idx}`}
+          className="my-2 rounded-lg bg-[#05070b] border border-white/[0.1] overflow-hidden"
+        >
+          {lang && (
+            <div className="px-3 py-1 border-b border-white/[0.08] text-[10px] font-mono text-slate-400">
+              {lang}
+            </div>
+          )}
+          <pre className="p-3 overflow-x-auto text-[11.5px] font-mono leading-relaxed text-sky-100">
+            <code>{code}</code>
+          </pre>
+        </div>
+      );
+    }
+
+    const inlineParts = seg.split(/(`[^`\n]+`)/g);
+    return (
+      <span key={`txt-${idx}`} className="whitespace-pre-wrap">
+        {inlineParts.map((part, pIdx) => {
+          if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+            return (
+              <code
+                key={`ic-${pIdx}`}
+                className="px-1 py-0.5 rounded bg-white/[0.08] font-mono text-[11px] text-sky-200"
+              >
+                {part.slice(1, -1)}
+              </code>
+            );
+          }
+          return <React.Fragment key={`t-${pIdx}`}>{part}</React.Fragment>;
+        })}
+      </span>
+    );
+  });
+}
+
 export const NovaAiWorkspaceView: React.FC<NovaAiWorkspaceViewProps> = ({
   messages,
   interactionState,
+  eyeState,
+  reducedMotion = false,
   voiceActive,
   liveUserCaption,
   liveAssistantCaption,
@@ -78,7 +132,14 @@ export const NovaAiWorkspaceView: React.FC<NovaAiWorkspaceViewProps> = ({
   const [draft, setDraft] = useState("");
   const [attachError, setAttachError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedDetailsId, setExpandedDetailsId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resolvedEyeState: NovaEyeState =
+    eyeState ??
+    (interactionState === "speaking"
+      ? "responding"
+      : interactionState);
 
   const activeProviderMeta = providers.find((p) => p.id === activeProvider) ?? providers[0];
 
@@ -165,7 +226,7 @@ export const NovaAiWorkspaceView: React.FC<NovaAiWorkspaceViewProps> = ({
       {/* AI Workspace Context Header */}
       <NovaSurface className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <NovaOrb state={interactionState} size="sm" />
+          <NovaEyes state={resolvedEyeState} size="sm" reducedMotion={reducedMotion} />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-white flex items-center gap-2">
               <span>NOVA AI Workspace</span>
@@ -234,8 +295,12 @@ export const NovaAiWorkspaceView: React.FC<NovaAiWorkspaceViewProps> = ({
                 description="Ask questions, inspect attached files, run multi-step workflows, or speak directly with NOVA."
               />
             ) : (
-              messages.map((msg) => {
+              messages.map((msg, msgIndex) => {
                 const isUser = msg.role === "user";
+                const previousUserPrompt = !isUser
+                  ? [...messages.slice(0, msgIndex)].reverse().find((m) => m.role === "user")?.text
+                  : undefined;
+                const detailsExpanded = expandedDetailsId === msg.id;
                 return (
                   <div
                     key={msg.id}
@@ -244,17 +309,30 @@ export const NovaAiWorkspaceView: React.FC<NovaAiWorkspaceViewProps> = ({
                     <div
                       className={`max-w-[86%] rounded-2xl px-4 py-3 text-xs leading-relaxed border ${
                         isUser
-                          ? "bg-sky-500/18 border-sky-400/30 text-slate-100 rounded-br-md"
+                          ? "bg-sky-500/16 border-sky-400/28 text-slate-100 rounded-br-md"
                           : "bg-[#0A0D14]/95 border-white/[0.09] text-slate-200 rounded-bl-md"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-4 mb-1 text-[10.5px] text-slate-400 font-mono tabular-nums">
+                      <div className="flex items-center justify-between gap-4 mb-1.5 text-[10.5px] text-slate-400 font-mono tabular-nums">
                         <span>
                           {isUser ? "You" : `NOVA · ${msg.providerLabel || "Assistant"}`}
                           {!isUser && msg.model ? ` / ${msg.model}` : ""}
+                          {msg.cancelled ? " · Cancelled" : ""}
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 shrink-0">
                           <span>{msg.timestamp}</span>
+                          {!isUser && previousUserPrompt && (
+                            <button
+                              type="button"
+                              disabled={aiBusy}
+                              onClick={() => onSubmitPrompt(previousUserPrompt)}
+                              aria-label="Regenerate response"
+                              title="Regenerate response"
+                              className="text-slate-400 hover:text-white disabled:opacity-40 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                            </button>
+                          )}
                           {!isUser && (
                             <button
                               type="button"
@@ -264,6 +342,7 @@ export const NovaAiWorkspaceView: React.FC<NovaAiWorkspaceViewProps> = ({
                                 window.setTimeout(() => setCopiedId(null), 1500);
                               }}
                               aria-label="Copy response"
+                              title="Copy response"
                               className="text-slate-400 hover:text-white cursor-pointer"
                             >
                               {copiedId === msg.id ? (
@@ -275,9 +354,38 @@ export const NovaAiWorkspaceView: React.FC<NovaAiWorkspaceViewProps> = ({
                           )}
                         </div>
                       </div>
-                      <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-100">
-                        {msg.text}
-                      </p>
+                      <div className="text-[12.5px] leading-relaxed text-slate-100">
+                        {renderSafeFormattedText(msg.text)}
+                      </div>
+                      {!isUser && (
+                        <div className="mt-2 pt-2 border-t border-white/[0.06]">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedDetailsId(detailsExpanded ? null : msg.id)}
+                            className="inline-flex items-center gap-1 text-[10.5px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                          >
+                            {detailsExpanded ? (
+                              <ChevronDown className="w-3 h-3" />
+                            ) : (
+                              <ChevronRight className="w-3 h-3" />
+                            )}
+                            <span>Context &amp; execution details</span>
+                          </button>
+                          {detailsExpanded && (
+                            <div className="mt-1.5 text-[10.5px] font-mono text-slate-400 space-y-0.5 tabular-nums">
+                              <div>
+                                Provider: {msg.providerLabel || activeProvider} · Model: {msg.model || activeModel}
+                              </div>
+                              <div>
+                                Privacy: {privacyState.mode} · Attached files: {userDocuments.length}
+                              </div>
+                              <div>
+                                Tool status: Conversational output only (no unverified actions claimed)
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   CalendarClock,
   CheckCircle2,
@@ -45,10 +45,35 @@ export const NovaTaskCenterView: React.FC<NovaTaskCenterViewProps> = ({
   onRunScheduledNow,
   onOpenScheduleManager,
 }) => {
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "active" | "pending_approval" | "completed" | "failed" | "cancelled"
+  >("all");
   const inspectedTask = activeTask ?? history[0] ?? null;
   const activeCount = history.filter(
     (t) => !isTerminalTaskStatus(t.status) || t.status === "Paused"
   ).length;
+  const pendingApprovalCount = history.filter(
+    (t) => t.status === "Awaiting Approval"
+  ).length;
+  const completedCount = history.filter((t) => t.status === "Completed").length;
+  const failedCount = history.filter((t) => t.status === "Failed").length;
+  const cancelledCount = history.filter((t) => t.status === "Cancelled").length;
+  const filteredHistory = history.filter((t) => {
+    switch (statusFilter) {
+      case "active":
+        return !isTerminalTaskStatus(t.status) || t.status === "Paused";
+      case "pending_approval":
+        return t.status === "Awaiting Approval";
+      case "completed":
+        return t.status === "Completed";
+      case "failed":
+        return t.status === "Failed";
+      case "cancelled":
+        return t.status === "Cancelled";
+      default:
+        return true;
+    }
+  });
   const verifiedSteps = inspectedTask
     ? inspectedTask.steps.filter((s) => s.verificationStatus === "Verified").length
     : 0;
@@ -151,13 +176,40 @@ export const NovaTaskCenterView: React.FC<NovaTaskCenterViewProps> = ({
               eyebrow="Timeline History"
               title="Recent Task Runs"
             />
-            {history.length === 0 ? (
+            <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-[#080A0F] border border-white/[0.08]">
+              {(
+                [
+                  { id: "all", label: `All (${history.length})` },
+                  { id: "active", label: `Active (${activeCount})` },
+                  { id: "pending_approval", label: `Approval (${pendingApprovalCount})` },
+                  { id: "completed", label: `Done (${completedCount})` },
+                  { id: "failed", label: `Failed (${failedCount})` },
+                  { id: "cancelled", label: `Cancelled (${cancelledCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-2 py-1 rounded-md text-[10.5px] font-medium whitespace-nowrap tabular-nums transition-colors cursor-pointer ${
+                    statusFilter === tab.id
+                      ? "bg-[#171D2B] text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            {filteredHistory.length === 0 ? (
               <p className="text-[11px] text-slate-400">
-                Completed, paused, and cancelled tasks appear here for full inspection.
+                {history.length === 0
+                  ? "Completed, paused, and cancelled tasks appear here for full inspection."
+                  : "No tasks match the selected status filter."}
               </p>
             ) : (
               <div className="space-y-2 max-h-[260px] overflow-y-auto">
-                {history.slice(0, 8).map((rec) => {
+                {filteredHistory.slice(0, 12).map((rec) => {
                   const selected = inspectedTask?.taskId === rec.taskId;
                   return (
                     <button

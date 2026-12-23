@@ -15,8 +15,8 @@
 | Active Governance Task | Documentation, Governance & Change Tracking System (`TESTED`) |
 | Phase 0 (Baseline Restoration) | `BLOCKED` *(source fixes `IMPLEMENTED`; awaiting Windows `.NET 8` CI confirmation)* |
 | Phase 1 (Full Feature & Architecture Audit) | `IMPLEMENTED` *(complete in `FEATURE_MATRIX.md`, `SECURITY_MODEL.md`, `ARCHITECTURE.md`)* |
-| Next Approved Implementation Milestone | Review **Phase 2 Milestone C** (`UnifiedConversationEngine`, `ControlledContextManager`, `StructuredMemoryBridge`) and confirm green Windows `.NET 8` CI before starting **Milestone D** |
-| Phase 2 Status | `IN_PROGRESS` *(Milestones A, B & C `IMPLEMENTED`; Milestones D–G `NOT_STARTED`)* |
+| Next Approved Implementation Milestone | Push to GitHub Actions to run Windows `.NET 8` CI (52 xUnit tests, `NOVA.exe`, `NovaUpdater.exe`, Inno Setup installer) and complete hardware/runtime verification before publishing `v5.0.1` |
+| Phase 2 Status | `IN_PROGRESS` *(Milestones A, B, C & D `IMPLEMENTED`; host cutover & E–G `NOT_STARTED`)* |
 
 ---
 

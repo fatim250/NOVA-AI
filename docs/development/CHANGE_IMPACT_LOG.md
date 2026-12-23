@@ -8,6 +8,20 @@ Every meaningful change must append a row or entry recording affected files, rat
 
 ## Entries
 
+### CHG-2026-12-23-006 — Phase 2 Milestone D: Controlled Tool Orchestration & Signature NOVA Eyes
+- **Date:** 2026-12-23
+- **Commit Hash:** Unavailable (no `.git` directory in container)
+- **Changed Files:**
+  - Created: `Nova.Core/Intelligence/ControlledToolOrchestrator.cs`, `tests/Nova.Core.Tests/NovaToolOrchestratorTests.cs`, `src/components/nova-ui/NovaEyes.tsx`, `WindowsNotchPro/Controls/NovaEyesControl.xaml`, `WindowsNotchPro/Controls/NovaEyesControl.xaml.cs`
+  - Updated: `src/index.css`, `index.html`, `src/components/NovaCommandCenter.tsx`, `src/components/NovaAiWorkspaceView.tsx`, `src/components/NovaTaskCenterView.tsx`, `CHANGELOG.md`, `FEATURE_MATRIX.md`, `PROJECT_STATUS.md`, `ARCHITECTURE.md`, `DECISIONS.md` (`ADR-009`), `TEST_REPORT.md`, `docs/development/PHASE_TRACKER.md`, `docs/development/CHANGE_IMPACT_LOG.md`
+- **Reason for Change:** Complete Phase 2 Milestone D controlled tool orchestration behind existing security gates, launch NOVA's state-bound Signature Eyes visual identity across web and WPF control library, upgrade Chat/Task Center UX, and verify `5.0.1` release metadata consistency.
+- **Features Affected:** Additive `ControlledToolOrchestrator` + tests, `NovaEyes` web SVG + `NovaEyesControl` WPF UserControl, upgraded Command Center/Chat/Task Center navigation & filters. Existing `AiBrainService`, `GeminiLiveVoiceService`, `SettingsService`, `SecurityVault`, `NovaToolActionGate`, `NovaModuleRegistry`, `WindowsNotch/`, and release workflow preserved intact.
+- **Potential Regressions:** Low; fixed exact `"Awaiting Approval"` `AutonomyTaskStatus` literal caught by `tsc --noEmit`. Primary unverified risk is `.NET 8` compilation and Windows hardware testing on CI/Windows 10/11.
+- **Tests Executed:** `npm test` (56/56 passed), `npm run lint` (`tsc --noEmit`, 0 errors), `npm run build` (`vite build`, succeeded), `python3 scripts/validate-project-docs.py` (passed: `files=14 links=77 feature_statuses=117 phase_statuses=16`), Python C# lexer/XML/manifest/collision/security check (passed: 22 `Nova.Core` files, 136 unique public types, 0 duplicates, 0 WPF collisions, 52 total xUnit tests, all `5.0.1`/`5.0.1.0` version files matched).
+- **Verification Status:** `BLOCKED` *(Web/TS `TESTED`; `.NET 8` xUnit, WPF `NovaEyesControl` build, Inno Setup installer, and Windows runtime awaiting Windows CI / hardware)*
+
+---
+
 ### CHG-2026-12-23-005 — Phase 2 Milestone C: Unified Conversation Engine & Context Manager
 - **Date:** 2026-12-23
 - **Commit Hash:** Unavailable (no `.git` directory in container)

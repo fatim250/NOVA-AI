@@ -33,6 +33,7 @@ import {
   NovaSurface,
 } from "./nova-ui/NovaPrimitives";
 import { NovaOrb } from "./nova-ui/NovaOrb";
+import { NovaEyes, type NovaEyeState } from "./nova-ui/NovaEyes";
 import { NovaAiWorkspaceView, type NovaWorkspaceMessage } from "./NovaAiWorkspaceView";
 import { NovaTaskCenterView } from "./NovaTaskCenterView";
 import { NovaMobileExperience } from "./NovaMobileExperience";
@@ -134,6 +135,35 @@ function getGreeting(): string {
   return "Good evening";
 }
 
+function deriveRealEyeState(
+  interactionState: "idle" | "listening" | "thinking" | "speaking",
+  activeTask: AutonomyTaskRecord | null,
+  privacyMode: string
+): NovaEyeState {
+  if (activeTask) {
+    if (activeTask.status === "Failed") return "error";
+    if (activeTask.status === "Awaiting Approval" || activeTask.status === "PartiallyCompleted") return "warning";
+    if (activeTask.status === "Paused") return "paused";
+    if (
+      activeTask.status === "Running" ||
+      activeTask.status === "Executing" ||
+      activeTask.status === "Verifying" ||
+      activeTask.status === "Planning" ||
+      activeTask.status === "Understanding" ||
+      activeTask.status === "Validating" ||
+      activeTask.status === "Recovering"
+    ) {
+      return "executing";
+    }
+    if (activeTask.status === "Completed") return "success";
+  }
+  if (interactionState === "speaking") return "responding";
+  if (interactionState === "thinking") return "thinking";
+  if (interactionState === "listening") return "listening";
+  if (privacyMode === "Private") return "paused";
+  return "idle";
+}
+
 function formatInteractionLabel(
   state: "idle" | "listening" | "thinking" | "speaking"
 ): string {
@@ -203,11 +233,40 @@ export const NovaCommandCenter: React.FC<NovaCommandCenterProps> = ({
 }) => {
   const [stageView, setStageView] = useState<DesktopStageView>("command");
   const [commandText, setCommandText] = useState("");
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("nova_reduced_motion_v501");
+      if (saved !== null) return saved === "true";
+      return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleReducedMotion = () => {
+    setReducedMotion((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("nova_reduced_motion_v501", String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const liveEyeState = deriveRealEyeState(
+    interactionState,
+    activeTask,
+    privacyState.mode
+  );
 
   const activeProviderMeta =
     providers.find((p) => p.id === activeProvider) ?? providers[0];
   const anyProviderConfigured = providers.some((p) => p.configured);
   const aiReady = Boolean(activeProviderMeta?.configured);
+  const isBrowserOnline =
+    typeof navigator !== "undefined" ? navigator.onLine : true;
 
   const previewTask = activeTask ?? taskHistory[0] ?? null;
   const unreadThreads = conversations.filter((c) => c.unreadCount > 0);
@@ -332,45 +391,47 @@ export const NovaCommandCenter: React.FC<NovaCommandCenterProps> = ({
           </div>
         </div>
 
-        {/* Clean Text View Switcher */}
+        {/* Clean 8-Section Primary Navigation + Mobile Companion */}
         <nav
           aria-label="NOVA primary views"
           className="flex items-center gap-1 overflow-x-auto bg-[#080A0F]/80 border border-white/[0.08] rounded-xl p-1"
         >
           {(
             [
-              { id: "command", label: "Command Center" },
-              { id: "workspace", label: "AI Workspace" },
-              { id: "tasks", label: "Task Center" },
-              { id: "mobile", label: "Mobile Companion" },
+              { id: "home", label: "Home", active: stageView === "command", onClick: () => setStageView("command") },
+              { id: "chat", label: "Chat", active: stageView === "workspace", onClick: () => setStageView("workspace") },
+              { id: "tasks", label: "Tasks", active: stageView === "tasks", onClick: () => setStageView("tasks") },
+              { id: "memory", label: "Memory", active: false, onClick: () => onOpenWorkspaceTab("memory") },
+              { id: "skills", label: "Skills", active: false, onClick: () => onOpenWorkspaceTab("nextgen") },
+              { id: "voice", label: "Voice", active: voiceActive, onClick: onToggleVoice },
+              { id: "system", label: "System", active: false, onClick: () => onOpenWorkspaceTab("dev_workspace") },
+              { id: "settings", label: "Settings", active: false, onClick: () => onOpenWorkspaceTab("settings") },
+              { id: "mobile", label: "Mobile", active: stageView === "mobile", onClick: () => setStageView("mobile") },
             ] as const
-          ).map((item) => {
-            const active = stageView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setStageView(item.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? "bg-[#171D2B] text-white border border-sky-400/35"
-                    : "text-slate-400 hover:text-slate-100 border border-transparent"
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                item.active
+                  ? "bg-[#171D2B] text-white border border-sky-400/35"
+                  : "text-slate-400 hover:text-slate-100 border border-transparent"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </nav>
 
         {/* Single Primary CTA */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => onOpenWorkspaceTab("providers")}
+            onClick={() => onOpenWorkspaceTab("updates")}
             className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
-            All Panels
+            Updates
           </button>
         </div>
       </div>
@@ -378,18 +439,34 @@ export const NovaCommandCenter: React.FC<NovaCommandCenterProps> = ({
       {/* VIEW 1: DESKTOP COMMAND CENTER */}
       {stageView === "command" && (
         <div className="space-y-5">
-          {/* Hero Greeting + Readiness Strip */}
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div className="space-y-1.5 min-w-0">
-              <div className="text-[11px] font-mono tracking-wide text-sky-300/90">
-                NOVA — See. Talk. Call. Connect. · Windows · Android · Linux
+          {/* Hero Signature Eyes + Greeting + Readiness Strip */}
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+              <div className="flex flex-col items-start gap-1.5 shrink-0">
+                <NovaEyes
+                  state={liveEyeState}
+                  size="lg"
+                  reducedMotion={reducedMotion}
+                />
+                <button
+                  type="button"
+                  onClick={toggleReducedMotion}
+                  className="text-[10.5px] text-slate-400 hover:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {reducedMotion ? "Motion: Reduced" : "Motion: Standard"}
+                </button>
               </div>
-              <h1 className="text-2xl md:text-[30px] font-semibold tracking-tight text-white leading-tight [text-wrap:balance]">
-                {getGreeting()}, {userMemory.name || "Operator"}.
-              </h1>
-              <p className="text-xs text-slate-300/90 max-w-2xl leading-relaxed">
-                {adaptiveRecommendation.adaptationReason}
-              </p>
+              <div className="space-y-1.5 min-w-0">
+                <div className="text-[11px] font-mono tracking-wide text-sky-300/90">
+                  NOVA — See. Talk. Call. Connect. · v{appVersion}
+                </div>
+                <h1 className="text-2xl md:text-[30px] font-semibold tracking-tight text-white leading-tight [text-wrap:balance]">
+                  {getGreeting()}, {userMemory.name || "Operator"}.
+                </h1>
+                <p className="text-xs text-slate-300/90 max-w-2xl leading-relaxed">
+                  {adaptiveRecommendation.adaptationReason}
+                </p>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -820,11 +897,14 @@ export const NovaCommandCenter: React.FC<NovaCommandCenterProps> = ({
                 </div>
               </NovaSurface>
 
-              {/* Updates & Cross-Platform Status Shortcut */}
-              <div className="flex items-center justify-between px-1 text-[11px] text-slate-400">
+              {/* Updates & Honest Runtime System Status */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400 tabular-nums">
                 <span className="inline-flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Windows WPF &amp; Mobile Companion Ready</span>
+                  <span>
+                    v{appVersion} · {isBrowserOnline ? "Network online" : "Offline"} ·{" "}
+                    {privacyState.mode} mode · {userMemory.recentConversations.length} exchanges
+                  </span>
                 </span>
                 <button
                   type="button"
@@ -845,6 +925,8 @@ export const NovaCommandCenter: React.FC<NovaCommandCenterProps> = ({
         <NovaAiWorkspaceView
           messages={workspaceMessages}
           interactionState={interactionState}
+          eyeState={liveEyeState}
+          reducedMotion={reducedMotion}
           voiceActive={voiceActive}
           liveUserCaption={liveUserCaption}
           liveAssistantCaption={liveAssistantCaption}
