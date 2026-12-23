@@ -1050,7 +1050,6 @@ public sealed class UnifiedProviderRouter : IUnifiedProviderRouter
                     {
                         if (!sawTerminal)
                         {
-                            sawTerminal = true;
                             deferredError = IntelligenceError.CreateSafe(
                                 NovaProviderErrorKind.Cancelled,
                                 "Cancelled",

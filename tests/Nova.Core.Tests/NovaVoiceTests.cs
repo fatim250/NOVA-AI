@@ -220,13 +220,14 @@ public sealed class NovaVoiceTests
         var secondRecorder = new FakeAudioRecorder();
         var firstPlayer = new FakeAudioPlayer();
         var secondPlayer = new FakeAudioPlayer();
-        int idx = 0;
+        int recorderIdx = 0;
+        int playerIdx = 0;
         var errors = new List<string>();
 
         using var coordinator = new NovaVoiceSessionCoordinator(
             _ => Task.FromResult((true, (string?)null)),
-            () => ++idx == 1 ? firstRecorder : secondRecorder,
-            () => idx == 1 ? firstPlayer : secondPlayer,
+            () => ++recorderIdx == 1 ? firstRecorder : secondRecorder,
+            () => ++playerIdx == 1 ? firstPlayer : secondPlayer,
             () => { });
         coordinator.ErrorOccurred += errors.Add;
 

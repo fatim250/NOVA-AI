@@ -8,6 +8,22 @@ Every meaningful change must append a row or entry recording affected files, rat
 
 ## Entries
 
+### CHG-2026-12-23-007 — Fix `Build & Test Nova.Core (.NET 8)` CI Failures (3 Root Causes)
+- **Date:** 2026-12-23
+- **Commit Hash:** Unavailable in container (addresses remote failing run `51443134147` on `dcb44415`; regressions originated in `bd6e25ce` and `3606f635`)
+- **Changed Files:**
+  - Updated: `Nova.Core/Intelligence/NovaProviderRouting.cs`, `Nova.Core/Voice/NovaVoiceContracts.cs`, `tests/Nova.Core.Tests/NovaVoiceTests.cs`, `TEST_REPORT.md`, `docs/development/CHANGE_IMPACT_LOG.md`
+- **Reason for Change:** Resolve all failures reproduced with real `.NET 8.0.428` SDK matching GitHub Actions step `Build & Test Nova.Core (.NET 8)`:
+  1. `NovaProviderRouting.cs:1053` prematurely set `sawTerminal = true;` on caller cancellation, suppressing `StreamingEventKind.Cancelled` and causing `UnifiedConversationEngine` to emit `Error` (`IncompleteStream`).
+  2. `NovaVoiceContracts.cs:473-480` failed to advance `_epoch` in `RecordingFailed` and did not restrict `AudioChunkAvailable` to active streaming states, allowing stale post-disconnect audio chunks to propagate.
+  3. `NovaVoiceTests.cs:223-230` shared one `idx` counter across `_recorderFactory` and `_playerFactory` even though `NovaVoiceSessionCoordinator.StartAsync` intentionally opens the player before the recorder.
+- **Features Affected:** Streaming cancellation in `UnifiedProviderRouter`, mid-session mic disconnect isolation in `NovaVoiceSessionCoordinator`, and its xUnit fixture. No tests removed, no security checks weakened, no existing features removed.
+- **Potential Regressions:** Low. Both production fixes strictly tighten correctness (honest `Cancelled` terminal event and zero stale post-disconnect PCM leakage).
+- **Tests Executed:** `/tmp/dotnet/dotnet build Nova.Core/Nova.Core.csproj -c Release --no-incremental` (`0` warnings, `0` errors); `/tmp/dotnet/dotnet test tests/Nova.Core.Tests/Nova.Core.Tests.csproj -c Release --verbosity normal` (**56/56 passed, 0 failed**, `1` non-blocking `xUnit2031` warning); `python3 scripts/validate-project-docs.py` (re-run below).
+- **Verification Status:** `TESTED` *(`Nova.Core` & `Nova.Core.Tests` passing on `.NET 8.0.428` Linux; Windows WPF `WindowsNotchPro`/`NovaUpdater`, Inno Setup installer, and Windows CI confirmation remain `BLOCKED`)*
+
+---
+
 ### CHG-2026-12-23-006 — Phase 2 Milestone D: Controlled Tool Orchestration & Signature NOVA Eyes
 - **Date:** 2026-12-23
 - **Commit Hash:** Unavailable (no `.git` directory in container)

@@ -352,6 +352,36 @@ public sealed class NovaVoiceStateTracker
         return newEpoch;
     }
 
+    public bool TryAdvanceEpochAndSetState(
+        long expectedEpoch,
+        NovaVoiceState next,
+        string? detail,
+        out long newEpoch,
+        bool notify = true)
+    {
+        lock (_sync)
+        {
+            if (_epoch != expectedEpoch)
+            {
+                newEpoch = _epoch;
+                return false;
+            }
+            _epoch++;
+            newEpoch = _epoch;
+            _state = next;
+            _lastDetail = detail;
+        }
+
+        if (notify)
+        {
+            StateChanged?.Invoke(next, detail);
+        }
+        return true;
+    }
+
+    internal void RaiseStateChanged(NovaVoiceState state, string? detail) =>
+        StateChanged?.Invoke(state, detail);
+
     public void ResetToIdle(string? detail = null)
     {
         bool changed = false;
@@ -468,14 +498,20 @@ public sealed class NovaVoiceSessionCoordinator : IDisposable
             var recorder = _recorderFactory();
             recorder.AudioChunkAvailable += chunk =>
             {
-                if (_tracker.IsCurrentEpoch(epoch)) MicAudioChunk?.Invoke(chunk);
+                if (_tracker.IsCurrentEpoch(epoch) && _tracker.CurrentState is NovaVoiceState.Listening or NovaVoiceState.Thinking or NovaVoiceState.Speaking)
+                {
+                    MicAudioChunk?.Invoke(chunk);
+                }
             };
             recorder.RecordingFailed += diag =>
             {
-                if (!_tracker.IsCurrentEpoch(epoch)) return;
+                if (!_tracker.TryAdvanceEpochAndSetState(epoch, NovaVoiceState.Error, diag.UserMessage, out long errorEpoch, notify: false))
+                {
+                    return;
+                }
                 LastMicDiagnostic = diag;
-                CleanupResources(epoch);
-                _tracker.TryTransition(epoch, NovaVoiceState.Error, diag.UserMessage);
+                CleanupResources(errorEpoch);
+                _tracker.RaiseStateChanged(NovaVoiceState.Error, diag.UserMessage);
                 ErrorOccurred?.Invoke(diag.UserMessage);
             };
 
