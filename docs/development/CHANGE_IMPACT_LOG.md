@@ -8,6 +8,34 @@ Every meaningful change must append a row or entry recording affected files, rat
 
 ## Entries
 
+### CHG-2026-12-23-005 — Phase 2 Milestone C: Unified Conversation Engine & Context Manager
+- **Date:** 2026-12-23
+- **Commit Hash:** Unavailable (no `.git` directory in container)
+- **Changed Files:**
+  - Created: `Nova.Core/Intelligence/StructuredMemoryBridge.cs`, `ControlledContextManager.cs`, `UnifiedConversationEngine.cs`, `tests/Nova.Core.Tests/NovaConversationEngineTests.cs`
+  - Updated: `Nova.Core/Intelligence/NovaIntelligenceContracts.cs` (idempotent `untrusted_context` wrapping), `ARCHITECTURE.md`, `PROJECT_STATUS.md`, `FEATURE_MATRIX.md`, `ROADMAP.md`, `CHANGELOG.md`, `DECISIONS.md` (`ADR-008`), `TEST_REPORT.md`, `docs/development/PHASE_TRACKER.md`, `docs/development/CHANGE_IMPACT_LOG.md`
+- **Reason for Change:** Implement Phase 2 Milestone C only — one shared conversation engine (`IConversationEngine`), bounded context manager (`IControlledContextManager`), and privacy-bounded memory bridge (`IMemoryBridge`) wrapping existing `NovaStructuredMemoryStore` and routing exclusively through Milestone B `IUnifiedProviderRouter`.
+- **Features Affected:** Additive `Nova.Core.Intelligence` classes and xUnit tests. Existing `AiBrainService`, `GeminiLiveVoiceService`, `MainWindow.xaml.cs`, `SettingsService`, `SettingsStore`, `SecurityVault`, `NovaContextIntelligenceService`, `WindowsNotch/`, and web UI preserved unchanged.
+- **Potential Regressions:** Low; additive implementation. Existing host UI call sites remain intact until the integration milestone after review and green Windows `.NET 8` CI.
+- **Tests Executed:** `python3 scripts/validate-project-docs.py` (passed: `files=14 links=77 feature_statuses=111 phase_statuses=16`), Python C# lexer/CS1626/collision/security check (passed: 21 `Nova.Core` files, 124 unique public types, 0 duplicates, 0 `WindowsNotchPro` collisions, 5 Milestone C files balanced with 0 duplicate `using`, 0 `?key=`, 0 direct tool exec, 10 files checked with 0 real CS1626 errors, 5 xUnit `[Fact]` tests in `NovaConversationEngineTests.cs`), `npm test` (56/56 passed, 0 failed), `npm run lint` (`tsc --noEmit`, 0 errors), `npm run build` (`vite build`, succeeded). `.NET 8` xUnit tests not runnable on Linux.
+- **Verification Status:** `BLOCKED` *(source implementation `IMPLEMENTED`; `.NET 8` xUnit tests awaiting Windows CI)*
+
+---
+
+### CHG-2026-12-23-004 — Phase 2 Milestone B: Unified Provider Router & Adapters
+- **Date:** 2026-12-23
+- **Commit Hash:** Unavailable (no `.git` directory in container)
+- **Changed Files:**
+  - Created: `Nova.Core/Intelligence/NovaProviderRouting.cs`, `GeminiProviderAdapter.cs`, `OpenAiProviderAdapter.cs`, `AnthropicProviderAdapter.cs`, `OllamaProviderAdapter.cs`, `WindowsNotchPro/Services/SettingsCredentialResolver.cs`, `tests/Nova.Core.Tests/NovaProviderRoutingTests.cs`
+  - Updated: `Nova.Core/Providers/NovaProviderRegistry.cs`, `Nova.Core/Intelligence/NovaIntelligenceContracts.cs`, `ARCHITECTURE.md`, `FEATURE_MATRIX.md`, `PROJECT_STATUS.md`, `SECURITY_MODEL.md`, `CHANGELOG.md`, `TEST_REPORT.md`, `docs/development/PHASE_TRACKER.md`, `docs/development/CHANGE_IMPACT_LOG.md`
+- **Reason for Change:** Implement Phase 2 Milestone B only — one consistent `UnifiedProviderRouter` integrating Gemini, OpenAI, Anthropic, and Ollama with model-aware capabilities, explicit fallback, streaming/cancellation, header auth, and encrypted credential reuse.
+- **Features Affected:** Additive `Nova.Core.Intelligence` routing/adapter layer and `SettingsCredentialResolver` bridge. Existing `AiBrainService`, `GeminiLiveVoiceService`, `SettingsService`, `SettingsStore`, `SecurityVault`, `MainWindow.xaml.cs`, `WindowsNotch/`, and release workflows preserved unchanged.
+- **Potential Regressions:** Low; additive components with backwards-compatible optional parameters on `IntelligenceRequest`, `IntelligenceResponse`, and `StreamingEvent`. Primary unverified risk is `.NET 8` compilation on Windows CI until pushed.
+- **Tests Executed:** `python3 scripts/validate-project-docs.py` (passed: `files=14 links=77 feature_statuses=108 phase_statuses=16`), Python C# lexer/using/CS1626/security check (passed: 115 `Nova.Core` types, 0 duplicates, 0 missing `using`, 0 CS1626 risks, 0 `?key=`, 0 direct tool execution, all 10 files balanced), `npm test` (56/56 passed), `npm run lint` (passed), `npm run build` (passed). `.NET 8` xUnit tests not runnable on Linux.
+- **Verification Status:** `BLOCKED` *(source adapters `IMPLEMENTED`; `.NET 8` xUnit tests awaiting Windows CI)*
+
+---
+
 ### CHG-2026-12-23-003 — Phase 2 Milestone A: Unified Intelligence Core Contracts
 - **Date:** 2026-12-23
 - **Commit Hash:** Unavailable (no `.git` directory in container)

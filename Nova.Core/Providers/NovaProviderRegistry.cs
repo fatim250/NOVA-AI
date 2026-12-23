@@ -15,6 +15,10 @@ public enum NovaProviderErrorKind
     Timeout,
     NetworkUnavailable,
     ServerError,
+    UnsupportedCapability,
+    Cancelled,
+    InvalidResponse,
+    ValidationFailed,
 }
 
 public sealed record NovaProviderPreset(

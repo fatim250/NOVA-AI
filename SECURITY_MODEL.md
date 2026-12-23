@@ -36,6 +36,7 @@ Every AI-requested desktop action — whether from typed chat or Gemini Live Voi
   - OpenAI / DeepSeek / OpenRouter use `Authorization: Bearer` header.
   - Anthropic uses `x-api-key` header.
   - `NovaProviderRegistry.IsAllowedEndpointUrl` enforces HTTPS (allowing HTTP only on loopback for local Ollama) and rejects query-string credentials.
+  - `UnifiedProviderRouter` and the 4 `Nova.Core.Intelligence` adapters (`Gemini`, `OpenAI`, `Anthropic`, `Ollama`) resolve keys via `IProviderCredentialResolver` (`SettingsCredentialResolver` over DPAPI-backed `SettingsService`), never execute tools directly, preserve model bypass arguments verbatim for `NovaToolActionGate`, enforce loopback-only Ollama URLs, and disallow silent fallback across providers or privacy tiers.
 - **Redaction**: `NovaSecretRedactor.Redact` strips API keys, bearer tokens, `?key=`, and `&access_token=` from logs, error messages, and prompt blocks.
 
 ## 5. Prompt Injection Defense & Evidence Integrity

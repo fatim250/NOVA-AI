@@ -30,7 +30,7 @@ NOVA consists of four distinct boundaries that share concepts without collapsing
 | Namespace | File | Responsibilities |
 |---|---|---|
 | `Nova.Core.Companion` | `NovaCompanionRegistry.cs` | LAN pairing lockout, capability bitmasks, revocation, 25 MB upload cap |
-| `Nova.Core.Intelligence` | `NovaIntelligenceContracts.cs` | Phase 2 Milestone A shared contracts (`IntelligenceRequest`, `IntelligenceResponse`, `ConversationContext`, `ProviderCapabilities`, `ProviderSelection`, `ToolCallRequest`, `ToolCallResult`, `IntelligenceError`, `StreamingEvent`, `IntelligenceTimeoutPolicy`) and boundary interfaces |
+| `Nova.Core.Intelligence` | `NovaIntelligenceContracts.cs`, `NovaProviderRouting.cs`, `GeminiProviderAdapter.cs`, `OpenAiProviderAdapter.cs`, `AnthropicProviderAdapter.cs`, `OllamaProviderAdapter.cs`, `StructuredMemoryBridge.cs`, `ControlledContextManager.cs`, `UnifiedConversationEngine.cs` | Phase 2 Milestone A shared contracts + Milestone B `UnifiedProviderRouter`, `ProviderModelCatalog`, `ModelDiscoveryCache`, `IProviderCredentialResolver`, 4 provider adapters + Milestone C `StructuredMemoryBridge` (wrapping `NovaStructuredMemoryStore`), `ControlledContextManager` (`ContextBudgetEstimator`), and `UnifiedConversationEngine` |
 | `Nova.Core.Memory` | `NovaMemoryAndActivityStore.cs` | `NovaStructuredMemoryStore`, `NovaActivityHistoryStore`, `PrivacyOperatingMode` |
 | `Nova.Core.Migration` | `NovaLegacyMigrationService.cs` | `NovaUnifiedPaths`, backup, plaintext secret stripping, v470 migration, rollback |
 | `Nova.Core.Modules` | `NovaModuleSystem.cs` | `NovaServiceContainer` (DI), fail-closed `NovaModuleRegistry`, `INovaModule` |
@@ -53,6 +53,7 @@ App.xaml.cs (Single-instance mutex)
         ├── AuditLogger ──► %LocalAppData%\NOVA\audit.jsonl (NovaSecretRedactor)
         ├── SecurityVault ──► %LocalAppData%\NOVA\vault.bin (DPAPI)
         ├── AiBrainService ──► SettingsService + NovaProviderRegistry + NovaToolActionGate
+        ├── SettingsCredentialResolver ──► SettingsService (bridges DPAPI keys into Nova.Core.Intelligence)
         ├── GeminiLiveVoiceService ──► SettingsService + PcmAudioRecorder + PcmAudioPlayer + NovaVoiceStateTracker
         │                              └── ToolExecutor ──► MainWindow.ExecuteAiToolAsync ──► NovaToolActionGate
         ├── NovaAutonomyEngine ──► SafeAppManager + SafeFileManager + AuditLogger

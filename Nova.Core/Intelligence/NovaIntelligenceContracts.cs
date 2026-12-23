@@ -417,6 +417,13 @@ public sealed record ContextItem(
         var boundedMax = Math.Max(64, maxLength);
         if (IsUntrusted)
         {
+            var trimmed = (Content ?? string.Empty).Trim();
+            if (trimmed.StartsWith("<untrusted_context ", StringComparison.Ordinal) &&
+                trimmed.EndsWith("</untrusted_context>", StringComparison.Ordinal))
+            {
+                var redactedExisting = NovaSecretRedactor.Redact(trimmed);
+                return redactedExisting.Length > boundedMax ? redactedExisting[..boundedMax] + "…" : redactedExisting;
+            }
             var sourceTag = string.IsNullOrWhiteSpace(Label) ? Source.ToString() : Label;
             return NovaPromptInjectionShield.WrapUntrustedContext(sourceTag, Content, boundedMax).WrappedPromptBlock;
         }
@@ -725,6 +732,20 @@ public sealed record IntelligenceError(
 }
 
 /// <summary>
+/// Optional explicit feature requirements checked against model-aware capabilities before dispatch.
+/// Prevents silent feature downgrade when a provider or model lacks a requested capability.
+/// </summary>
+public sealed record ProviderFeatureRequirements(
+    bool RequiresTextGeneration = true,
+    bool RequiresStreaming = false,
+    bool RequiresToolCalling = false,
+    bool RequiresImageInput = false,
+    bool RequiresAudioInput = false,
+    bool RequiresAudioOutput = false,
+    bool RequiresStructuredOutput = false,
+    bool RequiresLiveVoice = false);
+
+/// <summary>
 /// Unified input request sent through NOVA's intelligence core regardless of surface (desktop, voice, web parity, tasks, skills).
 /// </summary>
 public sealed record IntelligenceRequest(
@@ -736,7 +757,8 @@ public sealed record IntelligenceRequest(
     IntelligenceTimeoutPolicy? TimeoutPolicy = null,
     bool Stream = false,
     IReadOnlyList<string>? AvailableToolNames = null,
-    DateTimeOffset? CreatedAtUtc = null)
+    DateTimeOffset? CreatedAtUtc = null,
+    ProviderFeatureRequirements? RequiredFeatures = null)
 {
     public IntelligenceTimeoutPolicy EffectiveTimeoutPolicy =>
         TimeoutPolicy ?? (NovaProviderCapabilitiesCatalog.IsLocalOnlyProvider(Selection.ProviderId)
@@ -822,7 +844,8 @@ public sealed record IntelligenceResponse(
     bool UsedFallback = false,
     string? OriginalProviderId = null,
     bool IsPartial = false,
-    DateTimeOffset? CompletedAtUtc = null);
+    DateTimeOffset? CompletedAtUtc = null,
+    IReadOnlyDictionary<string, string>? ProviderMetadata = null);
 
 /// <summary>
 /// Ordered streaming event emitted while fulfilling a streaming <see cref="IntelligenceRequest"/>.
@@ -839,7 +862,8 @@ public sealed record StreamingEvent(
     TokenUsage? Usage = null,
     IntelligenceError? Error = null,
     string? ProviderId = null,
-    string? ModelId = null)
+    string? ModelId = null,
+    IReadOnlyDictionary<string, string>? ProviderMetadata = null)
 {
     public IntelligenceValidationResult Validate()
     {

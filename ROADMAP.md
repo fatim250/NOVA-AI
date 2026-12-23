@@ -41,7 +41,7 @@ This roadmap governs phased evolution from baseline `v5.0.1` into a modular, sec
 
 ### Phase 2 — Unified Intelligence Core (`IN_PROGRESS`)
 - **Criteria:** Provider-neutral interface in `Nova.Core`; unified provider selection, fallback chain, capability detection, latency/health tracking, structured responses, error recovery without erasing history; resolve shadowed `Nova.Core` ↔ `WindowsNotchPro` types; zero plaintext keys and no unnecessary key re-entry.
-- **Current evidence:** Milestone A contracts, unit tests, and architecture doc added (`Nova.Core/Intelligence/NovaIntelligenceContracts.cs`, `tests/Nova.Core.Tests/NovaIntelligenceContractsTests.cs`, `docs/development/PHASE_2_ARCHITECTURE_DESIGN.md`). Milestones B–G intentionally paused pending contract review and `.NET 8` CI verification.
+- **Current evidence:** Milestones A (contracts & architecture), B (`UnifiedProviderRouter` + Gemini/OpenAI/Anthropic/Ollama adapters + `SettingsCredentialResolver`), and C (`UnifiedConversationEngine`, `ControlledContextManager`, `StructuredMemoryBridge`) are implemented with xUnit tests. Milestones D–G remain `NOT_STARTED` pending review and Windows `.NET 8` CI verification.
 
 ### Phase 3 — Layered Memory & Reasoning Pipeline (`PLANNED`)
 - **Criteria:** 5-layer memory (conversation, active task, approved preferences, project/workspace, searchable activity) with review/edit/delete/TTL UI; explicit pipeline separating planned, attempted, and verified actions.

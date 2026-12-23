@@ -15,8 +15,8 @@
 | Active Governance Task | Documentation, Governance & Change Tracking System (`TESTED`) |
 | Phase 0 (Baseline Restoration) | `BLOCKED` *(source fixes `IMPLEMENTED`; awaiting Windows `.NET 8` CI confirmation)* |
 | Phase 1 (Full Feature & Architecture Audit) | `IMPLEMENTED` *(complete in `FEATURE_MATRIX.md`, `SECURITY_MODEL.md`, `ARCHITECTURE.md`)* |
-| Next Approved Implementation Milestone | Review **Phase 2 Milestone A** contracts (`Nova.Core/Intelligence/NovaIntelligenceContracts.cs` + `docs/development/PHASE_2_ARCHITECTURE_DESIGN.md`) and confirm green Windows `.NET 8` CI before starting **Milestone B** |
-| Phase 2 Status | `IN_PROGRESS` *(Milestone A `IMPLEMENTED`; Milestones B–G `NOT_STARTED` awaiting review)* |
+| Next Approved Implementation Milestone | Review **Phase 2 Milestone C** (`UnifiedConversationEngine`, `ControlledContextManager`, `StructuredMemoryBridge`) and confirm green Windows `.NET 8` CI before starting **Milestone D** |
+| Phase 2 Status | `IN_PROGRESS` *(Milestones A, B & C `IMPLEMENTED`; Milestones D–G `NOT_STARTED`)* |
 
 ---
 

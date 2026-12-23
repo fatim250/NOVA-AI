@@ -33,8 +33,10 @@ In `tests/Nova.Core.Tests/NovaVoiceTests.cs`:
 | Frontend production build | `npm run build` (`vite build`) | `0` | `TESTED` | Passed (2,101 modules transformed) |
 | C# `Nova.Core` using/namespace audit | Python regex audit | `0` | `TESTED` | 72 public types indexed; 0 missing `using` in `tests/Nova.Core.Tests/` |
 | C# brace balance check | Python check on touched `.cs` files | `0` | `TESTED` | `NovaVoiceTests.cs` (36/36), `NovaToolActionGate.cs` (38/38) |
-| Documentation validator | `python3 scripts/validate-project-docs.py` | `0` | `TESTED` | Passed (`files=14`, `links=77`, `feature_statuses=105`, `phase_statuses=16`) |
+| Documentation validator | `python3 scripts/validate-project-docs.py` | `0` | `TESTED` | Passed (`files=14`, `links=77`, `feature_statuses=111`, `phase_statuses=16`) |
 | Phase 2 Milestone A C# lexer/type/using audit | Python C# lexer check | `0` | `TESTED` | 101 `Nova.Core` public types (0 duplicates; 0 collisions with `WindowsNotchPro`); `NovaIntelligenceContracts.cs` (`82/82` braces, `287/287` parens, `5/5` brackets); `NovaIntelligenceContractsTests.cs` (`12/12` braces, `153/153` parens, `15/15` brackets); 0 missing `using` directives |
+| Phase 2 Milestone B C# lexer/security/using audit | Python C# lexer + CS1626 + security check | `0` | `TESTED` | 115 `Nova.Core` public types (0 duplicates); all 10 touched/new `.cs` files balanced; 0 missing `using` directives; 0 CS1626 (`yield` inside `try/catch`) risks; 0 `?key=`; 0 direct tool execution in router/adapters |
+| Phase 2 Milestone C C# lexer/security/type audit | Python C# lexer + CS1626 + collision check | `0` | `TESTED` | 21 `Nova.Core` files, 124 unique public types (0 duplicates; 0 `WindowsNotchPro` collisions for all 8 new types); all 5 Milestone C `.cs` files balanced (`0` brace/paren/bracket delta, `0` duplicate `using`, `0` `?key=`, `0` direct tool exec); 10 checked files with `0` real CS1626 (`yield` in `try/catch`) errors (`try/finally` only); `5` xUnit `[Fact]` tests in `NovaConversationEngineTests.cs` |
 
 ### NOT Executed in Linux Container (Environment Limitations)
 | Check | Status | Reason |

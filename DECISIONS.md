@@ -64,3 +64,12 @@ Decisions are recorded chronologically with honest dates where known. Historical
 - **Decision:** Define Milestone A contracts and boundary interfaces in zero-NuGet `Nova.Core/Intelligence/NovaIntelligenceContracts.cs`, reusing `NovaProviderRegistry`, `NovaProviderErrorKind`, `CorePermissionLevel`, `CoreVerificationStatus`, `PrivacyOperatingMode`, `NovaSecretRedactor`, and `NovaPromptInjectionShield`. Keep `ToolCallRequest` free of model-supplied approval flags, disable implicit silent fallback by default, and expose local Ollama limitations explicitly. Pause Milestones B–G until contracts are reviewed.
 - **Alternatives Considered:** Rewriting `AiBrainService` directly inside `WindowsNotchPro`; creating a duplicate provider catalog or second memory store; allowing implicit provider fallback across privacy tiers.
 - **Consequences:** Clean cross-surface foundation with zero duplication and preserved security boundaries; requires Windows `.NET 8` CI execution before Milestone B wiring begins.
+
+---
+
+## ADR-008 — Unified Conversation Engine, Conservative Context Limits & Single Memory Bridge (Milestone C)
+- **Date:** `2026-12-23`
+- **Context:** Conversation history, context budgeting, and memory retrieval need one predictable implementation shared across desktop, voice, and web parity without creating a second memory database or risking silent context overflow on modest Windows hardware.
+- **Decision:** Implement `StructuredMemoryBridge` directly over `NovaStructuredMemoryStore` (blocking automatic reads/writes in `Private` mode and unapproved entries), `ControlledContextManager` using a conservative 4 chars/token estimator (`IsTokenCountEstimated = true`, explicit `BudgetError` rather than dropping system instructions, conservative cap for unknown model limits, sensitive-label exclusion), and `UnifiedConversationEngine` routing exclusively through `IUnifiedProviderRouter`. Commit turns to conversation history only on clean completion; store partial streamed output separately (`IsPartial = true`).
+- **Alternatives Considered:** Auto-saving every chat turn into long-term memory; silently truncating system instructions; creating a separate conversation database in Phase 2; writing directly to providers from the conversation engine.
+- **Consequences:** Predictable privacy and history integrity with bounded memory footprint; desktop/voice/web UI call-site cutover stays cleanly deferred until Milestone D–F review and Windows `.NET 8` CI verification.
