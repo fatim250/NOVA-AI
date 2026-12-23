@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Nova.Core.Modules;
 using Nova.Core.Permissions;
+using Nova.Core.Security;
 using Nova.Core.Voice;
 using Xunit;
 

@@ -40,6 +40,8 @@ public static class NovaToolActionGate
         "skip_confirmation",
         "bypassPermission",
         "bypass_permission",
+        "bypassConfirm",
+        "bypass_confirm",
         "bypass",
         "userApproved",
         "user_approved",
