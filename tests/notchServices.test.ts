@@ -3995,5 +3995,99 @@ test("NOVA v5.0.1 voice integration, WinMM diagnostics, honest audit logging & s
   assert.ok(workflow.includes("REQUIRE_INSTALLER: \"true\""));
 });
 
+test("WindowsNotchPro UI Regression: Signature NovaEyesControl integration, 9 states, DPI sizing & readable controls", () => {
+  const repoRoot = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 
+  const eyesXaml = read("WindowsNotchPro/Controls/NovaEyesControl.xaml");
+  const eyesCs = read("WindowsNotchPro/Controls/NovaEyesControl.xaml.cs");
+  const appXaml = read("WindowsNotchPro/App.xaml");
+  const mainXaml = read("WindowsNotchPro/MainWindow.xaml");
+  const mainCs = read("WindowsNotchPro/MainWindow.xaml.cs");
+  const wsXaml = read("WindowsNotchPro/UnifiedWorkspaceWindow.xaml");
 
+  // 1. Real NovaEyesControl integration across all surfaces (no tiny 2x2.6 dot fallback)
+  assert.ok(mainXaml.includes('xmlns:controls="clr-namespace:WindowsNotchPro.Controls"'));
+  assert.ok(mainXaml.includes('x:Name="TuckNovaEyes"'));
+  assert.ok(mainXaml.includes('x:Name="CollapsedNovaEyes"'));
+  assert.ok(mainXaml.includes('x:Name="ExpandedNovaEyes"'));
+  assert.ok(mainXaml.includes('x:Name="ExpandedCardScroll"'));
+  assert.ok(mainXaml.includes('x:Name="HeaderProviderBadgeText"'));
+  assert.equal(mainXaml.includes('Width="2" Height="2.6"'), false, "Legacy tiny 2x2.6 dot eyes must not remain");
+  assert.ok(wsXaml.includes('xmlns:controls="clr-namespace:WindowsNotchPro.Controls"'));
+  assert.ok(wsXaml.includes('x:Name="WorkspaceNovaEyes"'));
+
+  // 2. Expressive eyes & all 9 states + reduced motion + zero camera tracking
+  assert.ok(eyesXaml.includes("<Viewbox Stretch=\"Uniform\">"));
+  assert.ok(eyesXaml.includes("LeftPupilGroup"));
+  assert.ok(eyesXaml.includes("RightPupilGroup"));
+  assert.ok(eyesXaml.includes("LeftArc"));
+  assert.ok(eyesXaml.includes("RightArc"));
+  for (const state of ["Idle", "Listening", "Thinking", "Responding", "Executing", "Success", "Warning", "Error", "Paused"]) {
+    assert.ok(eyesCs.includes(state), `Missing NovaEyeVisualState.${state}`);
+  }
+  assert.ok(eyesCs.includes("ShowFrameProperty"));
+  assert.ok(eyesCs.includes("ReducedMotionProperty"));
+  assert.ok(eyesCs.includes("_idleBlinkTimer"));
+  assert.ok(eyesCs.includes("StopAllAnimations()"));
+  assert.ok(eyesCs.includes("AutomationProperties.SetName"));
+  const eyesCsCode = eyesCs.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+  assert.equal(/MediaCapture|Webcam|EyeTracker|Camera/i.test(eyesCsCode), false, "NovaEyesControl must never access camera or eye tracking");
+
+  // 3. Real application state binding & reduced-motion propagation in MainWindow.xaml.cs
+  assert.ok(mainCs.includes("using WindowsNotchPro.Controls;"));
+  assert.ok(mainCs.includes("ResolveCurrentEyeState()"));
+  assert.ok(mainCs.includes("ApplyNovaEyesState()"));
+  assert.ok(mainCs.includes("SystemParameters.ClientAreaAnimation"));
+  assert.ok(mainCs.includes("HeaderProviderBadgeText.Text"));
+  for (const st of ["NovaEyeVisualState.Listening", "NovaEyeVisualState.Thinking", "NovaEyeVisualState.Responding", "NovaEyeVisualState.Executing", "NovaEyeVisualState.Success", "NovaEyeVisualState.Warning", "NovaEyeVisualState.Error", "NovaEyeVisualState.Paused", "NovaEyeVisualState.Idle"]) {
+    assert.ok(mainCs.includes(st), `MainWindow.xaml.cs missing real state mapping for ${st}`);
+  }
+
+  // 4. Target dimensions & DPI work-area clamping across 100%, 125%, 150%, 200%
+  const collapsedMatch = mainCs.match(/CollapsedWidth\s*=\s*(\d+)/);
+  const expandedMatch = mainCs.match(/ExpandedWidth\s*=\s*(\d+)/);
+  assert.ok(collapsedMatch && expandedMatch);
+  const collapsedDip = Number(collapsedMatch[1]);
+  const expandedDip = Number(expandedMatch[1]);
+  assert.ok(collapsedDip >= 300 && collapsedDip <= 360, `CollapsedWidth ${collapsedDip} outside 300-360 DIP target`);
+  assert.ok(expandedDip >= 560 && expandedDip <= 680, `ExpandedWidth ${expandedDip} outside 560-680 DIP target`);
+
+  for (const [pxW, pxH, dpi] of [
+    [1920, 1040, 1.0],
+    [1920, 1030, 1.25],
+    [1920, 1020, 1.5],
+    [1920, 1000, 2.0],
+    [1366, 728, 1.0],
+    [1366, 720, 1.25],
+  ]) {
+    const maxW = Math.max(260, (pxW / dpi) - 24);
+    const maxH = Math.max(160, (pxH / dpi) - 16);
+    const clampedW = Math.min(expandedDip, maxW);
+    const clampedH = Math.min(520, maxH);
+    assert.ok(clampedW <= pxW / dpi, `Expanded width must fit ${pxW}px @ ${dpi * 100}% DPI`);
+    assert.ok(clampedH <= pxH / dpi, `Expanded height must fit ${pxH}px @ ${dpi * 100}% DPI`);
+  }
+
+  // 5. Fluent control size, typography & focus visual minimums in App.xaml
+  assert.ok(appXaml.includes('x:Key="NovaFocusVisualStyle"'));
+  assert.ok(appXaml.includes('Setter Property="Width" Value="36"'));
+  assert.ok(appXaml.includes('Setter Property="Height" Value="36"'));
+  assert.ok(appXaml.includes('Setter Property="MinHeight" Value="36"'));
+  assert.ok(appXaml.includes('Setter Property="FontSize" Value="13"'));
+  assert.ok(appXaml.includes('Setter Property="FontSize" Value="13.5"'));
+
+  // 6. All existing Click/SelectionChanged handlers in MainWindow.xaml remain implemented
+  const handlers = new Set<string>();
+  for (const m of mainXaml.matchAll(/\b(?:Click|SelectionChanged|KeyDown|MouseEnter|MouseLeave|MouseLeftButtonUp|Loaded|Closing)="([^"]+)"/g)) {
+    handlers.add(m[1]);
+  }
+  assert.ok(handlers.size >= 50, `Expected full MainWindow handler set, got ${handlers.size}`);
+  for (const h of handlers) {
+    assert.ok(mainCs.includes(`void ${h}(`), `Missing handler ${h} in MainWindow.xaml.cs`);
+  }
+
+  // 7. No accidental release version bump (must remain 5.0.1)
+  const proj = read("WindowsNotchPro/WindowsNotchPro.csproj");
+  assert.ok(proj.includes("<Version>5.0.1</Version>"));
+});

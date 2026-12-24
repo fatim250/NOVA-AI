@@ -1,18 +1,19 @@
 <Window x:Class="WindowsNotchPro.UnifiedWorkspaceWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:WindowsNotchPro.Controls"
         Title="NOVA Workspace"
-        Width="860"
-        Height="560"
-        MinWidth="720"
-        MinHeight="460"
+        Width="940"
+        Height="620"
+        MinWidth="760"
+        MinHeight="500"
         WindowStartupLocation="CenterScreen"
         Background="#0C1018"
         Foreground="#F8FAFC"
         FontFamily="Segoe UI Variable Text, Segoe UI">
     <Grid x:Name="WorkspaceRoot">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="196" />
+            <ColumnDefinition Width="220" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
@@ -22,29 +23,17 @@
                 Background="#101520"
                 BorderBrush="#1FFFFFFF"
                 BorderThickness="0,0,1,0"
-                Padding="14,18">
+                Padding="16,20">
             <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,22">
-                    <Grid Width="24" Height="24" Margin="0,0,10,0">
-                        <Ellipse Fill="#5538BDF8" Width="24" Height="24">
-                            <Ellipse.Effect>
-                                <BlurEffect Radius="8" />
-                            </Ellipse.Effect>
-                        </Ellipse>
-                        <Ellipse Width="12" Height="12" Stroke="#B3FFFFFF" StrokeThickness="1">
-                            <Ellipse.Fill>
-                                <RadialGradientBrush>
-                                    <GradientStop Color="#FFFFFF" Offset="0.0" />
-                                    <GradientStop Color="#38BDF8" Offset="0.65" />
-                                    <GradientStop Color="#8B5CF6" Offset="1.0" />
-                                </RadialGradientBrush>
-                            </Ellipse.Fill>
-                        </Ellipse>
-                    </Grid>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="BrandTitleText" Text="NOVA" FontSize="14.5" FontWeight="SemiBold" Foreground="#F8FAFC" />
-                        <TextBlock x:Name="BrandSubtitleText" Text="Workspace · v5.0.1" FontSize="10" Foreground="#94A3B8" />
-                    </StackPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="2,0,0,22">
+                    <controls:NovaEyesControl x:Name="WorkspaceNovaEyes"
+                                              Width="84"
+                                              Height="38"
+                                              ShowFrame="True"
+                                              HorizontalAlignment="Left"
+                                              Margin="0,0,0,12" />
+                    <TextBlock x:Name="BrandTitleText" Text="NOVA" FontSize="17" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                    <TextBlock x:Name="BrandSubtitleText" Text="Workspace · v5.0.1" FontSize="11.5" Foreground="#94A3B8" Margin="0,2,0,0" />
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
@@ -52,48 +41,48 @@
                             Content="Theme: Dark"
                             Style="{StaticResource NotchPillButtonStyle}"
                             HorizontalContentAlignment="Left"
-                            Padding="10,7"
-                            Margin="0,0,0,6"
+                            Padding="14,9"
+                            Margin="0,0,0,8"
                             Click="ThemeToggle_Click" />
                     <Button x:Name="RefreshAllBtn"
                             Content="Refresh Data"
                             Style="{StaticResource NotchPillButtonStyle}"
                             HorizontalContentAlignment="Left"
-                            Padding="10,7"
+                            Padding="14,9"
                             Click="RefreshAll_Click" />
                 </StackPanel>
 
                 <StackPanel>
-                    <Button x:Name="NavTasksBtn" Tag="tasks" Content="Tasks" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,6" Click="NavTab_Click" />
-                    <Button x:Name="NavMemoryBtn" Tag="memory" Content="Memory" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,6" Click="NavTab_Click" />
-                    <Button x:Name="NavProvidersBtn" Tag="providers" Content="Providers" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,6" Click="NavTab_Click" />
-                    <Button x:Name="NavAuditBtn" Tag="audit" Content="Audit" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,6" Click="NavTab_Click" />
-                    <Button x:Name="NavSettingsBtn" Tag="settings" Content="Settings" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="12,9" Click="NavTab_Click" />
+                    <Button x:Name="NavTasksBtn" Tag="tasks" Content="Tasks" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Margin="0,0,0,8" Click="NavTab_Click" />
+                    <Button x:Name="NavMemoryBtn" Tag="memory" Content="Memory" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Margin="0,0,0,8" Click="NavTab_Click" />
+                    <Button x:Name="NavProvidersBtn" Tag="providers" Content="Providers" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Margin="0,0,0,8" Click="NavTab_Click" />
+                    <Button x:Name="NavAuditBtn" Tag="audit" Content="Audit" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Margin="0,0,0,8" Click="NavTab_Click" />
+                    <Button x:Name="NavSettingsBtn" Tag="settings" Content="Settings" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Click="NavTab_Click" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
         <!-- Main Content Area -->
-        <Grid Grid.Column="1" Margin="24,20">
+        <Grid Grid.Column="1" Margin="28,24">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <DockPanel Grid.Row="0" Margin="0,0,0,16">
+            <DockPanel Grid.Row="0" Margin="0,0,0,18">
                 <Border x:Name="WorkspacePrivacyChip"
                         DockPanel.Dock="Right"
                         CornerRadius="8"
-                        Padding="9,4"
+                        Padding="11,5"
                         Background="#22F43F5E"
                         BorderBrush="#44F43F5E"
                         BorderThickness="1"
                         VerticalAlignment="Center">
-                    <TextBlock x:Name="WorkspacePrivacyText" Text="Privacy: Private" FontSize="10.5" FontWeight="SemiBold" Foreground="#FDA4AF" />
+                    <TextBlock x:Name="WorkspacePrivacyText" Text="Privacy: Private" FontSize="11.5" FontWeight="SemiBold" Foreground="#FDA4AF" />
                 </Border>
                 <StackPanel>
-                    <TextBlock x:Name="SectionTitleText" Text="Tasks" FontSize="20" FontWeight="SemiBold" Foreground="#F8FAFC" />
-                    <TextBlock x:Name="SectionSubtitleText" Text="Autonomy execution timeline, approvals, and verified task history." FontSize="11.5" Foreground="#94A3B8" Margin="0,2,0,0" />
+                    <TextBlock x:Name="SectionTitleText" Text="Tasks" FontSize="22" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                    <TextBlock x:Name="SectionSubtitleText" Text="Autonomy execution timeline, approvals, and verified task history." FontSize="12.5" Foreground="#CBD5E1" Margin="0,3,0,0" />
                 </StackPanel>
             </DockPanel>
 
@@ -129,7 +118,7 @@
                                     <ColumnDefinition Width="12" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="WsProviderCombo" Grid.Column="0" Height="32" SelectionChanged="WsProviderCombo_SelectionChanged">
+                                <ComboBox x:Name="WsProviderCombo" Grid.Column="0" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsProviderCombo_SelectionChanged">
                                     <ComboBoxItem Content="Google Gemini" Tag="Gemini" IsSelected="True" />
                                     <ComboBoxItem Content="OpenAI" Tag="OpenAI" />
                                     <ComboBoxItem Content="Anthropic Claude" Tag="Anthropic" />
@@ -137,17 +126,17 @@
                                     <ComboBoxItem Content="OpenRouter" Tag="OpenRouter" />
                                     <ComboBoxItem Content="Ollama (Local)" Tag="Ollama" />
                                 </ComboBox>
-                                <TextBox x:Name="WsModelBox" Grid.Column="2" Style="{StaticResource NotchTextBoxStyle}" Height="32" />
+                                <TextBox x:Name="WsModelBox" Grid.Column="2" Style="{StaticResource NotchTextBoxStyle}" Height="36" />
                             </Grid>
-                            <TextBlock Text="API Key (DPAPI encrypted on this PC, never stored in plaintext)" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,5" />
+                            <TextBlock Text="API Key (DPAPI encrypted on this PC, never stored in plaintext)" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,0,6" />
                             <DockPanel Margin="0,0,0,10">
                                 <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource NotchPillButtonStyle}" Margin="6,0,0,0" Click="WsClearKey_Click" />
                                 <Button DockPanel.Dock="Right" Content="Save Key" Style="{StaticResource NotchAccentButtonStyle}" Margin="6,0,0,0" Click="WsSaveKey_Click" />
-                                <PasswordBox x:Name="WsApiKeyBox" Height="32" Padding="9,5" Background="#30000000" BorderBrush="#24FFFFFF" Foreground="#F8FAFC" CaretBrush="#38BDF8" />
+                                <PasswordBox x:Name="WsApiKeyBox" Height="36" FontSize="13" Padding="10,6" Background="#30000000" BorderBrush="#24FFFFFF" Foreground="#F8FAFC" CaretBrush="#38BDF8" />
                             </DockPanel>
                             <DockPanel>
                                 <Button x:Name="WsTestBtn" DockPanel.Dock="Right" Content="Test Connection" Style="{StaticResource NotchPillButtonStyle}" Click="WsTestConnection_Click" />
-                                <TextBlock x:Name="WsProviderStatusText" Text="Ready." FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" />
+                                <TextBlock x:Name="WsProviderStatusText" Text="Ready." FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" />
                             </DockPanel>
                         </StackPanel>
                     </Border>
@@ -168,8 +157,8 @@
                             <CheckBox x:Name="WsAutoGlassCheck" Content="Match Windows appearance automatically" Style="{StaticResource NotchToggleSwitchStyle}" Margin="0,0,0,10" Click="WsSettingToggle_Click" />
                             <CheckBox x:Name="WsOrbTuckCheck" Content="Tuck to floating Aurora Voice Orb when a window maximizes" Style="{StaticResource NotchToggleSwitchStyle}" Margin="0,0,0,10" Click="WsSettingToggle_Click" />
                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                <TextBlock Text="Glass finish:" VerticalAlignment="Center" FontSize="11.5" Foreground="#CBD5E1" Margin="0,0,10,0" />
-                                <ComboBox x:Name="WsGlassCombo" Width="170" Height="30" SelectionChanged="WsGlassCombo_SelectionChanged">
+                                <TextBlock Text="Glass finish:" VerticalAlignment="Center" FontSize="12.5" Foreground="#CBD5E1" Margin="0,0,10,0" />
+                                <ComboBox x:Name="WsGlassCombo" Width="190" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsGlassCombo_SelectionChanged">
                                     <ComboBoxItem Content="Frosted Dark" Tag="FrostedDark" />
                                     <ComboBoxItem Content="Crystal Acrylic" Tag="CrystalAcrylic" />
                                     <ComboBoxItem Content="Obsidian Matte" Tag="ObsidianMatte" />
@@ -181,10 +170,10 @@
 
                     <Border Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="Privacy &amp; Audio" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <TextBlock Text="Privacy &amp; Audio" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,10" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <TextBlock Text="Privacy mode:" VerticalAlignment="Center" FontSize="11.5" Foreground="#CBD5E1" Margin="0,0,10,0" />
-                                <ComboBox x:Name="WsPrivacyCombo" Width="170" Height="30" SelectionChanged="WsPrivacyCombo_SelectionChanged">
+                                <TextBlock Text="Privacy mode:" VerticalAlignment="Center" FontSize="12.5" Foreground="#CBD5E1" Margin="0,0,10,0" />
+                                <ComboBox x:Name="WsPrivacyCombo" Width="190" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsPrivacyCombo_SelectionChanged">
                                     <ComboBoxItem Content="Private (Local Only)" Tag="Private" />
                                     <ComboBoxItem Content="Context (Window Info)" Tag="Context" />
                                     <ComboBoxItem Content="Assistant (Full Opt-in)" Tag="Assistant" />
@@ -197,7 +186,7 @@
                     </Border>
 
                     <Border Background="#10FFFFFF" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="12" Padding="12">
-                        <TextBlock x:Name="WsDataDirText" Text="Unified data directory: %LocalAppData%\NOVA" FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                        <TextBlock x:Name="WsDataDirText" Text="Unified data directory: %LocalAppData%\NOVA" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </Border>
                 </StackPanel>
             </ScrollViewer>

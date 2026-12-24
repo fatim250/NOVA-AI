@@ -8,6 +8,19 @@ Every meaningful change must append a row or entry recording affected files, rat
 
 ## Entries
 
+### CHG-2026-12-24-001 — WindowsNotchPro UI Regression Correction (Signature Eyes, Sizing & Controls)
+- **Date:** 2026-12-24
+- **Commit Hash:** Unavailable (no `.git` directory in container)
+- **Changed Files:**
+  - Updated: `WindowsNotchPro/Controls/NovaEyesControl.xaml`, `WindowsNotchPro/Controls/NovaEyesControl.xaml.cs`, `WindowsNotchPro/App.xaml`, `WindowsNotchPro/MainWindow.xaml`, `WindowsNotchPro/MainWindow.xaml.cs`, `WindowsNotchPro/UnifiedWorkspaceWindow.xaml`, `tests/notchServices.test.ts`, `CHANGELOG.md`, `FEATURE_MATRIX.md`, `PROJECT_STATUS.md`, `TEST_REPORT.md`, `docs/development/CHANGE_IMPACT_LOG.md`
+- **Reason for Change:** Fix the UI regression where `NovaEyesControl` was never referenced by `MainWindow.xaml` (leaving legacy `2×2.6 DIP` dot ellipses), the window dimensions were overly compact, and controls/typography were too small. Also fixed a malformed Lock button hex color (`#2A F43F5E` → `#2AF43F5E`) and remaining `<11 DIP` fonts in `RenderAutonomyInspectTimeline`, `ProModulesWrapPanel`, and `UnifiedWorkspaceWindow.xaml`.
+- **Features Affected:** Visual presentation, layout sizing, keyboard focus visuals, and eye-state binding across `MainWindow` and `UnifiedWorkspaceWindow`. All existing `x:Name`s, event handlers, voice/provider/security/DPAPI/autonomy/updater logic, and version `5.0.1` preserved intact.
+- **Potential Regressions:** Unverified WPF XAML rendering nuances (e.g., `ScrollViewer` sizing or visual clipping at 150%/200% DPI on small laptops) until compiled and inspected on Windows 10/11.
+- **Tests Executed:** Python XML/hex/`StaticResource`/C# delimiter checks (`TOTAL_STATIC_ERRORS=0`); `npm test` (**57/57 passed**, including new `WindowsNotchPro UI Regression` test); `python3 scripts/validate-project-docs.py`.
+- **Verification Status:** `BLOCKED` *(static checks & TS regression tests `TESTED`; Windows WPF compilation, live 100/125/150/200% DPI checks, and native screenshots `NOT_STARTED`/`BLOCKED` on Linux)*
+
+---
+
 ### CHG-2026-12-23-007 — Fix `Build & Test Nova.Core (.NET 8)` CI Failures (3 Root Causes)
 - **Date:** 2026-12-23
 - **Commit Hash:** Unavailable in container (addresses remote failing run `51443134147` on `dcb44415`; regressions originated in `bd6e25ce` and `3606f635`)

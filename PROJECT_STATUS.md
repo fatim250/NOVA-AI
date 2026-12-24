@@ -1,6 +1,6 @@
 # PROJECT_STATUS
 
-**Last Updated:** 2026-12-23  
+**Last Updated:** 2026-12-24  
 **Project Name:** NOVA — Personal Intelligence System  
 **Active Version Metadata:** `5.0.1` (**unreleased** hotfix; `v5.0.0` remains the latest released version)  
 **Branch / Git State in Current Container:** Unavailable (no `.git` directory or `gh` CLI in the Linux workspace)  
@@ -24,10 +24,10 @@
 
 **Health:** `YELLOW — Source Fixes Ready, Windows .NET 8 CI Verification Pending`
 
-- **Web / TypeScript / Node baseline:** `TESTED` (`npm test`: 56/56 passed, `npm run lint`: passed, `npm run build`: passed in Linux container).
-- **`.NET 8` compilation & xUnit tests:** `BLOCKED` in this container (no `.NET 8` SDK installed); previous GitHub Actions run `50762076333` failed due to missing `using Nova.Core.Security;` in `tests/Nova.Core.Tests/NovaVoiceTests.cs` (fixed at source level, along with adding `bypassConfirm`/`bypass_confirm` to `NovaToolActionGate`).
-- **Windows 10/11 runtime (WPF, DPAPI, WinMM mic, installer):** `NOT_STARTED` for `5.0.1`.
-- **Documentation & Governance validation:** Verified locally via `scripts/validate-project-docs.py`.
+- **Web / TypeScript / Node baseline:** `TESTED` (`npm test`: 57/57 passed including new `WindowsNotchPro` UI regression test; XAML XML/hex/StaticResource & C# delimiter checks passed with 0 errors).
+- **`.NET 8` `Nova.Core` compilation & xUnit tests:** `TESTED` locally on `.NET 8.0.428` SDK (`Nova.Core`: 0 warnings, 0 errors; `Nova.Core.Tests`: **56/56 passed** after fixing 3 CI regressions). Windows CI confirmation remains `BLOCKED` pending branch push.
+- **Windows 10/11 runtime (WPF `NOVA.exe` UI, Signature Eyes rendering, 100/125/150/200% DPI visual verification, DPAPI, WinMM mic, installer):** `NOT_STARTED` for `5.0.1` (Windows Desktop WPF SDK and display server are unavailable on Linux).
+- **Documentation & Governance validation:** Validated locally via `scripts/validate-project-docs.py`.
 
 ---
 
@@ -35,12 +35,14 @@
 
 | Check | Status | Evidence / Notes |
 |---|---|---|
-| `npm test` | `TESTED` | 56/56 passed, 0 failed (reported locally on Linux) |
-| `npm run lint` (`tsc --noEmit`) | `TESTED` | Passed with 0 errors |
-| `npm run build` (`vite build`) | `TESTED` | Passed (2,101 modules transformed) |
-| Python static C# namespace/brace audit | `TESTED` | 72 `Nova.Core` types resolved in `tests/Nova.Core.Tests/`; braces balanced |
-| `python3 scripts/validate-project-docs.py --check-diff` | `TESTED` | Passed (`files=14`, `links=77`, `feature_statuses=102`, `phase_statuses=16`; diff check skipped without `.git`) |
-| `dotnet build` / `dotnet test` (`windows-latest`) | `BLOCKED` | Pending push of Phase 0 fixes to GitHub Actions |
+| `npm test` | `TESTED` | **57/57 passed**, 0 failed (includes `WindowsNotchPro UI Regression` test) |
+| XAML XML / hex / `StaticResource` & C# delimiter checks | `TESTED` | Passed with `0` errors across `NovaEyesControl`, `App`, `MainWindow`, `UnifiedWorkspaceWindow` |
+| `dotnet build` / `dotnet test` `Nova.Core` (Linux `.NET 8.0.428`) | `TESTED` | `0` warnings, `0` errors; **56/56 xUnit tests passed** (prior turn) |
+| `npm run lint` (`tsc --noEmit`) | `TESTED` | Passed with 0 errors (prior turn; no web files changed since) |
+| `npm run build` (`vite build`) | `TESTED` | Passed (2,101 modules transformed; prior turn) |
+| `python3 scripts/validate-project-docs.py` | `TESTED` | Re-run after UI regression doc update |
+| `WindowsNotchPro` / `NovaUpdater` WPF build (`windows-latest`) | `BLOCKED` | Requires Windows Desktop WPF SDK on GitHub Actions / Windows |
+| Live 100%/125%/150%/200% DPI & native Windows screenshots | `NOT_STARTED` | Cannot render or screenshot WPF windows in Linux container |
 | Inno Setup installer & upgrade test over `v5.0.0` | `NOT_STARTED` | Requires Windows CI + Windows 10/11 test machine |
 
 ---

@@ -1,95 +1,175 @@
 <UserControl x:Class="WindowsNotchPro.Controls.NovaEyesControl"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Width="84"
-             Height="36"
+             Width="104"
+             Height="46"
              UseLayoutRounding="True"
              SnapsToDevicePixels="True"
-             AutomationProperties.Name="NOVA Assistant State Eyes">
-    <Border x:Name="ApertureFrame"
-            Background="#FF06080D"
-            BorderBrush="#477DD3FC"
-            BorderThickness="1"
-            CornerRadius="10"
-            Padding="8,5">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="10" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+             AutomationProperties.Name="NOVA Assistant Eyes — Ready">
+    <!-- Viewbox keeps proportions crisp at every size (pill, orb tuck, expanded hero, workspace) and DPI -->
+    <Viewbox Stretch="Uniform">
+        <Border x:Name="ApertureFrame"
+                Width="104"
+                Height="46"
+                Background="#E6070B12"
+                BorderBrush="#667DD3FC"
+                BorderThickness="1.2"
+                CornerRadius="16"
+                Padding="10,7"
+                RenderTransformOrigin="0.5,0.5">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="FrameShiftTransform" X="0" Y="0" />
+            </Border.RenderTransform>
+            <Grid>
+                <!-- Subtle top specular glass hairline -->
+                <Border Height="1"
+                        VerticalAlignment="Top"
+                        Margin="6,-6,6,0"
+                        Background="#38FFFFFF"
+                        IsHitTestVisible="False" />
 
-            <!-- Left Eye -->
-            <Grid Grid.Column="0" HorizontalAlignment="Center" VerticalAlignment="Center"
-                  RenderTransformOrigin="0.5,0.5">
-                <Grid.RenderTransform>
-                    <ScaleTransform x:Name="LeftLidScale" ScaleX="1" ScaleY="1" />
-                </Grid.RenderTransform>
-                <Border x:Name="LeftEyeShell"
-                        Width="26"
-                        Height="18"
-                        CornerRadius="9"
-                        Background="#0FF8FAFC"
-                        BorderBrush="#FF7DD3FC"
-                        BorderThickness="1.6">
-                    <Grid>
-                        <Ellipse x:Name="LeftPupil"
-                                 Width="9"
-                                 Height="9"
-                                 Fill="#FF7DD3FC"
-                                 HorizontalAlignment="Center"
-                                 VerticalAlignment="Center"
-                                 RenderTransformOrigin="0.5,0.5">
-                            <Ellipse.RenderTransform>
-                                <TranslateTransform x:Name="LeftPupilOffset" X="0" Y="0" />
-                            </Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Path x:Name="LeftArc"
-                              Data="M 3,12 Q 13,2 23,12"
-                              Stroke="#FF34D399"
-                              StrokeThickness="2.4"
-                              StrokeStartLineCap="Round"
-                              StrokeEndLineCap="Round"
-                              Visibility="Collapsed" />
-                    </Grid>
-                </Border>
-            </Grid>
+                <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-            <!-- Right Eye -->
-            <Grid Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center"
-                  RenderTransformOrigin="0.5,0.5">
-                <Grid.RenderTransform>
-                    <ScaleTransform x:Name="RightLidScale" ScaleX="1" ScaleY="1" />
-                </Grid.RenderTransform>
-                <Border x:Name="RightEyeShell"
-                        Width="26"
-                        Height="18"
-                        CornerRadius="9"
-                        Background="#0FF8FAFC"
-                        BorderBrush="#FF7DD3FC"
-                        BorderThickness="1.6">
-                    <Grid>
-                        <Ellipse x:Name="RightPupil"
-                                 Width="9"
-                                 Height="9"
-                                 Fill="#FF7DD3FC"
-                                 HorizontalAlignment="Center"
-                                 VerticalAlignment="Center"
-                                 RenderTransformOrigin="0.5,0.5">
-                            <Ellipse.RenderTransform>
-                                <TranslateTransform x:Name="RightPupilOffset" X="0" Y="0" />
-                            </Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Path x:Name="RightArc"
-                              Data="M 3,12 Q 13,2 23,12"
-                              Stroke="#FF34D399"
-                              StrokeThickness="2.4"
-                              StrokeStartLineCap="Round"
-                              StrokeEndLineCap="Round"
-                              Visibility="Collapsed" />
+                    <!-- Left Expressive NOVA Eye -->
+                    <Grid Grid.Column="0"
+                          Width="33"
+                          Height="28"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <ScaleTransform x:Name="LeftLidScale" ScaleX="1" ScaleY="1" />
+                        </Grid.RenderTransform>
+                        <Border x:Name="LeftEyeShell"
+                                Width="33"
+                                Height="28"
+                                CornerRadius="13"
+                                Background="#FF0D1420"
+                                BorderBrush="#FF7DD3FC"
+                                BorderThickness="2">
+                            <Grid ClipToBounds="True">
+                                <!-- Soft iris halo -->
+                                <Ellipse x:Name="LeftIrisGlow"
+                                         Width="26"
+                                         Height="24"
+                                         Opacity="0.28"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Center">
+                                    <Ellipse.Fill>
+                                        <RadialGradientBrush>
+                                            <GradientStop x:Name="LeftGlowStop" Color="#7DD3FC" Offset="0.0" />
+                                            <GradientStop Color="#000D1420" Offset="1.0" />
+                                        </RadialGradientBrush>
+                                    </Ellipse.Fill>
+                                </Ellipse>
+
+                                <!-- Expressive pupil + specular catchlight -->
+                                <Grid x:Name="LeftPupilGroup"
+                                      Width="15"
+                                      Height="17"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      RenderTransformOrigin="0.5,0.5">
+                                    <Grid.RenderTransform>
+                                        <TranslateTransform x:Name="LeftPupilOffset" X="0" Y="0" />
+                                    </Grid.RenderTransform>
+                                    <Ellipse x:Name="LeftPupil"
+                                             Width="15"
+                                             Height="17"
+                                             Fill="#FF7DD3FC" />
+                                    <Ellipse Width="5"
+                                             Height="5"
+                                             Fill="#EFFFFFFF"
+                                             HorizontalAlignment="Left"
+                                             VerticalAlignment="Top"
+                                             Margin="2.5,2.5,0,0" />
+                                </Grid>
+
+                                <!-- Smiling arc used for Success state -->
+                                <Path x:Name="LeftArc"
+                                      Data="M 4,19 Q 16.5,4 29,19"
+                                      Stroke="#FF34D399"
+                                      StrokeThickness="3.2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Visibility="Collapsed" />
+                            </Grid>
+                        </Border>
                     </Grid>
-                </Border>
+
+                    <!-- Right Expressive NOVA Eye -->
+                    <Grid Grid.Column="2"
+                          Width="33"
+                          Height="28"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <ScaleTransform x:Name="RightLidScale" ScaleX="1" ScaleY="1" />
+                        </Grid.RenderTransform>
+                        <Border x:Name="RightEyeShell"
+                                Width="33"
+                                Height="28"
+                                CornerRadius="13"
+                                Background="#FF0D1420"
+                                BorderBrush="#FF7DD3FC"
+                                BorderThickness="2">
+                            <Grid ClipToBounds="True">
+                                <!-- Soft iris halo -->
+                                <Ellipse x:Name="RightIrisGlow"
+                                         Width="26"
+                                         Height="24"
+                                         Opacity="0.28"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Center">
+                                    <Ellipse.Fill>
+                                        <RadialGradientBrush>
+                                            <GradientStop x:Name="RightGlowStop" Color="#7DD3FC" Offset="0.0" />
+                                            <GradientStop Color="#000D1420" Offset="1.0" />
+                                        </RadialGradientBrush>
+                                    </Ellipse.Fill>
+                                </Ellipse>
+
+                                <!-- Expressive pupil + specular catchlight -->
+                                <Grid x:Name="RightPupilGroup"
+                                      Width="15"
+                                      Height="17"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      RenderTransformOrigin="0.5,0.5">
+                                    <Grid.RenderTransform>
+                                        <TranslateTransform x:Name="RightPupilOffset" X="0" Y="0" />
+                                    </Grid.RenderTransform>
+                                    <Ellipse x:Name="RightPupil"
+                                             Width="15"
+                                             Height="17"
+                                             Fill="#FF7DD3FC" />
+                                    <Ellipse Width="5"
+                                             Height="5"
+                                             Fill="#EFFFFFFF"
+                                             HorizontalAlignment="Left"
+                                             VerticalAlignment="Top"
+                                             Margin="2.5,2.5,0,0" />
+                                </Grid>
+
+                                <!-- Smiling arc used for Success state -->
+                                <Path x:Name="RightArc"
+                                      Data="M 4,19 Q 16.5,4 29,19"
+                                      Stroke="#FF34D399"
+                                      StrokeThickness="3.2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Visibility="Collapsed" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
             </Grid>
-        </Grid>
-    </Border>
+        </Border>
+    </Viewbox>
 </UserControl>

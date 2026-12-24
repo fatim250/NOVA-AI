@@ -14,6 +14,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Nova.Core.Voice;
+using WindowsNotchPro.Controls;
 using WindowsNotchPro.Services;
 
 namespace WindowsNotchPro;
@@ -22,12 +23,13 @@ public enum ProInteractionState { Idle, Connecting, Listening, Thinking, Speakin
 
 public partial class MainWindow : Window
 {
-    private const double OrbTuckWidth = 82;
-    private const double CollapsedWidth = 276;
-    private const double CollapsedNotifyWidth = 372;
-    private const double ExpandedWidth = 452;
-    private const double MinOrbHeightDip = 64;
-    private const double MinCollapsedHeightDip = 72;
+    private const double OrbTuckWidth = 112;
+    private const double CollapsedWidth = 344;
+    private const double CollapsedNotifyWidth = 468;
+    private const double ExpandedWidth = 620;
+    private const double MinOrbHeightDip = 72;
+    private const double MinCollapsedHeightDip = 82;
+    private const double MinExpandedHeightDip = 520;
     private const int WmSettingChange = 0x001A;
     private const int WmDpiChanged = 0x02E0;
     private const int WmThemeChanged = 0x031A;
@@ -261,6 +263,7 @@ public partial class MainWindow : Window
             ApplyGlassFinish(_settings.GlassFinish, persist: false);
         }
         ApplyAuroraTheme(AuroraThemes[_auroraIndex].Primary, AuroraThemes[_auroraIndex].Secondary);
+        ApplyNovaEyesState();
         EvaluateMaximizedOrbTuck();
         ApplyWindowBoundsAtomic(pulseScale: false);
 
@@ -336,7 +339,11 @@ public partial class MainWindow : Window
     {
         if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle or UserPreferenceCategory.Accessibility or UserPreferenceCategory.Color)
         {
-            Dispatcher.BeginInvoke(() => SyncGlassFinishToWindowsAppearance(notifyOnChange: true));
+            Dispatcher.BeginInvoke(() =>
+            {
+                SyncGlassFinishToWindowsAppearance(notifyOnChange: true);
+                ApplyNovaEyesState();
+            });
         }
     }
 
@@ -370,23 +377,24 @@ public partial class MainWindow : Window
     {
         bool bannerVisible = AutonomyTaskBanner?.Visibility == Visibility.Visible;
         if (_isExpanded) return ExpandedWidth;
-        if (bannerVisible) return Math.Max(CollapsedNotifyWidth, 420);
+        if (bannerVisible) return Math.Max(CollapsedNotifyWidth, 500);
         if (_notificationService.HasActive) return CollapsedNotifyWidth;
         return _isOrbTucked ? OrbTuckWidth : CollapsedWidth;
     }
 
     private double MeasureTargetHeightDip(double targetWidthDip, double maxHeightDip)
     {
-        double minFloor = _isExpanded
-            ? 240
+        double desiredMin = _isExpanded
+            ? Math.Min(MinExpandedHeightDip, maxHeightDip)
             : (_isOrbTucked && !_notificationService.HasActive && AutonomyTaskBanner?.Visibility != Visibility.Visible
                 ? MinOrbHeightDip
                 : MinCollapsedHeightDip);
 
-        if (NotchRootGrid is null) return minFloor;
+        double safeMax = Math.Max(desiredMin, maxHeightDip);
+        if (NotchRootGrid is null) return desiredMin;
         NotchRootGrid.Measure(new Size(targetWidthDip, double.PositiveInfinity));
         double measured = Math.Ceiling(NotchRootGrid.DesiredSize.Height) + 2;
-        return Math.Clamp(Math.Max(measured, minFloor), minFloor, Math.Max(minFloor, maxHeightDip));
+        return Math.Clamp(Math.Max(measured, desiredMin), desiredMin, safeMax);
     }
 
     private void ApplyWindowBoundsAtomic(bool pulseScale = false)
@@ -410,8 +418,8 @@ public partial class MainWindow : Window
             };
         }
 
-        double maxWidthDip = Math.Max(220, (workPx.Width / dpiX) - 24);
-        double maxHeightDip = Math.Max(140, (workPx.Height / dpiY) - 16);
+        double maxWidthDip = Math.Max(260, (workPx.Width / dpiX) - 24);
+        double maxHeightDip = Math.Max(160, (workPx.Height / dpiY) - 16);
         targetWidthDip = Math.Min(targetWidthDip, maxWidthDip);
         double targetHeightDip = MeasureTargetHeightDip(targetWidthDip, maxHeightDip);
 
@@ -434,10 +442,10 @@ public partial class MainWindow : Window
             Top = wa.Top + 4;
         }
 
-        if (pulseScale && NotchScaleTransform is not null)
+        if (pulseScale && NotchScaleTransform is not null && SystemParameters.ClientAreaAnimation)
         {
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var scaleAnim = new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+            var scaleAnim = new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
             Timeline.SetDesiredFrameRate(scaleAnim, 60);
             NotchScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
             NotchScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
@@ -449,10 +457,11 @@ public partial class MainWindow : Window
         bool showOrb = !_isExpanded && _isOrbTucked && !_notificationService.HasActive && AutonomyTaskBanner?.Visibility != Visibility.Visible;
         if (CollapsedOrbView is not null) CollapsedOrbView.Visibility = showOrb ? Visibility.Visible : Visibility.Collapsed;
         if (CollapsedPillView is not null) CollapsedPillView.Visibility = (!_isExpanded && !showOrb) ? Visibility.Visible : Visibility.Collapsed;
+        if (ExpandedCardScroll is not null) ExpandedCardScroll.Visibility = _isExpanded ? Visibility.Visible : Visibility.Collapsed;
         if (ExpandedCardView is not null) ExpandedCardView.Visibility = _isExpanded ? Visibility.Visible : Visibility.Collapsed;
         if (NotchShell is not null)
         {
-            NotchShell.CornerRadius = new CornerRadius(showOrb ? 19 : (_isExpanded || _notificationService.HasActive ? 22 : 20));
+            NotchShell.CornerRadius = new CornerRadius(showOrb ? 22 : (_isExpanded || _notificationService.HasActive ? 24 : 22));
         }
     }
 
@@ -571,6 +580,15 @@ public partial class MainWindow : Window
 
     private void ApplyAuroraTheme(Color primary, Color secondary)
     {
+        if (AuroraStopPrimary is null || AuroraStopSecondary is null) return;
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            AuroraStopPrimary.BeginAnimation(GradientStop.ColorProperty, null);
+            AuroraStopSecondary.BeginAnimation(GradientStop.ColorProperty, null);
+            AuroraStopPrimary.Color = primary;
+            AuroraStopSecondary.Color = secondary;
+            return;
+        }
         var duration = TimeSpan.FromMilliseconds(1200);
         var mode = _coreOrchestrator?.CurrentRecommendation.Mode ?? AdaptiveWorkspaceMode.Productivity;
         int fps = mode is AdaptiveWorkspaceMode.Focus or AdaptiveWorkspaceMode.PrivacyLockdown ? 30 : 45;
@@ -580,9 +598,6 @@ public partial class MainWindow : Window
         Timeline.SetDesiredFrameRate(animB, fps);
         AuroraStopPrimary.BeginAnimation(GradientStop.ColorProperty, animA);
         AuroraStopSecondary.BeginAnimation(GradientStop.ColorProperty, animB);
-        CollapsedOrbCore.BeginAnimation(GradientStop.ColorProperty, animA);
-        ExpandedOrbCore.BeginAnimation(GradientStop.ColorProperty, animA);
-        TuckOrbCore?.BeginAnimation(GradientStop.ColorProperty, animA);
     }
 
     private void SyncGlassFinishToWindowsAppearance(bool notifyOnChange, bool forceApply = false)
@@ -799,6 +814,43 @@ public partial class MainWindow : Window
             }
         }
         UpdateMicButtonVisual(state);
+        ApplyNovaEyesState();
+    }
+
+    private NovaEyeVisualState ResolveCurrentEyeState()
+    {
+        if (_interactionState == ProInteractionState.Error) return NovaEyeVisualState.Error;
+        if (_interactionState == ProInteractionState.Listening) return NovaEyeVisualState.Listening;
+        if (_interactionState is ProInteractionState.Connecting or ProInteractionState.Thinking) return NovaEyeVisualState.Thinking;
+        if (_interactionState == ProInteractionState.Speaking) return NovaEyeVisualState.Responding;
+
+        if (_autonomyEngine?.CurrentTask is { } task && AutonomyTaskBanner?.Visibility == Visibility.Visible)
+        {
+            return task.Status switch
+            {
+                AutonomyTaskStatus.AwaitingApproval => NovaEyeVisualState.Warning,
+                AutonomyTaskStatus.Failed or AutonomyTaskStatus.Cancelled => NovaEyeVisualState.Error,
+                AutonomyTaskStatus.Paused => NovaEyeVisualState.Paused,
+                AutonomyTaskStatus.Completed => NovaEyeVisualState.Success,
+                AutonomyTaskStatus.PartiallyCompleted => NovaEyeVisualState.Warning,
+                _ => NovaEyeVisualState.Executing,
+            };
+        }
+
+        if (_interactionState == ProInteractionState.Disconnected) return NovaEyeVisualState.Paused;
+        return NovaEyeVisualState.Idle;
+    }
+
+    private void ApplyNovaEyesState()
+    {
+        var eyeState = ResolveCurrentEyeState();
+        bool reducedMotion = !SystemParameters.ClientAreaAnimation;
+        foreach (var eye in new[] { CollapsedNovaEyes, ExpandedNovaEyes, TuckNovaEyes })
+        {
+            if (eye is null) continue;
+            eye.ReducedMotion = reducedMotion;
+            eye.EyeState = eyeState;
+        }
     }
 
     private void UpdateMicButtonVisual(ProInteractionState state)
@@ -1563,16 +1615,16 @@ public partial class MainWindow : Window
             var card = new Border
             {
                 Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(7, 4, 7, 4),
-                Margin = new Thickness(0, 0, 0, 4),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(11, 8, 11, 8),
+                Margin = new Thickness(0, 0, 0, 6),
             };
             var stack = new StackPanel();
             stack.Children.Add(new TextBlock
             {
                 Text = $"{step.Index}. {step.Title} · L{(int)step.Permission} · {FormatProApprovalStatus(step, task)} · {step.State}",
                 Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-                FontSize = 10,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
@@ -1580,7 +1632,7 @@ public partial class MainWindow : Window
             {
                 Text = $"Result: {actualResult} | Verify: {verifyStatus?.ToString() ?? "Pending"} via {sourceLabel} | Attempts: {step.Attempts}, Recoveries: {recCount}",
                 Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                FontSize = 9.5,
+                FontSize = 11.5,
                 TextWrapping = TextWrapping.Wrap,
             });
             card.Child = stack;
@@ -1634,6 +1686,7 @@ public partial class MainWindow : Window
         AutonomyCancelBtn.Content = (isTerminal && !isPaused) ? "Dismiss" : "Cancel";
         if (_showingAutonomyHistory) RenderAutonomyHistory();
         UpdateSurfaceVisibility();
+        ApplyNovaEyesState();
         ApplyWindowBoundsAtomic();
     }
 
@@ -1656,9 +1709,10 @@ public partial class MainWindow : Window
                 {
                     Content = "Resume",
                     Style = (Style)FindResource("NotchIconButtonStyle"),
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 9.5,
-                    Margin = new Thickness(0, 0, 4, 0),
+                    Padding = new Thickness(10, 4, 10, 4),
+                    MinHeight = 30,
+                    FontSize = 11.5,
+                    Margin = new Thickness(0, 0, 6, 0),
                 };
                 var id = rec.TaskId;
                 rBtn.Click += async (_, _) =>
@@ -1677,8 +1731,9 @@ public partial class MainWindow : Window
                 {
                     Content = "Discard",
                     Style = (Style)FindResource("NotchIconButtonStyle"),
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 9.5,
+                    Padding = new Thickness(10, 4, 10, 4),
+                    MinHeight = 30,
+                    FontSize = 11.5,
                 };
                 var id = rec.TaskId;
                 dBtn.Click += (_, _) =>
@@ -1694,7 +1749,7 @@ public partial class MainWindow : Window
             {
                 Text = $"{rec.StartedAtUtc.ToLocalTime():HH:mm} · {rec.Goal} [{NovaPermissionPolicy.FormatStatusBadge(rec.Status)}]",
                 Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-                FontSize = 10,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
@@ -1754,6 +1809,7 @@ public partial class MainWindow : Window
         if (isTerminal && cur?.Status != AutonomyTaskStatus.Paused)
         {
             AutonomyTaskBanner.Visibility = Visibility.Collapsed;
+            ApplyNovaEyesState();
             EvaluateMaximizedOrbTuck();
             UpdateSurfaceVisibility();
             ApplyWindowBoundsAtomic();
@@ -1819,6 +1875,11 @@ public partial class MainWindow : Window
             if (AiProviderToggleBtn is not null)
             {
                 AiProviderToggleBtn.Content = hasKey ? $"AI · {provider}" : "AI";
+            }
+            if (HeaderProviderBadgeText is not null)
+            {
+                var keyTag = hasKey ? "Ready" : "Key needed";
+                HeaderProviderBadgeText.Text = $"{provider} · {currentModel} · {keyTag}";
             }
         }
         finally
@@ -2022,9 +2083,10 @@ public partial class MainWindow : Window
                 Content = mod.IsCore ? $"{mod.Name} · Core" : $"{mod.Name}: {(enabled ? "ON" : "OFF")}",
                 ToolTip = $"{mod.Description} (Origin: {mod.OriginEdition})",
                 Style = (Style)FindResource("NotchIconButtonStyle"),
-                Padding = new Thickness(7, 2, 7, 2),
-                FontSize = 9.3,
-                Margin = new Thickness(0, 0, 4, 4),
+                Padding = new Thickness(12, 6, 12, 6),
+                MinHeight = 36,
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 6, 6),
                 IsEnabled = !mod.IsCore,
                 Opacity = mod.IsCore ? 0.85 : 1.0,
             };

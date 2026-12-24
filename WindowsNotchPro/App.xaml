@@ -62,11 +62,26 @@
             </Style.Triggers>
         </Style>
 
+        <!-- Shared Keyboard Focus Visual -->
+        <Style x:Key="NovaFocusVisualStyle">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Border Margin="-2"
+                                CornerRadius="11"
+                                BorderBrush="#AA38BDF8"
+                                BorderThickness="2"
+                                SnapsToDevicePixels="True" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Section Micro-Header -->
         <Style x:Key="MicroLabelStyle" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
             <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
-            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontSize" Value="11.5" />
             <Setter Property="FontWeight" Value="Bold" />
         </Style>
 
@@ -153,15 +168,17 @@
 
         <!-- Sleek Pill Action Button -->
         <Style x:Key="NotchPillButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#14FFFFFF" />
-            <Setter Property="Foreground" Value="#E2E8F0" />
-            <Setter Property="BorderBrush" Value="#1FFFFFFF" />
+            <Setter Property="Background" Value="#18FFFFFF" />
+            <Setter Property="Foreground" Value="#F1F5F9" />
+            <Setter Property="BorderBrush" Value="#28FFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="11,5" />
-            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Padding" Value="14,7" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NovaFocusVisualStyle}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -176,11 +193,15 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#26FFFFFF" />
+                                <Setter TargetName="Bd" Property="Background" Value="#2AFFFFFF" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#44FFFFFF" />
                                 <Setter Property="Foreground" Value="#FFFFFF" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#36FFFFFF" />
+                                <Setter TargetName="Bd" Property="Background" Value="#3AFFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.48" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -190,31 +211,33 @@
 
         <!-- Primary Accent Button -->
         <Style x:Key="NotchAccentButtonStyle" TargetType="Button" BasedOn="{StaticResource NotchPillButtonStyle}">
-            <Setter Property="Background" Value="#3338BDF8" />
-            <Setter Property="BorderBrush" Value="#6638BDF8" />
+            <Setter Property="Background" Value="#3838BDF8" />
+            <Setter Property="BorderBrush" Value="#7738BDF8" />
             <Setter Property="Foreground" Value="#FFFFFF" />
             <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="MinHeight" Value="38" />
         </Style>
 
-        <!-- Compact Notch Action Button (used across MainWindow Dynamic Notch bar) -->
+        <!-- Action Button (used across MainWindow Dynamic Notch bar & drawers) -->
         <Style x:Key="NotchIconButtonStyle" TargetType="Button" BasedOn="{StaticResource NotchPillButtonStyle}">
-            <Setter Property="Padding" Value="8,4" />
-            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="MinHeight" Value="36" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontSize" Value="12.5" />
         </Style>
 
-        <!-- Minimal Round Icon Trigger for Compact v5.0 Pill Header -->
+        <!-- Minimal Round Icon Trigger (36x36 DIP fluent target) -->
         <Style x:Key="CompactPillIconBtnStyle" TargetType="Button">
-            <Setter Property="Width" Value="26" />
-            <Setter Property="Height" Value="26" />
-            <Setter Property="Background" Value="#14FFFFFF" />
-            <Setter Property="Foreground" Value="#CBD5E1" />
-            <Setter Property="BorderBrush" Value="#20FFFFFF" />
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Background" Value="#1AFFFFFF" />
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#2EFFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI Symbol" />
-            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontSize" Value="14" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NovaFocusVisualStyle}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -222,17 +245,20 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="13">
+                                CornerRadius="18">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#2AFFFFFF" />
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="#48FFFFFF" />
+                                <Setter TargetName="Bd" Property="Background" Value="#2EFFFFFF" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#55FFFFFF" />
                                 <Setter Property="Foreground" Value="#FFFFFF" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#3838BDF8" />
+                                <Setter TargetName="Bd" Property="Background" Value="#4238BDF8" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.48" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -240,24 +266,25 @@
             </Setter>
         </Style>
 
-        <!-- Compact Chip Button -->
+        <!-- Quick Action Chip Button -->
         <Style x:Key="QuickChipButtonStyle" TargetType="Button" BasedOn="{StaticResource NotchPillButtonStyle}">
-            <Setter Property="Padding" Value="9,4" />
-            <Setter Property="MinHeight" Value="23" />
-            <Setter Property="FontSize" Value="10.5" />
-            <Setter Property="Background" Value="#10FFFFFF" />
-            <Setter Property="BorderBrush" Value="#19FFFFFF" />
+            <Setter Property="Padding" Value="13,6" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Background" Value="#14FFFFFF" />
+            <Setter Property="BorderBrush" Value="#26FFFFFF" />
         </Style>
 
         <!-- Circular Media / Icon Button -->
         <Style x:Key="CircleIconButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="34" />
-            <Setter Property="Height" Value="34" />
-            <Setter Property="Background" Value="#16FFFFFF" />
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Background" Value="#1AFFFFFF" />
             <Setter Property="Foreground" Value="#F1F5F9" />
-            <Setter Property="BorderBrush" Value="#22FFFFFF" />
+            <Setter Property="BorderBrush" Value="#2CFFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NovaFocusVisualStyle}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -265,16 +292,16 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="17">
+                                CornerRadius="19">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#2AFFFFFF" />
+                                <Setter TargetName="Bd" Property="Background" Value="#2EFFFFFF" />
                                 <Setter Property="Foreground" Value="#FFFFFF" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#3AFFFFFF" />
+                                <Setter TargetName="Bd" Property="Background" Value="#3EFFFFFF" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -282,26 +309,31 @@
             </Setter>
         </Style>
 
-        <!-- Aurora Theme Dot -->
+        <!-- Aurora Theme Dot (comfortable clickable target) -->
         <Style x:Key="AuroraDotButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="12" />
-            <Setter Property="Height" Value="12" />
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NovaFocusVisualStyle}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Dot"
-                                Width="8"
-                                Height="8"
-                                CornerRadius="4"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="#66FFFFFF"
-                                BorderThickness="1" />
+                        <Grid Background="Transparent">
+                            <Border x:Name="Dot"
+                                    Width="16"
+                                    Height="16"
+                                    CornerRadius="8"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="#88FFFFFF"
+                                    BorderThickness="1.2"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Dot" Property="Width" Value="11" />
-                                <Setter TargetName="Dot" Property="Height" Value="11" />
-                                <Setter TargetName="Dot" Property="CornerRadius" Value="5.5" />
+                                <Setter TargetName="Dot" Property="Width" Value="20" />
+                                <Setter TargetName="Dot" Property="Height" Value="20" />
+                                <Setter TargetName="Dot" Property="CornerRadius" Value="10" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -365,9 +397,11 @@
         <!-- Custom iOS-Style Dark Toggle Switch (CheckBox) -->
         <Style x:Key="NotchToggleSwitchStyle" TargetType="CheckBox">
             <Setter Property="Foreground" Value="#E2E8F0" />
-            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="34" />
             <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NovaFocusVisualStyle}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
@@ -376,19 +410,19 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <ContentPresenter Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <ContentPresenter Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0" />
                             <Border x:Name="Track"
                                     Grid.Column="1"
-                                    Width="34"
-                                    Height="18"
-                                    CornerRadius="9"
+                                    Width="42"
+                                    Height="22"
+                                    CornerRadius="11"
                                     Background="#26FFFFFF"
-                                    BorderBrush="#22FFFFFF"
+                                    BorderBrush="#2EFFFFFF"
                                     BorderThickness="1">
                                 <Border x:Name="Knob"
-                                        Width="12"
-                                        Height="12"
-                                        CornerRadius="6"
+                                        Width="16"
+                                        Height="16"
+                                        CornerRadius="8"
                                         Background="#CBD5E1"
                                         HorizontalAlignment="Left"
                                         Margin="2,0,0,0" />
@@ -413,21 +447,28 @@
             <Setter Property="Background" Value="#30000000" />
             <Setter Property="Foreground" Value="#F8FAFC" />
             <Setter Property="CaretBrush" Value="#38BDF8" />
-            <Setter Property="BorderBrush" Value="#24FFFFFF" />
+            <Setter Property="BorderBrush" Value="#2CFFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="9,5" />
-            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="MinHeight" Value="38" />
+            <Setter Property="FontSize" Value="13.5" />
             <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
-                        <Border Background="{TemplateBinding Background}"
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="9"
+                                CornerRadius="10"
                                 Padding="{TemplateBinding Padding}">
                             <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" />
                         </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#8838BDF8" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -437,10 +478,11 @@
         <Style x:Key="NotchComboBoxStyle" TargetType="ComboBox">
             <Setter Property="Background" Value="#30000000" />
             <Setter Property="Foreground" Value="#F8FAFC" />
-            <Setter Property="BorderBrush" Value="#24FFFFFF" />
+            <Setter Property="BorderBrush" Value="#2CFFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="9,5" />
-            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Padding" Value="11,7" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="FontSize" Value="13" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -515,8 +557,8 @@
 
         <!-- Slim Translucent ScrollBar -->
         <Style TargetType="ScrollBar">
-            <Setter Property="Width" Value="5" />
-            <Setter Property="MinWidth" Value="5" />
+            <Setter Property="Width" Value="7" />
+            <Setter Property="MinWidth" Value="7" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Template">
                 <Setter.Value>
