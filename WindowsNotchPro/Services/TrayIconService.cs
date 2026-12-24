@@ -27,11 +27,15 @@ public sealed class TrayIconService : IDisposable
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Toggle NOVA Notch", null, (_, _) => ToggleNotchRequested?.Invoke());
+        menu.Items.Add("Open Full Workspace", null, (_, _) => OpenTabRequested?.Invoke("home"));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("AI Assistant", null, (_, _) => OpenTabRequested?.Invoke("ai"));
-        menu.Items.Add("Media & Audio Hub", null, (_, _) => OpenTabRequested?.Invoke("media"));
-        menu.Items.Add("System Monitor", null, (_, _) => OpenTabRequested?.Invoke("system"));
-        menu.Items.Add("File Shelf & Clipboard", null, (_, _) => OpenTabRequested?.Invoke("shelf"));
+        menu.Items.Add("Chat", null, (_, _) => OpenTabRequested?.Invoke("chat"));
+        menu.Items.Add("Tasks", null, (_, _) => OpenTabRequested?.Invoke("tasks"));
+        menu.Items.Add("Memory", null, (_, _) => OpenTabRequested?.Invoke("memory"));
+        menu.Items.Add("Skills", null, (_, _) => OpenTabRequested?.Invoke("skills"));
+        menu.Items.Add("Voice", null, (_, _) => OpenTabRequested?.Invoke("voice"));
+        menu.Items.Add("System", null, (_, _) => OpenTabRequested?.Invoke("system"));
+        menu.Items.Add("Updates", null, (_, _) => OpenTabRequested?.Invoke("updates"));
         menu.Items.Add("Settings", null, (_, _) => OpenTabRequested?.Invoke("settings"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Toggle Keep-Awake", null, (_, _) => ToggleKeepAwakeRequested?.Invoke());

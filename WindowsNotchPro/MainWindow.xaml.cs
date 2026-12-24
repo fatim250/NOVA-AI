@@ -24,7 +24,7 @@ public enum ProInteractionState { Idle, Connecting, Listening, Thinking, Speakin
 public partial class MainWindow : Window
 {
     private const double OrbTuckWidth = 112;
-    private const double CollapsedWidth = 344;
+    private const double CollapsedWidth = 356;
     private const double CollapsedNotifyWidth = 468;
     private const double ExpandedWidth = 620;
     private const double MinOrbHeightDip = 72;
@@ -87,6 +87,11 @@ public partial class MainWindow : Window
     private IntPtr _winEventHook;
     private NativeInterop.WinEventDelegate? _winEventDelegate;
     private UnifiedWorkspaceWindow? _workspaceWindow;
+    private NovaDesktopHostState _hostState = null!;
+    private TrayIconService? _trayIcon;
+    private bool? _reducedMotionOverride;
+    private bool _isAiBusy;
+    private string _lastStatusSubtitle = "Idle · Ready";
     private string? _pendingTypoFix;
     private string? _activeNotificationTitle;
 
@@ -212,6 +217,55 @@ public partial class MainWindow : Window
             _mediaController,
             AuditLogger.Instance);
 
+        _hostState = new NovaDesktopHostState(
+            _settingsService,
+            _aiBrain,
+            _autonomyEngine,
+            _contextIntelligence,
+            _userProfileService,
+            _liveVoice,
+            _moduleRegistry,
+            _updateService,
+            _telemetryService,
+            _coreOrchestrator)
+        {
+            SubmitPromptAsync = ExecuteUserPromptAsync,
+            CancelPrompt = CancelActiveAiRequest,
+            ToggleVoiceAsync = ToggleLiveVoiceFromAnySurfaceAsync,
+            ToggleNotch = () => Dispatcher.BeginInvoke(() => { Show(); Activate(); SetExpanded(!_isExpanded); }),
+            LockWorkstation = () => Dispatcher.BeginInvoke(() => { StopKeepAwakePatrol(); NativeInterop.LockWorkstation(); }),
+            ApplyGlassOrThemeChanged = () => Dispatcher.BeginInvoke(() => SynchronizeSettingsState(_settingsService.Current)),
+            SetModuleEnabledRequested = (modId, enable) => Dispatcher.BeginInvoke(() => SetUnifiedModuleEnabled(modId, enable)),
+            ToggleReducedMotionRequested = () => Dispatcher.BeginInvoke(() =>
+            {
+                bool current = _reducedMotionOverride ?? !SystemParameters.ClientAreaAnimation;
+                _reducedMotionOverride = !current;
+                ApplyNovaEyesState();
+                PublishHostState();
+            }),
+            ClearConversationRequested = () => Dispatcher.BeginInvoke(() =>
+            {
+                _hostState.ClearActiveConversation();
+                AssistantReplyText.Text = "Conversation cleared.";
+                PublishHostState();
+            }),
+            CheckUpdatesAsync = async () => { await _updateService.CheckForUpdatesAsync(forceRefresh: true); PublishHostState(); },
+            DownloadUpdateAsync = async () => { await _updateService.DownloadAndStageAsync(); PublishHostState(); },
+            InstallUpdate = () => Dispatcher.BeginInvoke(() => ProUpdateInstall_Click(this, new RoutedEventArgs())),
+            RunAutonomyGoalAsync = async goal =>
+            {
+                var taskRes = await _autonomyEngine.RunWorkflowAsync(goal);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    AssistantReplyText.Text = taskRes.FinalReport;
+                    _hostState.RecordConversationTurn("assistant", taskRes.FinalReport, "Autonomy", "verified");
+                    SetProInteractionState(ProInteractionState.Idle, $"Autonomy · {NovaPermissionPolicy.FormatStatusBadge(taskRes.Status)}");
+                    SpeakReply(taskRes.FinalReport);
+                });
+            },
+        };
+        _serviceContainer.RegisterSingleton(_hostState);
+
         _autoAurora = _settings.AutoAurora;
         _auroraIndex = Math.Clamp(_settings.ThemeIndex, 0, AuroraThemes.Length - 1);
         _ttsMuted = _settings.TtsMuted;
@@ -282,6 +336,8 @@ public partial class MainWindow : Window
             Dispatcher.Invoke(() => SynchronizeSettingsState(updated));
         };
         _companionServer.Start();
+        InitializeTrayIcon();
+        PublishHostState();
 
         AuditLogger.Instance.Log(
             "system",
@@ -311,12 +367,20 @@ public partial class MainWindow : Window
         _companionServer.Dispose();
         _moduleRegistry.StopAll();
         _phoneLinkService.Dispose();
-        _serviceContainer.Dispose();
+        _trayIcon?.Dispose();
+        _trayIcon = null;
         if (_workspaceWindow is not null)
         {
-            try { _workspaceWindow.Close(); } catch { }
+            try
+            {
+                _workspaceWindow.PrepareForShutdown();
+                _workspaceWindow.Close();
+            }
+            catch { }
             _workspaceWindow = null;
         }
+        _hostState?.Dispose();
+        _serviceContainer.Dispose();
         if (_sapiVoice is not null)
         {
             Marshal.FinalReleaseComObject(_sapiVoice);
@@ -814,7 +878,9 @@ public partial class MainWindow : Window
             }
         }
         UpdateMicButtonVisual(state);
+        _lastStatusSubtitle = string.IsNullOrWhiteSpace(detail) ? $"{stateLabel} · {modeLabel}" : detail;
         ApplyNovaEyesState();
+        PublishHostState();
     }
 
     private NovaEyeVisualState ResolveCurrentEyeState()
@@ -838,19 +904,96 @@ public partial class MainWindow : Window
         }
 
         if (_interactionState == ProInteractionState.Disconnected) return NovaEyeVisualState.Paused;
+        if (_contextIntelligence?.CurrentPrivacyMode == PrivacyOperatingMode.Private) return NovaEyeVisualState.Idle;
         return NovaEyeVisualState.Idle;
     }
 
     private void ApplyNovaEyesState()
     {
         var eyeState = ResolveCurrentEyeState();
-        bool reducedMotion = !SystemParameters.ClientAreaAnimation;
+        bool reducedMotion = _reducedMotionOverride ?? !SystemParameters.ClientAreaAnimation;
         foreach (var eye in new[] { CollapsedNovaEyes, ExpandedNovaEyes, TuckNovaEyes })
         {
             if (eye is null) continue;
             eye.ReducedMotion = reducedMotion;
             eye.EyeState = eyeState;
         }
+    }
+
+    private void PublishHostState()
+    {
+        if (_hostState is null || _isClosing) return;
+        var provider = _settingsService.Current.AiProvider;
+        _hostState.PublishState(new DesktopHostStateSnapshot(
+            ConversationId: _hostState.ActiveConversationId,
+            InteractionState: _interactionState,
+            EyeState: ResolveCurrentEyeState(),
+            StatusSubtitle: _lastStatusSubtitle,
+            AssistantName: _commandParser.AssistantName,
+            ActiveProvider: provider,
+            ActiveModel: _settingsService.Current.AiModel,
+            HasApiKey: _hostState.CredentialResolver.HasApiKey(provider),
+            IsAiBusy: _isAiBusy,
+            VoiceActive: _liveVoice.IsActive,
+            VoiceConnected: _liveVoice.IsConnected,
+            LiveAudioLevel: _liveAudioLevel,
+            LiveUserTranscript: _liveInputTranscript.ToString().Trim(),
+            LiveAssistantTranscript: _liveOutputTranscript.ToString().Trim(),
+            LastReply: AssistantReplyText?.Text ?? string.Empty,
+            PrivacyMode: _contextIntelligence?.CurrentPrivacyMode ?? PrivacyOperatingMode.Private,
+            AdaptiveModeTitle: _coreOrchestrator?.CurrentRecommendation.Label ?? "Productivity",
+            AdaptiveModeReason: _coreOrchestrator?.CurrentRecommendation.AdaptationReason ?? string.Empty,
+            UpdateSnapshot: _updateService.Current,
+            ReducedMotion: _reducedMotionOverride ?? !SystemParameters.ClientAreaAnimation));
+    }
+
+    private void InitializeTrayIcon()
+    {
+        try
+        {
+            _trayIcon = new TrayIconService();
+            _trayIcon.ToggleNotchRequested += () => Dispatcher.BeginInvoke(() =>
+            {
+                if (!IsVisible) Show();
+                Activate();
+                SetExpanded(!_isExpanded);
+            });
+            _trayIcon.OpenTabRequested += tab => Dispatcher.BeginInvoke(() => OpenOrShowWorkspace(tab));
+            _trayIcon.ToggleKeepAwakeRequested += () => Dispatcher.BeginInvoke(() => SetKeepAwake(!_keepAwakeActive));
+            _trayIcon.LockPcRequested += () => Dispatcher.BeginInvoke(() =>
+            {
+                StopKeepAwakePatrol();
+                NativeInterop.LockWorkstation();
+            });
+            _trayIcon.ExitRequested += () => Dispatcher.BeginInvoke(() => Application.Current.Shutdown());
+        }
+        catch (Exception ex)
+        {
+            AuditLogger.Instance.Log("system", "tray_init_skipped", "warning", ex.Message);
+        }
+    }
+
+    private async Task ToggleLiveVoiceFromAnySurfaceAsync()
+    {
+        if (_isClosing) return;
+        if (_liveVoice.IsActive)
+        {
+            _liveVoice.Stop();
+            return;
+        }
+        await _liveVoice.StartLiveAsync();
+    }
+
+    private void SetUnifiedModuleEnabled(string modId, bool enable)
+    {
+        var (ok, message) = enable
+            ? _moduleRegistry.EnableModule(modId)
+            : _moduleRegistry.DisableModule(modId);
+        _settingsService.Current.EnabledModules = _moduleRegistry.ExportEnabledStates();
+        _settingsService.Save();
+        RenderProModulesUi();
+        _notificationService.Enqueue(ok ? "NOVA Modules" : "Module Blocked", message, "Modules", durationMs: 3200);
+        PublishHostState();
     }
 
     private void UpdateMicButtonVisual(ProInteractionState state)
@@ -1055,7 +1198,9 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() =>
             {
                 if (_isClosing) return;
+                bool changed = Math.Abs(level - _liveAudioLevel) >= 0.06 || (level == 0 && _liveAudioLevel != 0);
                 _liveAudioLevel = level;
+                if (changed && _workspaceWindow?.IsVisible == true) PublishHostState();
             });
         };
 
@@ -1116,6 +1261,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(you)) lines.Add($"You: {you}");
         if (!string.IsNullOrEmpty(nova)) lines.Add($"{_commandParser.AssistantName}: {nova}");
         AssistantReplyText.Text = string.Join("\n\n", lines);
+        PublishHostState();
     }
 
     private async Task ExecuteUserPromptAsync(string prompt)
@@ -1138,8 +1284,10 @@ public partial class MainWindow : Window
 
         if (NovaAutonomyEngine.CanPlanWorkflow(prompt))
         {
+            _hostState.RecordConversationTurn("user", prompt);
             var taskResult = await _autonomyEngine.RunWorkflowAsync(prompt);
             AssistantReplyText.Text = taskResult.FinalReport;
+            _hostState.RecordConversationTurn("assistant", taskResult.FinalReport, "Autonomy", "verified");
             SetProInteractionState(ProInteractionState.Idle, $"Autonomy · {NovaPermissionPolicy.FormatStatusBadge(taskResult.Status)}");
             SpeakReply(taskResult.FinalReport);
             return;
@@ -1147,28 +1295,63 @@ public partial class MainWindow : Window
 
         var result = await _commandParser.ExecuteAsync(prompt);
 
-        // Route general conversational questions through configured AI provider (Google Gemini first-class + multi-provider fallback)
+        // Route general conversational questions through shared UnifiedConversationEngine
+        // (Gemini, OpenAI, Anthropic, Ollama) with seamless fallback to AiBrainService for tool calls & other providers.
         if (result.Succeeded &&
             result.Reply.StartsWith("Try 'Open Chrome'", StringComparison.Ordinal) &&
-            _aiBrain.IsConfigured)
+            (_aiBrain.IsConfigured || _hostState.SupportsUnifiedRouter(_settingsService.Current.AiProvider)))
         {
             var cts = new CancellationTokenSource();
             _aiRequestCts = cts;
+            _isAiBusy = true;
             CancelAiButton.Visibility = Visibility.Visible;
             SubmitCommandBtn.IsEnabled = false;
-            SetProInteractionState(ProInteractionState.Thinking, $"Thinking · {_settingsService.Current.AiProvider}...");
+            var activeProvider = _settingsService.Current.AiProvider;
+            var activeModel = _settingsService.Current.AiModel;
+            SetProInteractionState(ProInteractionState.Thinking, $"Thinking · {activeProvider}...");
 
             try
             {
-                var (ok, aiReply, _) = await _aiBrain.AskAsync(
-                    prompt,
-                    ExecuteAiToolAsync,
-                    cts.Token);
-                if (cts.IsCancellationRequested) return;
+                string aiReply;
+                bool ok;
+                string badge;
+
+                if (_hostState.SupportsUnifiedRouter(activeProvider) && _hostState.CredentialResolver.HasApiKey(activeProvider))
+                {
+                    var unifiedResp = await _hostState.SendViaUnifiedEngineAsync(prompt, cts.Token);
+                    if (cts.IsCancellationRequested) return;
+                    if (unifiedResp.Succeeded && unifiedResp.ToolCalls.Count == 0)
+                    {
+                        ok = true;
+                        aiReply = unifiedResp.Content;
+                        badge = $"{unifiedResp.ProviderId} · {unifiedResp.LatencyMs} ms";
+                        _userProfileService.RecordTurn("user", prompt);
+                        _userProfileService.RecordTurn("assistant", aiReply);
+                    }
+                    else
+                    {
+                        var (fallbackOk, fallbackReply, _) = await _aiBrain.AskAsync(prompt, ExecuteAiToolAsync, cts.Token);
+                        if (cts.IsCancellationRequested) return;
+                        ok = fallbackOk;
+                        aiReply = fallbackReply;
+                        badge = ok ? $"{_aiBrain.ProviderBadge} · {_aiBrain.LastLatencyMs} ms" : "AI provider error";
+                        _hostState.RecordConversationTurn("user", prompt);
+                        _hostState.RecordConversationTurn("assistant", aiReply, activeProvider, activeModel);
+                    }
+                }
+                else
+                {
+                    var (legacyOk, legacyReply, _) = await _aiBrain.AskAsync(prompt, ExecuteAiToolAsync, cts.Token);
+                    if (cts.IsCancellationRequested) return;
+                    ok = legacyOk;
+                    aiReply = legacyReply;
+                    badge = ok ? $"{_aiBrain.ProviderBadge} · {_aiBrain.LastLatencyMs} ms" : "AI provider error";
+                    _hostState.RecordConversationTurn("user", prompt);
+                    _hostState.RecordConversationTurn("assistant", aiReply, activeProvider, activeModel);
+                }
+
                 AssistantReplyText.Text = aiReply;
-                SetProInteractionState(
-                    ok ? ProInteractionState.Speaking : ProInteractionState.Idle,
-                    ok ? $"{_aiBrain.ProviderBadge} · {_aiBrain.LastLatencyMs} ms" : "AI provider error");
+                SetProInteractionState(ok ? ProInteractionState.Speaking : ProInteractionState.Idle, badge);
                 SpeakReply(aiReply);
                 return;
             }
@@ -1178,6 +1361,7 @@ public partial class MainWindow : Window
             }
             finally
             {
+                _isAiBusy = false;
                 if (ReferenceEquals(_aiRequestCts, cts))
                 {
                     _aiRequestCts = null;
@@ -1189,9 +1373,15 @@ public partial class MainWindow : Window
                 {
                     SetProInteractionState(ProInteractionState.Idle);
                 }
+                else
+                {
+                    PublishHostState();
+                }
             }
         }
 
+        _hostState.RecordConversationTurn("user", prompt);
+        _hostState.RecordConversationTurn("assistant", result.Reply, "Local", "command");
         AssistantNameText.Text = _commandParser.AssistantName;
         AssistantReplyText.Text = result.Reply;
         SetProInteractionState(ProInteractionState.Idle, result.Succeeded ? "Idle · Ready" : "Action blocked by policy");
@@ -1362,18 +1552,16 @@ public partial class MainWindow : Window
         ApplyWindowBoundsAtomic();
     }
 
-    private void OpenWorkspace_Click(object sender, RoutedEventArgs e)
+    private void OpenWorkspace_Click(object sender, RoutedEventArgs e) => OpenOrShowWorkspace("home");
+
+    private void OpenOrShowWorkspace(string? tab = "home")
     {
         if (_workspaceWindow is null)
         {
-            _workspaceWindow = new UnifiedWorkspaceWindow(
-                _settingsService,
-                _aiBrain,
-                _autonomyEngine,
-                _contextIntelligence,
-                _userProfileService);
+            _workspaceWindow = new UnifiedWorkspaceWindow(_hostState);
         }
-        _workspaceWindow.ShowAndRefresh("tasks");
+        _workspaceWindow.ShowAndRefresh(tab);
+        PublishHostState();
     }
 
     private void CloseSubDrawers()
@@ -1688,6 +1876,7 @@ public partial class MainWindow : Window
         UpdateSurfaceVisibility();
         ApplyNovaEyesState();
         ApplyWindowBoundsAtomic();
+        PublishHostState();
     }
 
     private void RenderAutonomyHistory()
@@ -2107,15 +2296,7 @@ public partial class MainWindow : Window
     private void ProModuleItemToggle_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button btn || btn.Tag is not string modId) return;
-        bool currentlyEnabled = _moduleRegistry.IsModuleEnabled(modId);
-        var (ok, message) = currentlyEnabled
-            ? _moduleRegistry.DisableModule(modId)
-            : _moduleRegistry.EnableModule(modId);
-
-        _settingsService.Current.EnabledModules = _moduleRegistry.ExportEnabledStates();
-        _settingsService.Save();
-        RenderProModulesUi();
-        _notificationService.Enqueue(ok ? "NOVA Modules" : "Module Blocked", message, "Modules", durationMs: 3200);
+        SetUnifiedModuleEnabled(modId, enable: !_moduleRegistry.IsModuleEnabled(modId));
     }
 
     private async void ProUpdateCheck_Click(object sender, RoutedEventArgs e)
@@ -2274,6 +2455,7 @@ public partial class MainWindow : Window
         {
             _syncingProUpdateUi = false;
         }
+        PublishHostState();
     }
 
     private void ProAiProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

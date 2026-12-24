@@ -2,41 +2,54 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:WindowsNotchPro.Controls"
-        Title="NOVA Workspace"
-        Width="940"
-        Height="620"
-        MinWidth="760"
-        MinHeight="500"
+        Title="NOVA — Personal Intelligence Workspace"
+        Width="1180"
+        Height="760"
+        MinWidth="840"
+        MinHeight="540"
         WindowStartupLocation="CenterScreen"
-        Background="#0C1018"
+        Background="#080C14"
         Foreground="#F8FAFC"
         FontFamily="Segoe UI Variable Text, Segoe UI">
     <Grid x:Name="WorkspaceRoot">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="228" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Left Fluent Navigation Sidebar -->
+        <!-- LEFT FLUENT NAVIGATION SIDEBAR -->
         <Border x:Name="SidebarBorder"
                 Grid.Column="0"
-                Background="#101520"
+                Background="#0D1320"
                 BorderBrush="#1FFFFFFF"
                 BorderThickness="0,0,1,0"
-                Padding="16,20">
+                Padding="16,18">
             <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Top" Margin="2,0,0,22">
+                <!-- Brand + Signature Eyes -->
+                <StackPanel DockPanel.Dock="Top" Margin="2,0,0,18">
                     <controls:NovaEyesControl x:Name="WorkspaceNovaEyes"
-                                              Width="84"
-                                              Height="38"
+                                              Width="92"
+                                              Height="42"
                                               ShowFrame="True"
                                               HorizontalAlignment="Left"
-                                              Margin="0,0,0,12" />
-                    <TextBlock x:Name="BrandTitleText" Text="NOVA" FontSize="17" FontWeight="SemiBold" Foreground="#F8FAFC" />
-                    <TextBlock x:Name="BrandSubtitleText" Text="Workspace · v5.0.1" FontSize="11.5" Foreground="#94A3B8" Margin="0,2,0,0" />
+                                              Margin="0,0,0,10" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="BrandTitleText" Text="NOVA" FontSize="17" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                        <TextBlock Text=" · v5.0.1" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" Margin="2,1,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="BrandSubtitleText" Text="Personal Intelligence" FontSize="11.5" Foreground="#94A3B8" Margin="0,2,0,0" />
                 </StackPanel>
 
+                <!-- Footer Controls -->
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <Button x:Name="SwitchToNotchBtn"
+                            Content="Floating Notch"
+                            ToolTip="Return to the compact floating notch without losing active tasks or chat"
+                            Style="{StaticResource NotchPillButtonStyle}"
+                            HorizontalContentAlignment="Left"
+                            Padding="14,9"
+                            Margin="0,0,0,8"
+                            Click="SwitchToNotch_Click" />
                     <Button x:Name="ThemeToggleBtn"
                             Content="Theme: Dark"
                             Style="{StaticResource NotchPillButtonStyle}"
@@ -52,46 +65,330 @@
                             Click="RefreshAll_Click" />
                 </StackPanel>
 
-                <StackPanel>
-                    <Button x:Name="NavTasksBtn" Tag="tasks" Content="Tasks" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Margin="0,0,0,8" Click="NavTab_Click" />
-                    <Button x:Name="NavMemoryBtn" Tag="memory" Content="Memory" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Margin="0,0,0,8" Click="NavTab_Click" />
-                    <Button x:Name="NavProvidersBtn" Tag="providers" Content="Providers" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Margin="0,0,0,8" Click="NavTab_Click" />
-                    <Button x:Name="NavAuditBtn" Tag="audit" Content="Audit" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Margin="0,0,0,8" Click="NavTab_Click" />
-                    <Button x:Name="NavSettingsBtn" Tag="settings" Content="Settings" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,10" FontSize="13.5" Click="NavTab_Click" />
-                </StackPanel>
+                <!-- Primary 8-Section Navigation + Providers, Audit, Settings -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <TextBlock Text="WORKSPACE" FontSize="11" FontWeight="SemiBold" Foreground="#64748B" Margin="6,0,0,8" />
+                        <Button x:Name="NavHomeBtn" Tag="home" Content="Home" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavChatBtn" Tag="chat" Content="Chat" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavTasksBtn" Tag="tasks" Content="Tasks" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavMemoryBtn" Tag="memory" Content="Memory" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavSkillsBtn" Tag="skills" Content="Skills" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavVoiceBtn" Tag="voice" Content="Voice" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+
+                        <TextBlock Text="PLATFORM" FontSize="11" FontWeight="SemiBold" Foreground="#64748B" Margin="6,14,0,8" />
+                        <Button x:Name="NavSystemBtn" Tag="system" Content="System" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavUpdatesBtn" Tag="updates" Content="Updates" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavProvidersBtn" Tag="providers" Content="Providers" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavAuditBtn" Tag="audit" Content="Audit" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Margin="0,0,0,6" Click="NavTab_Click" />
+                        <Button x:Name="NavSettingsBtn" Tag="settings" Content="Settings" Style="{StaticResource NotchPillButtonStyle}" HorizontalContentAlignment="Left" Padding="14,9" FontSize="13.5" Click="NavTab_Click" />
+                    </StackPanel>
+                </ScrollViewer>
             </DockPanel>
         </Border>
 
-        <!-- Main Content Area -->
-        <Grid Grid.Column="1" Margin="28,24">
+        <!-- RIGHT MAIN CONTENT AREA -->
+        <Grid Grid.Column="1" Margin="28,20,28,22">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <DockPanel Grid.Row="0" Margin="0,0,0,18">
-                <Border x:Name="WorkspacePrivacyChip"
-                        DockPanel.Dock="Right"
-                        CornerRadius="8"
-                        Padding="11,5"
-                        Background="#22F43F5E"
-                        BorderBrush="#44F43F5E"
-                        BorderThickness="1"
-                        VerticalAlignment="Center">
-                    <TextBlock x:Name="WorkspacePrivacyText" Text="Privacy: Private" FontSize="11.5" FontWeight="SemiBold" Foreground="#FDA4AF" />
-                </Border>
-                <StackPanel>
-                    <TextBlock x:Name="SectionTitleText" Text="Tasks" FontSize="22" FontWeight="SemiBold" Foreground="#F8FAFC" />
-                    <TextBlock x:Name="SectionSubtitleText" Text="Autonomy execution timeline, approvals, and verified task history." FontSize="12.5" Foreground="#CBD5E1" Margin="0,3,0,0" />
-                </StackPanel>
-            </DockPanel>
+            <!-- TOP EXPERIENCE HEADER BAR -->
+            <Border x:Name="TopBarBorder"
+                    Grid.Row="0"
+                    BorderBrush="#18FFFFFF"
+                    BorderThickness="0,0,0,1"
+                    Padding="0,0,0,14"
+                    Margin="0,0,0,18">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="WorkspacePrivacyChip"
+                                CornerRadius="8"
+                                Padding="11,6"
+                                Background="#22F43F5E"
+                                BorderBrush="#44F43F5E"
+                                BorderThickness="1"
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="WorkspacePrivacyText" Text="Privacy: Private" FontSize="11.5" FontWeight="SemiBold" Foreground="#FDA4AF" />
+                        </Border>
+                        <Button x:Name="TopUpdatesCtaBtn"
+                                Content="Updates"
+                                Style="{StaticResource NotchAccentButtonStyle}"
+                                MinHeight="36"
+                                Padding="14,7"
+                                Click="TopUpdatesCta_Click" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                        <TextBlock x:Name="SectionTitleText" Text="Home" FontSize="22" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                        <TextBlock x:Name="SectionSubtitleText" Text="Command Center, live readiness, quick actions, and unified intelligence." FontSize="12.5" Foreground="#CBD5E1" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
 
-            <!-- TASKS PANEL -->
-            <ScrollViewer x:Name="TasksPanel" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                <StackPanel x:Name="TasksListPanel" />
+            <!-- 1. HOME (COMMAND CENTER) PANEL -->
+            <ScrollViewer x:Name="HomePanel" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <!-- Hero Signature Eyes + Greeting + Status Cards -->
+                    <Grid Margin="0,0,0,18">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,18,0">
+                            <StackPanel Margin="0,0,18,0" VerticalAlignment="Center">
+                                <controls:NovaEyesControl x:Name="HomeHeroNovaEyes"
+                                                          Width="168"
+                                                          Height="74"
+                                                          ShowFrame="True" />
+                                <Button x:Name="HomeMotionToggleBtn"
+                                        Content="Motion: Standard"
+                                        Style="{StaticResource NotchIconButtonStyle}"
+                                        MinHeight="32"
+                                        Padding="10,4"
+                                        FontSize="11.5"
+                                        Margin="0,8,0,0"
+                                        HorizontalAlignment="Center"
+                                        Click="ReducedMotionToggle_Click" />
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="HomeEyebrowText"
+                                           Text="NOVA — See. Talk. Call. Connect. · v5.0.1"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="#7DD3FC"
+                                           Margin="0,0,0,4" />
+                                <TextBlock x:Name="HomeGreetingText"
+                                           Text="Good afternoon, Operator."
+                                           FontSize="28"
+                                           FontWeight="SemiBold"
+                                           Foreground="#F8FAFC"
+                                           TextWrapping="Wrap" />
+                                <TextBlock x:Name="HomeSubtitleText"
+                                           Text="Unified desktop intelligence connected to your encrypted providers, memory, tasks, and Gemini Live Voice."
+                                           FontSize="13"
+                                           Foreground="#94A3B8"
+                                           TextWrapping="Wrap"
+                                           MaxWidth="440"
+                                           Margin="0,6,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" MinWidth="230">
+                            <Button x:Name="HomeProviderCardBtn"
+                                    Style="{StaticResource NotchPillButtonStyle}"
+                                    HorizontalContentAlignment="Left"
+                                    Padding="14,10"
+                                    Margin="0,0,0,8"
+                                    Click="HomeOpenProviders_Click">
+                                <StackPanel>
+                                    <TextBlock x:Name="HomeProviderTitleText" Text="Google Gemini · gemini-4-hydrogen" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                    <TextBlock x:Name="HomeProviderMetaText" Text="Checking API key readiness..." FontSize="11.5" Foreground="#94A3B8" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="HomeStatusCardBtn"
+                                    Style="{StaticResource NotchPillButtonStyle}"
+                                    HorizontalContentAlignment="Left"
+                                    Padding="14,10"
+                                    Click="HomeOpenVoice_Click">
+                                <StackPanel>
+                                    <TextBlock x:Name="HomeStateTitleText" Text="NOVA Ready" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                    <TextBlock x:Name="HomeStateMetaText" Text="Voice: Kore · Zero disk capture" FontSize="11.5" Foreground="#94A3B8" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Main Conversation Command Input -->
+                    <Border x:Name="HomeCommandBarBorder"
+                            Background="#0D1320"
+                            BorderBrush="#28FFFFFF"
+                            BorderThickness="1"
+                            CornerRadius="14"
+                            Padding="12,10"
+                            Margin="0,0,0,18">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Button x:Name="HomeVoiceBtn"
+                                        Content="Voice"
+                                        Style="{StaticResource NotchPillButtonStyle}"
+                                        MinHeight="38"
+                                        Padding="14,7"
+                                        Margin="0,0,8,0"
+                                        Click="WsVoiceToggle_Click" />
+                                <Button x:Name="HomeStopBtn"
+                                        Content="Stop"
+                                        Visibility="Collapsed"
+                                        Style="{StaticResource NotchIconButtonStyle}"
+                                        MinHeight="38"
+                                        Padding="14,7"
+                                        Background="#30F43F5E"
+                                        BorderBrush="#66F43F5E"
+                                        Margin="0,0,8,0"
+                                        Click="WsCancelPrompt_Click" />
+                                <Button x:Name="HomeRunBtn"
+                                        Content="Run"
+                                        Style="{StaticResource NotchAccentButtonStyle}"
+                                        MinHeight="38"
+                                        MinWidth="84"
+                                        Padding="16,7"
+                                        Click="HomeRunPrompt_Click" />
+                            </StackPanel>
+                            <TextBox x:Name="HomeCommandBox"
+                                     Style="{StaticResource NotchTextBoxStyle}"
+                                     MinHeight="38"
+                                     FontSize="13.5"
+                                     VerticalContentAlignment="Center"
+                                     ToolTip="Ask NOVA anything or launch a command (Enter to run)"
+                                     KeyDown="HomeCommandBox_KeyDown" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Main Two-Column Environment -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.25*" />
+                            <ColumnDefinition Width="18" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left Column: Quick Actions + Active Task Card -->
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="QUICK ACTIONS" FontSize="11.5" FontWeight="SemiBold" Foreground="#7DD3FC" Margin="2,0,0,8" />
+                            <UniformGrid Columns="2" Margin="0,0,0,14">
+                                <Button Content="Open AI Chat" ToolTip="Switch to full conversation view" Style="{StaticResource NotchPillButtonStyle}" MinHeight="56" Margin="0,0,8,8" HorizontalContentAlignment="Left" Padding="14,10" Click="QuickOpenChat_Click" />
+                                <Button Content="Floating Notch" ToolTip="Switch back to compact floating notch" Style="{StaticResource NotchPillButtonStyle}" MinHeight="56" Margin="0,0,0,8" HorizontalContentAlignment="Left" Padding="14,10" Click="SwitchToNotch_Click" />
+                                <Button Content="Start Autonomy Plan" ToolTip="Run a verified development environment plan" Style="{StaticResource NotchPillButtonStyle}" MinHeight="56" Margin="0,0,8,8" HorizontalContentAlignment="Left" Padding="14,10" Click="QuickRunDevPlan_Click" />
+                                <Button Content="Live Voice Console" ToolTip="Manage Gemini Live Voice and microphone" Style="{StaticResource NotchPillButtonStyle}" MinHeight="56" Margin="0,0,0,8" HorizontalContentAlignment="Left" Padding="14,10" Click="HomeOpenVoice_Click" />
+                                <Button Content="Skills &amp; Modules" ToolTip="Inspect enabled capabilities and permissions" Style="{StaticResource NotchPillButtonStyle}" MinHeight="56" Margin="0,0,8,0" HorizontalContentAlignment="Left" Padding="14,10" Click="QuickOpenSkills_Click" />
+                                <Button Content="Check for Updates" ToolTip="Verify latest NOVA release" Style="{StaticResource NotchPillButtonStyle}" MinHeight="56" Margin="0,0,0,0" HorizontalContentAlignment="Left" Padding="14,10" Click="TopUpdatesCta_Click" />
+                            </UniformGrid>
+
+                            <Border x:Name="HomeActiveTaskCard"
+                                    Background="#111827"
+                                    BorderBrush="#1FFFFFFF"
+                                    BorderThickness="1"
+                                    CornerRadius="14"
+                                    Padding="16">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button DockPanel.Dock="Right" Content="Task Center" Style="{StaticResource NotchIconButtonStyle}" MinHeight="34" Padding="12,5" Click="QuickOpenTasks_Click" />
+                                        <TextBlock Text="Active Task Status" FontSize="14" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="HomeTaskStatusText" Text="No autonomous task running." FontSize="13" FontWeight="SemiBold" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="HomeTaskDetailText" Text="Launch a workflow from Quick Actions or ask NOVA for a multi-step task." FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,4,0,10" />
+                                    <ProgressBar x:Name="HomeTaskProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1FFFFFFF" Foreground="#38BDF8" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Right Column: Recent Conversations + System Readiness -->
+                        <StackPanel Grid.Column="2">
+                            <Border x:Name="HomeRecentChatCard"
+                                    Background="#111827"
+                                    BorderBrush="#1FFFFFFF"
+                                    BorderThickness="1"
+                                    CornerRadius="14"
+                                    Padding="16"
+                                    Margin="0,0,0,14">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <Button DockPanel.Dock="Right" Content="Open Chat" Style="{StaticResource NotchIconButtonStyle}" MinHeight="34" Padding="12,5" Click="QuickOpenChat_Click" />
+                                        <TextBlock Text="Recent Conversations" FontSize="14" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <StackPanel x:Name="HomeRecentConversationsPanel" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="HomeSystemCard"
+                                    Background="#111827"
+                                    BorderBrush="#1FFFFFFF"
+                                    BorderThickness="1"
+                                    CornerRadius="14"
+                                    Padding="16">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button DockPanel.Dock="Right" Content="System" Style="{StaticResource NotchIconButtonStyle}" MinHeight="34" Padding="12,5" Click="QuickOpenSystem_Click" />
+                                        <TextBlock Text="System Readiness" FontSize="14" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="HomeSystemSummaryText" Text="CPU — · RAM — · Network —" FontSize="12.5" Foreground="#E2E8F0" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="HomeUpdateSummaryText" Text="NOVA v5.0.1 · Up to date" FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
             </ScrollViewer>
 
-            <!-- MEMORY PANEL -->
+            <!-- 2. CHAT (UNIFIED CONVERSATION ENGINE) PANEL -->
+            <Grid x:Name="ChatPanel" Grid.Row="1" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="14,12" Margin="0,0,0,12">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ChatClearBtn" Content="Clear Chat" Style="{StaticResource NotchIconButtonStyle}" MinHeight="36" Margin="0,0,8,0" Click="ChatClear_Click" />
+                            <Button x:Name="ChatVoiceBtn" Content="Voice" Style="{StaticResource NotchPillButtonStyle}" MinHeight="36" Click="WsVoiceToggle_Click" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <controls:NovaEyesControl x:Name="ChatNovaEyes" Width="76" Height="34" ShowFrame="True" Margin="0,0,12,0" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="ChatProviderLabel" Text="Unified Conversation Engine" FontSize="13.5" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock x:Name="ChatLiveCaptionText" Text="Shared transcript synced with Floating Notch Mode." FontSize="12" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <ScrollViewer x:Name="ChatScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,12">
+                    <StackPanel x:Name="WsChatMessagesPanel" />
+                </ScrollViewer>
+
+                <Border Grid.Row="2" Background="#0D1320" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="14" Padding="12,10">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <Button x:Name="ChatStopBtn" Content="Stop" Visibility="Collapsed" Style="{StaticResource NotchIconButtonStyle}" MinHeight="38" Background="#30F43F5E" BorderBrush="#66F43F5E" Margin="0,0,8,0" Click="WsCancelPrompt_Click" />
+                            <Button x:Name="ChatSendBtn" Content="Send" Style="{StaticResource NotchAccentButtonStyle}" MinHeight="38" MinWidth="84" Click="ChatSend_Click" />
+                        </StackPanel>
+                        <TextBox x:Name="ChatInputBox" Style="{StaticResource NotchTextBoxStyle}" MinHeight="38" FontSize="13.5" VerticalContentAlignment="Center" KeyDown="ChatInputBox_KeyDown" />
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <!-- 3. TASKS PANEL -->
+            <ScrollViewer x:Name="TasksPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,8">
+                                <WrapPanel DockPanel.Dock="Right">
+                                    <Button x:Name="WsTaskApproveBtn" Content="Approve" Visibility="Collapsed" Style="{StaticResource NotchAccentButtonStyle}" MinHeight="36" Margin="0,0,6,0" Click="WsTaskApprove_Click" />
+                                    <Button x:Name="WsTaskDeclineBtn" Content="Decline" Visibility="Collapsed" Style="{StaticResource NotchIconButtonStyle}" MinHeight="36" Background="#30F43F5E" BorderBrush="#66F43F5E" Margin="0,0,6,0" Click="WsTaskDecline_Click" />
+                                    <Button x:Name="WsTaskPauseBtn" Content="Pause" Visibility="Collapsed" Style="{StaticResource NotchIconButtonStyle}" MinHeight="36" Margin="0,0,6,0" Click="WsTaskPause_Click" />
+                                    <Button x:Name="WsTaskResumeBtn" Content="Resume" Visibility="Collapsed" Style="{StaticResource NotchIconButtonStyle}" MinHeight="36" Margin="0,0,6,0" Click="WsTaskResume_Click" />
+                                    <Button x:Name="WsTaskCancelBtn" Content="Cancel" Visibility="Collapsed" Style="{StaticResource NotchIconButtonStyle}" MinHeight="36" Click="WsTaskCancel_Click" />
+                                </WrapPanel>
+                                <TextBlock x:Name="WsActiveTaskHeaderText" Text="Active Autonomous Task" FontSize="15" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock x:Name="WsActiveTaskDetailText" Text="No active task. Launch a verified workflow below." FontSize="12.5" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,0,0,10" />
+                            <ProgressBar x:Name="WsActiveTaskProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1FFFFFFF" Foreground="#38BDF8" Margin="0,0,0,12" />
+                            <WrapPanel>
+                                <Button Content="Prepare Dev Environment" Style="{StaticResource NotchPillButtonStyle}" MinHeight="36" Margin="0,0,8,0" Click="QuickRunDevPlan_Click" />
+                                <Button Content="System Health Check" Style="{StaticResource NotchPillButtonStyle}" MinHeight="36" Tag="Check system health and battery status" Click="QuickRunCustomGoal_Click" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="TasksListPanel" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 4. MEMORY PANEL -->
             <Grid x:Name="MemoryPanel" Grid.Row="1" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -106,15 +403,169 @@
                 </ScrollViewer>
             </Grid>
 
-            <!-- PROVIDERS PANEL -->
+            <!-- 5. SKILLS & MODULES PANEL -->
+            <ScrollViewer x:Name="SkillsPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,0,14">
+                        <DockPanel>
+                            <TextBlock x:Name="WsSkillsCountText" DockPanel.Dock="Right" Text="0/0 active" FontSize="12.5" FontWeight="SemiBold" Foreground="#7DD3FC" VerticalAlignment="Center" />
+                            <StackPanel>
+                                <TextBlock Text="Registered Skills &amp; Unified Modules" FontSize="15" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock x:Name="WsSkillsSummaryText" Text="Fail-closed capability toggles from NovaModuleRegistry." FontSize="12" Foreground="#94A3B8" Margin="0,3,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <StackPanel x:Name="WsSkillsListPanel" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 6. VOICE CONSOLE PANEL -->
+            <ScrollViewer x:Name="VoicePanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,0,0,14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <controls:NovaEyesControl x:Name="VoiceHeroNovaEyes" Width="140" Height="62" ShowFrame="True" Margin="0,0,18,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="WsVoiceStateText" Text="Gemini Live Voice · Idle" FontSize="18" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock x:Name="WsVoiceModelText" Text="Model: gemini-4-live · Voice: Kore" FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,8" />
+                                <ProgressBar x:Name="WsVoiceLevelBar" Height="8" Minimum="0" Maximum="100" Value="0" Background="#1FFFFFFF" Foreground="#38BDF8" MaxWidth="360" HorizontalAlignment="Left" />
+                            </StackPanel>
+                            <Button x:Name="WsVoicePrimaryBtn" Grid.Column="2" Content="Start Live Voice" Style="{StaticResource NotchAccentButtonStyle}" MinHeight="42" MinWidth="148" VerticalAlignment="Center" Click="WsVoiceToggle_Click" />
+                        </Grid>
+                    </Border>
+
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Voice Settings &amp; WinMM Diagnostics" FontSize="14" FontWeight="SemiBold" Foreground="#F8FAFC" Margin="0,0,0,10" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <TextBlock Text="Gemini Voice:" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <ComboBox x:Name="WsVoiceCombo" Width="180" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsVoiceCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Kore" Tag="Kore" />
+                                    <ComboBoxItem Content="Zephyr" Tag="Zephyr" />
+                                    <ComboBoxItem Content="Puck" Tag="Puck" />
+                                    <ComboBoxItem Content="Charon" Tag="Charon" />
+                                    <ComboBoxItem Content="Fenrir" Tag="Fenrir" />
+                                    <ComboBoxItem Content="Aoede" Tag="Aoede" />
+                                </ComboBox>
+                            </StackPanel>
+                            <TextBlock x:Name="WsVoiceDiagnosticText" Text="Microphone ready check runs when you start Live Voice." FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <TextBlock x:Name="WsVoiceKeyReadinessText" Text="Requires a saved Google Gemini API key (DPAPI encrypted)." FontSize="12" Foreground="#7DD3FC" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16">
+                        <StackPanel>
+                            <TextBlock Text="Live Transcript" FontSize="14" FontWeight="SemiBold" Foreground="#F8FAFC" Margin="0,0,0,8" />
+                            <TextBlock x:Name="WsVoiceUserCaptionText" Text="You: (Waiting for voice input)" FontSize="13" Foreground="#E2E8F0" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <TextBlock x:Name="WsVoiceAssistantCaptionText" Text="NOVA: (Waiting for live reply)" FontSize="13" Foreground="#7DD3FC" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 7. SYSTEM & TELEMETRY PANEL -->
+            <ScrollViewer x:Name="SystemPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <UniformGrid Columns="4" Margin="0,0,0,14">
+                        <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,10,0">
+                            <StackPanel>
+                                <TextBlock Text="CPU" FontSize="11.5" Foreground="#94A3B8" />
+                                <TextBlock x:Name="WsSysCpuText" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="#F8FAFC" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,10,0">
+                            <StackPanel>
+                                <TextBlock Text="MEMORY" FontSize="11.5" Foreground="#94A3B8" />
+                                <TextBlock x:Name="WsSysRamText" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="#F8FAFC" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,10,0">
+                            <StackPanel>
+                                <TextBlock Text="POWER" FontSize="11.5" Foreground="#94A3B8" />
+                                <TextBlock x:Name="WsSysBatteryText" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="#F8FAFC" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16">
+                            <StackPanel>
+                                <TextBlock Text="UPTIME" FontSize="11.5" Foreground="#94A3B8" />
+                                <TextBlock x:Name="WsSysUptimeText" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="#F8FAFC" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,0,14">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Audit Log" Style="{StaticResource NotchPillButtonStyle}" MinHeight="36" Margin="0,0,8,0" Click="QuickOpenAudit_Click" />
+                                <Button Content="Lock PC" Style="{StaticResource NotchIconButtonStyle}" MinHeight="36" Background="#2AF43F5E" BorderBrush="#55F43F5E" Click="WsLockPc_Click" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock x:Name="WsSysNetworkText" Text="Network: Checking..." FontSize="13.5" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock x:Name="WsSysAdaptiveText" Text="Adaptive mode: Productivity" FontSize="12" Foreground="#94A3B8" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                <TextBlock x:Name="WsSysDataDirText" Text="Unified data directory: %LocalAppData%\NOVA" FontSize="11.5" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 8. UPDATES PANEL -->
+            <ScrollViewer x:Name="UpdatesPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,0,0,14">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,12">
+                                <Border DockPanel.Dock="Right" Background="#2238BDF8" BorderBrush="#4438BDF8" BorderThickness="1" CornerRadius="8" Padding="10,4" VerticalAlignment="Center">
+                                    <TextBlock x:Name="WsUpdateStateBadge" Text="UpToDate" FontSize="12" FontWeight="SemiBold" Foreground="#7DD3FC" />
+                                </Border>
+                                <StackPanel>
+                                    <TextBlock x:Name="WsUpdateInstalledText" Text="Installed: v5.0.1" FontSize="16" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                    <TextBlock x:Name="WsUpdateLatestText" Text="Latest: — · Last check: Never" FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <WrapPanel Margin="0,0,0,12">
+                                <Button x:Name="WsUpdateCheckBtn" Content="Check for Updates" Style="{StaticResource NotchAccentButtonStyle}" MinHeight="38" Margin="0,0,8,6" Click="WsUpdateCheck_Click" />
+                                <Button x:Name="WsUpdateDownloadBtn" Content="Download &amp; Verify" Style="{StaticResource NotchPillButtonStyle}" MinHeight="38" IsEnabled="False" Margin="0,0,8,6" Click="WsUpdateDownload_Click" />
+                                <Button x:Name="WsUpdateInstallBtn" Content="Install &amp; Restart" Style="{StaticResource NotchAccentButtonStyle}" MinHeight="38" Visibility="Collapsed" Margin="0,0,8,6" Click="WsUpdateInstall_Click" />
+                            </WrapPanel>
+
+                            <TextBlock x:Name="WsUpdateStatusText" Text="Ready to check for verified GitHub releases." FontSize="12.5" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,0,0,10" />
+                            <ProgressBar x:Name="WsUpdateDownloadBar" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1FFFFFFF" Foreground="#38BDF8" Margin="0,0,0,8" />
+                            <ProgressBar x:Name="WsUpdateVerifyBar" Height="6" Minimum="0" Maximum="100" Value="0" Background="#1FFFFFFF" Foreground="#34D399" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="18">
+                        <StackPanel>
+                            <TextBlock Text="Release Notes &amp; Channel" FontSize="14" FontWeight="SemiBold" Foreground="#F8FAFC" Margin="0,0,0,10" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBlock Text="Channel:" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <ComboBox x:Name="WsUpdateChannelCombo" Width="180" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsUpdateChannelCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Stable" Tag="stable" />
+                                    <ComboBoxItem Content="Prerelease" Tag="prerelease" />
+                                </ComboBox>
+                            </StackPanel>
+                            <TextBlock x:Name="WsUpdateNotesText" Text="Release notes appear after checking GitHub Releases." FontSize="12.5" Foreground="#94A3B8" TextWrapping="Wrap" LineHeight="20" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 9. PROVIDERS PANEL -->
             <ScrollViewer x:Name="ProvidersPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <Border x:Name="ProviderCardBorder" Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                    <Border x:Name="ProviderCardBorder" Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="Active AI Provider" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
-                            <Grid Margin="0,0,0,10">
+                            <TextBlock Text="Active AI Provider" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12" />
+                            <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="180" />
+                                    <ColumnDefinition Width="200" />
                                     <ColumnDefinition Width="12" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
@@ -129,36 +580,36 @@
                                 <TextBox x:Name="WsModelBox" Grid.Column="2" Style="{StaticResource NotchTextBoxStyle}" Height="36" />
                             </Grid>
                             <TextBlock Text="API Key (DPAPI encrypted on this PC, never stored in plaintext)" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,0,6" />
-                            <DockPanel Margin="0,0,0,10">
-                                <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource NotchPillButtonStyle}" Margin="6,0,0,0" Click="WsClearKey_Click" />
-                                <Button DockPanel.Dock="Right" Content="Save Key" Style="{StaticResource NotchAccentButtonStyle}" Margin="6,0,0,0" Click="WsSaveKey_Click" />
+                            <DockPanel Margin="0,0,0,12">
+                                <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource NotchPillButtonStyle}" Margin="8,0,0,0" Click="WsClearKey_Click" />
+                                <Button DockPanel.Dock="Right" Content="Save Key" Style="{StaticResource NotchAccentButtonStyle}" Margin="8,0,0,0" Click="WsSaveKey_Click" />
                                 <PasswordBox x:Name="WsApiKeyBox" Height="36" FontSize="13" Padding="10,6" Background="#30000000" BorderBrush="#24FFFFFF" Foreground="#F8FAFC" CaretBrush="#38BDF8" />
                             </DockPanel>
                             <DockPanel>
                                 <Button x:Name="WsTestBtn" DockPanel.Dock="Right" Content="Test Connection" Style="{StaticResource NotchPillButtonStyle}" Click="WsTestConnection_Click" />
-                                <TextBlock x:Name="WsProviderStatusText" Text="Ready." FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" />
+                                <TextBlock x:Name="WsProviderStatusText" Text="Ready." FontSize="12.5" Foreground="#94A3B8" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" />
                             </DockPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- AUDIT PANEL -->
+            <!-- 10. AUDIT PANEL -->
             <ScrollViewer x:Name="AuditPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="AuditListPanel" />
             </ScrollViewer>
 
-            <!-- SETTINGS PANEL -->
+            <!-- 11. SETTINGS PANEL -->
             <ScrollViewer x:Name="SettingsPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <Border Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="Appearance &amp; Window Behavior" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <TextBlock Text="Appearance &amp; Window Behavior" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,12" />
                             <CheckBox x:Name="WsAutoGlassCheck" Content="Match Windows appearance automatically" Style="{StaticResource NotchToggleSwitchStyle}" Margin="0,0,0,10" Click="WsSettingToggle_Click" />
-                            <CheckBox x:Name="WsOrbTuckCheck" Content="Tuck to floating Aurora Voice Orb when a window maximizes" Style="{StaticResource NotchToggleSwitchStyle}" Margin="0,0,0,10" Click="WsSettingToggle_Click" />
+                            <CheckBox x:Name="WsOrbTuckCheck" Content="Tuck to floating Signature Eyes orb when a window maximizes" Style="{StaticResource NotchToggleSwitchStyle}" Margin="0,0,0,10" Click="WsSettingToggle_Click" />
                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                 <TextBlock Text="Glass finish:" VerticalAlignment="Center" FontSize="12.5" Foreground="#CBD5E1" Margin="0,0,10,0" />
-                                <ComboBox x:Name="WsGlassCombo" Width="190" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsGlassCombo_SelectionChanged">
+                                <ComboBox x:Name="WsGlassCombo" Width="200" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsGlassCombo_SelectionChanged">
                                     <ComboBoxItem Content="Frosted Dark" Tag="FrostedDark" />
                                     <ComboBoxItem Content="Crystal Acrylic" Tag="CrystalAcrylic" />
                                     <ComboBoxItem Content="Obsidian Matte" Tag="ObsidianMatte" />
@@ -168,12 +619,12 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                    <Border Background="#111827" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="Privacy &amp; Audio" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <TextBlock Text="Privacy, Audio &amp; Updates" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,12" />
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                 <TextBlock Text="Privacy mode:" VerticalAlignment="Center" FontSize="12.5" Foreground="#CBD5E1" Margin="0,0,10,0" />
-                                <ComboBox x:Name="WsPrivacyCombo" Width="190" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsPrivacyCombo_SelectionChanged">
+                                <ComboBox x:Name="WsPrivacyCombo" Width="200" Height="36" Style="{StaticResource NotchComboBoxStyle}" SelectionChanged="WsPrivacyCombo_SelectionChanged">
                                     <ComboBoxItem Content="Private (Local Only)" Tag="Private" />
                                     <ComboBoxItem Content="Context (Window Info)" Tag="Context" />
                                     <ComboBoxItem Content="Assistant (Full Opt-in)" Tag="Assistant" />
@@ -185,8 +636,8 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Background="#10FFFFFF" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="12" Padding="12">
-                        <TextBlock x:Name="WsDataDirText" Text="Unified data directory: %LocalAppData%\NOVA" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                    <Border Background="#10FFFFFF" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="12" Padding="14">
+                        <TextBlock x:Name="WsDataDirText" Text="Unified data directory: %LocalAppData%\NOVA" FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </Border>
                 </StackPanel>
             </ScrollViewer>

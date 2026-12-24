@@ -275,10 +275,17 @@
                                         AutomationProperties.Name="Start or stop NOVA Live Voice"
                                         Margin="0,0,6,0"
                                         Click="VoiceListen_Click" />
+                                <Button x:Name="CollapsedWorkspaceBtn"
+                                        Style="{StaticResource CompactPillIconBtnStyle}"
+                                        Content="&#xE8A9;"
+                                        ToolTip="Open Full NOVA Workspace"
+                                        AutomationProperties.Name="Open Full NOVA Workspace"
+                                        Margin="0,0,6,0"
+                                        Click="OpenWorkspace_Click" />
                                 <Button x:Name="CollapsedExpandBtn"
                                         Style="{StaticResource CompactPillIconBtnStyle}"
                                         Content="&#xE70D;"
-                                        ToolTip="Expand NOVA"
+                                        ToolTip="Expand NOVA quick notch"
                                         AutomationProperties.Name="Expand NOVA assistant"
                                         Click="ExpandNotch_Click" />
                             </StackPanel>
@@ -395,8 +402,8 @@
                                         <Button x:Name="ProWorkspaceToggleBtn"
                                                 Style="{StaticResource CompactPillIconBtnStyle}"
                                                 Content="&#xE8A9;"
-                                                ToolTip="Open Unified Workspace (Tasks, Memory, Providers, Audit, Settings)"
-                                                AutomationProperties.Name="Open Unified Workspace"
+                                                ToolTip="Open Full NOVA Workspace (Home, Chat, Tasks, Memory, Skills, Voice, System, Updates)"
+                                                AutomationProperties.Name="Open Full NOVA Workspace"
                                                 Margin="0,0,6,0"
                                                 Click="OpenWorkspace_Click" />
                                         <Button x:Name="VoiceListenButton"

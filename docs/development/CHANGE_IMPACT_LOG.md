@@ -8,6 +8,20 @@ Every meaningful change must append a row or entry recording affected files, rat
 
 ## Entries
 
+### CHG-2026-12-24-002 — Preview vs Native Windows Desktop UI Parity Fix (Full Workspace + Single State)
+- **Date:** 2026-12-24
+- **Commit Hash:** Unavailable (no `.git` directory in container)
+- **Changed Files:**
+  - Created: `WindowsNotchPro/Services/NovaDesktopHostState.cs`
+  - Updated: `WindowsNotchPro/UnifiedWorkspaceWindow.xaml`, `WindowsNotchPro/UnifiedWorkspaceWindow.xaml.cs`, `WindowsNotchPro/MainWindow.xaml`, `WindowsNotchPro/MainWindow.xaml.cs`, `WindowsNotchPro/Services/TrayIconService.cs`, `tests/notchServices.test.ts`, `CHANGELOG.md`, `FEATURE_MATRIX.md`, `PROJECT_STATUS.md`, `TEST_REPORT.md`, `docs/development/CHANGE_IMPACT_LOG.md`
+- **Reason for Change:** The React web preview (`src/components/NovaCommandCenter.tsx`) rendered the full 8-section workspace while native `NOVA.exe` (`WindowsNotchPro`) opened only the compact notch pill and a 5-tab `UnifiedWorkspaceWindow` disconnected from `UnifiedConversationEngine` and `TrayIconService`.
+- **Features Affected:** Adds shared `NovaDesktopHostState` coordinator wrapping the single `UnifiedProviderRouter`, `UnifiedConversationEngine`, and `SettingsCredentialResolver`, upgrades `UnifiedWorkspaceWindow` (`1180×760`, DPI work-area clamped) to all 8 primary sections (`Home`, `Chat`, `Tasks`, `Memory`, `Skills`, `Voice`, `System`, `Updates`) + `Providers`, `Audit`, `Settings` wired to real services and 4 `NovaEyesControl` instances, adds `CollapsedWorkspaceBtn` on the Floating Notch pill, wires `TrayIconService` safely with hide-on-close workspace lifecycle, and preserves `AiBrainService` fallback for tool calls/non-router providers. Version stays `5.0.1`.
+- **Potential Regressions:** WPF runtime layout at 150%/200% DPI, live `UnifiedProviderRouter` HTTP response handling on Windows, and tray icon shell behavior must be verified on Windows 10/11 hardware.
+- **Tests Executed:** Python XML/hex/`StaticResource`/`x:Name`/C# delimiter audit (`TOTAL_STATIC_ERRORS=0`); `npm test` (**58/58 passed**); `compile_applet` & `lint_applet` (`tsc --noEmit`, 0 errors); `python3 scripts/validate-project-docs.py`.
+- **Verification Status:** `BLOCKED` *(static checks & TS parity tests `TESTED`; native Windows WPF build, live DPI checks, and Windows screenshots `NOT_STARTED`/`BLOCKED` on Linux)*
+
+---
+
 ### CHG-2026-12-24-001 — WindowsNotchPro UI Regression Correction (Signature Eyes, Sizing & Controls)
 - **Date:** 2026-12-24
 - **Commit Hash:** Unavailable (no `.git` directory in container)

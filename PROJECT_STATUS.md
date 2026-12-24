@@ -24,8 +24,8 @@
 
 **Health:** `YELLOW — Source Fixes Ready, Windows .NET 8 CI Verification Pending`
 
-- **Web / TypeScript / Node baseline:** `TESTED` (`npm test`: 57/57 passed including new `WindowsNotchPro` UI regression test; XAML XML/hex/StaticResource & C# delimiter checks passed with 0 errors).
-- **`.NET 8` `Nova.Core` compilation & xUnit tests:** `TESTED` locally on `.NET 8.0.428` SDK (`Nova.Core`: 0 warnings, 0 errors; `Nova.Core.Tests`: **56/56 passed** after fixing 3 CI regressions). Windows CI confirmation remains `BLOCKED` pending branch push.
+- **Web / TypeScript / Node baseline:** `TESTED` (`npm test`: **58/58 passed** including `WindowsNotchPro UI Regression` and `WindowsNotchPro Preview Parity`; XAML XML/hex/StaticResource & C# delimiter checks passed with 0 errors).
+- **`.NET 8` `Nova.Core` compilation & xUnit tests:** `TESTED` in prior container session on `.NET 8.0.428` SDK (`56/56` passing); `.NET 8` SDK is absent in the current container and Windows CI confirmation remains `BLOCKED` pending branch push.
 - **Windows 10/11 runtime (WPF `NOVA.exe` UI, Signature Eyes rendering, 100/125/150/200% DPI visual verification, DPAPI, WinMM mic, installer):** `NOT_STARTED` for `5.0.1` (Windows Desktop WPF SDK and display server are unavailable on Linux).
 - **Documentation & Governance validation:** Validated locally via `scripts/validate-project-docs.py`.
 
@@ -35,12 +35,12 @@
 
 | Check | Status | Evidence / Notes |
 |---|---|---|
-| `npm test` | `TESTED` | **57/57 passed**, 0 failed (includes `WindowsNotchPro UI Regression` test) |
-| XAML XML / hex / `StaticResource` & C# delimiter checks | `TESTED` | Passed with `0` errors across `NovaEyesControl`, `App`, `MainWindow`, `UnifiedWorkspaceWindow` |
-| `dotnet build` / `dotnet test` `Nova.Core` (Linux `.NET 8.0.428`) | `TESTED` | `0` warnings, `0` errors; **56/56 xUnit tests passed** (prior turn) |
-| `npm run lint` (`tsc --noEmit`) | `TESTED` | Passed with 0 errors (prior turn; no web files changed since) |
-| `npm run build` (`vite build`) | `TESTED` | Passed (2,101 modules transformed; prior turn) |
-| `python3 scripts/validate-project-docs.py` | `TESTED` | Re-run after UI regression doc update |
+| `npm test` | `TESTED` | **58/58 passed**, 0 failed (includes UI Regression & Preview Parity tests) |
+| XAML XML / hex / `StaticResource` & C# delimiter checks | `TESTED` | Passed with `0` errors across all 4 XAML files and 5 C# files |
+| `dotnet build` / `dotnet test` `Nova.Core` (Linux `.NET 8.0.428`) | `TESTED` | `0` warnings, `0` errors; **56/56 xUnit tests passed** (prior session) |
+| `npm run lint` (`tsc --noEmit`) | `TESTED` | Passed with 0 errors |
+| `npm run build` (`vite build`) | `TESTED` | Passed (`compile_applet` succeeded) |
+| `python3 scripts/validate-project-docs.py` | `TESTED` | Re-run after preview parity doc update |
 | `WindowsNotchPro` / `NovaUpdater` WPF build (`windows-latest`) | `BLOCKED` | Requires Windows Desktop WPF SDK on GitHub Actions / Windows |
 | Live 100%/125%/150%/200% DPI & native Windows screenshots | `NOT_STARTED` | Cannot render or screenshot WPF windows in Linux container |
 | Inno Setup installer & upgrade test over `v5.0.0` | `NOT_STARTED` | Requires Windows CI + Windows 10/11 test machine |

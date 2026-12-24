@@ -4091,3 +4091,74 @@ test("WindowsNotchPro UI Regression: Signature NovaEyesControl integration, 9 st
   const proj = read("WindowsNotchPro/WindowsNotchPro.csproj");
   assert.ok(proj.includes("<Version>5.0.1</Version>"));
 });
+
+test("WindowsNotchPro Preview Parity: Full Workspace 8 sections, single NovaDesktopHostState & tray lifecycle", () => {
+  const repoRoot = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+
+  const hostCs = read("WindowsNotchPro/Services/NovaDesktopHostState.cs");
+  const wsXaml = read("WindowsNotchPro/UnifiedWorkspaceWindow.xaml");
+  const wsCs = read("WindowsNotchPro/UnifiedWorkspaceWindow.xaml.cs");
+  const mainXaml = read("WindowsNotchPro/MainWindow.xaml");
+  const mainCs = read("WindowsNotchPro/MainWindow.xaml.cs");
+  const trayCs = read("WindowsNotchPro/Services/TrayIconService.cs");
+
+  // 1. All 8 primary sections + Providers, Audit & Settings present in native workspace
+  for (const tag of ["home", "chat", "tasks", "memory", "skills", "voice", "system", "updates", "providers", "audit", "settings"]) {
+    assert.ok(wsXaml.includes(`Tag="${tag}"`), `UnifiedWorkspaceWindow.xaml missing navigation tab ${tag}`);
+  }
+  for (const eyeName of ["WorkspaceNovaEyes", "HomeHeroNovaEyes", "ChatNovaEyes", "VoiceHeroNovaEyes"]) {
+    assert.ok(wsXaml.includes(`x:Name="${eyeName}"`), `UnifiedWorkspaceWindow.xaml missing ${eyeName}`);
+    assert.ok(wsCs.includes(eyeName), `UnifiedWorkspaceWindow.xaml.cs does not sync ${eyeName}`);
+  }
+
+  // 2. Real backend bindings (not static placeholders)
+  for (const token of [
+    "UnifiedProviderRouter",
+    "UnifiedConversationEngine",
+    "SettingsCredentialResolver",
+    "CanonicalConversationId",
+    "SendViaUnifiedEngineAsync",
+    "RecordConversationTurn",
+    "AdaptationReason",
+  ]) {
+    assert.ok(hostCs.includes(token), `NovaDesktopHostState.cs missing ${token}`);
+  }
+  assert.ok(wsCs.includes("GetConversationMessages()"));
+  assert.ok(wsCs.includes("ModuleRegistry.GetSnapshots()"));
+  assert.ok(wsCs.includes("TelemetryService.Capture()"));
+  assert.ok(wsCs.includes("UpdateService.Current"));
+  assert.ok(wsCs.includes("LiveVoice.LastMicDiagnostic"));
+  assert.ok(wsCs.includes("DeleteMemory("));
+
+  // 3. Single instance, single state, safe close (hide instead of terminating NOVA)
+  assert.ok(mainXaml.includes('x:Name="CollapsedWorkspaceBtn"'));
+  assert.ok(mainCs.includes("OpenOrShowWorkspace(\"home\")"));
+  assert.ok(mainCs.includes("new NovaDesktopHostState("));
+  assert.ok(mainCs.includes("new UnifiedWorkspaceWindow(_hostState)"));
+  assert.ok(mainCs.includes("InitializeTrayIcon()"));
+  assert.ok(mainCs.includes("SetKeepAwake(!_keepAwakeActive)"));
+  assert.ok(wsCs.includes("e.Cancel = true;"));
+  assert.ok(wsCs.includes("Hide();"));
+  assert.ok(wsCs.includes("PrepareForShutdown()"));
+  assert.ok(wsCs.includes("ClampToCurrentWorkArea()"));
+  assert.equal((mainCs.match(/new UnifiedWorkspaceWindow\(/g) ?? []).length, 1, "Must keep a single workspace window factory");
+  assert.equal((wsCs.match(/new UnifiedConversationEngine\(/g) ?? []).length, 0, "Workspace must reuse host UnifiedConversationEngine");
+  assert.equal((wsCs.match(/new SettingsStore\(/g) ?? []).length, 0, "Workspace must reuse host SettingsStore");
+
+  // 4. Tray menu exposes all primary destinations
+  for (const label of ["Open Full Workspace", "Chat", "Tasks", "Memory", "Skills", "Voice", "System", "Updates", "Settings"]) {
+    assert.ok(trayCs.includes(`"${label}"`), `TrayIconService missing menu item ${label}`);
+  }
+
+  // 5. All UnifiedWorkspaceWindow event handlers implemented
+  const wsHandlers = new Set<string>();
+  for (const m of wsXaml.matchAll(/\b(?:Click|SelectionChanged|KeyDown)="([^"]+)"/g)) {
+    wsHandlers.add(m[1]);
+  }
+  assert.ok(wsHandlers.size >= 25, `Expected full workspace handler set, got ${wsHandlers.size}`);
+  for (const h of wsHandlers) {
+    assert.ok(wsCs.includes(`void ${h}(`), `Missing handler ${h} in UnifiedWorkspaceWindow.xaml.cs`);
+  }
+});
+
